@@ -71,7 +71,7 @@ test('listModels lists the 4 single-segment virtual models with contextWindow fr
   })
   const models = await adapter.listModels('smart')
   const byId = new Map(models.map(m => [m.id, m]))
-  assert.deepEqual(models.map(m => m.id), ['balanced', 'cost', 'speed', 'smart'],
+  assert.deepEqual(models.map(m => m.id), ['smart', 'balanced', 'cost', 'speed'],
     'catalog is exactly the 4 single-segment virtual models, never the 24 combination ids')
   // Names are locale-channel values (SPEC §2.1/§3), not hardcoded "Smart ...".
   const zhNames = { balanced: '均衡', cost: '省钱', speed: '效率', smart: '智能' }
@@ -96,7 +96,7 @@ test('listModels lists all 4 tiers when only chains.smart is configured', async 
     routes: discoveredRoutes,
   })
   const models = await adapter.listModels('smart')
-  assert.deepEqual(models.map(m => m.id), ['balanced', 'cost', 'speed', 'smart'],
+  assert.deepEqual(models.map(m => m.id), ['smart', 'balanced', 'cost', 'speed'],
     'all 4 single-segment tiers are listed even with a single smart key')
   const byId = new Map(models.map(m => [m.id, m]))
   for (const m of models) {

@@ -131,6 +131,13 @@ const POOL_ACCOUNTS = [
   { id: 'acctB', provider: 'opencode-go-alt', credentialRef: 'KEY_B(masked)', models: ['m1'] },
 ]
 
+test('listModels puts the default smart model first, then balanced/cost/speed', async () => {
+  const adapter = new SmartAdapter({ runtime: fakeRuntime({}), chains: POOL_CHAINS, meter: fakeMeter() })
+  const models = await adapter.listModels('smart')
+  assert.deepEqual(models.map(m => m.id), ['smart', 'balanced', 'cost', 'speed'],
+    'picker order: default first, the other three keep their MODEL_TIERS relative order')
+})
+
 test('A fails (402) then B succeeds — account failover within the same model', async () => {
   const runtime = fakeRuntime({
     'opencode-go/m1': [failureChunk('QUOTA')],
