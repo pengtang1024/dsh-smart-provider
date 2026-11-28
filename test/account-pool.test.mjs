@@ -146,6 +146,34 @@ test('A fails (402) then B succeeds — account failover within the same model',
   assert.deepEqual(meter.rows.map(r => r.failure_code), ['QUOTA', null])
 })
 
+test('hop 1 stream() throws synchronously — failover still reaches hop 2', async () => {
+  const chains = {
+    auto: [
+      { provider: 'p1', model: 'm1' },
+      { provider: 'p2', model: 'm2' },
+    ],
+  }
+  const base = fakeRuntime({})
+  const runtime = {
+    ...base,
+    stream(options) {
+      const stream = base.stream(options) // records every hop in runtime.calls
+      if (options.provider === 'p1') throw new Error('BOOM sync from stream')
+      return stream
+    },
+  }
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({ runtime, chains, meter })
+  const chunks = await collect(adapter)
+
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`), ['p1/m1', 'p2/m2'])
+  assert.equal(meter.rows.length, 2)
+  assert.equal(meter.rows[0].account_id, 'hop:p1/m1')
+  assert.ok(meter.rows[0].failure_code, 'hop 1 sync throw must be recorded with a failure code')
+  assert.equal(meter.rows[1].failure_code, null)
+})
+
 test('account-level cooldown: a 402 on A does not freeze B on a later request', async () => {
   const runtime = fakeRuntime({ 'opencode-go/m1': [failureChunk('QUOTA')] })
   const meter = fakeMeter()
