@@ -14,6 +14,10 @@ import assert from 'node:assert/strict'
 
 import { SmartAdapter } from '../lib/adapter.js'
 import { AccountPool, normalizeAccounts, implicitAccountId } from '../lib/account-pool.js'
+import {
+  createAccountHealthRegistry, noteFailure, stateOf, getRecord, reserveHalfOpen,
+  ACCOUNT_STATES,
+} from '../lib/account-health.js'
 import { loadDshPackage } from '../lib/dsh.js'
 
 // Reuse the SAME anchor resolution the plugin uses at runtime instead of
@@ -298,4 +302,110 @@ test('P1: the evidence table can be handed to a rebuilt pool (hot reload safety)
   })
   assert.deepEqual(rebuilt.readSpeedEvidence(), { acctA: { ttftMs: 300 } })
   assert.deepEqual(rebuilt.plan(SPEED_CHAINS.auto).map(a => a.account.id), ['acctA', 'acctB'])
+})
+
+// ---------------------------------------------------------------------------
+// Half-open permit starvation (live bug fix, 2026-11-28)
+// A single recovering account spends its only HALF_OPEN permit on a long
+// upstream probe; concurrent requests must reach the runtime instead of
+// failing in a few milliseconds with a misleading "cooling down" RATE_LIMIT.
+// ---------------------------------------------------------------------------
+
+function registryWithSpentHalfOpenPermit(accountId) {
+  const registry = createAccountHealthRegistry({ halfOpenPermits: 1 })
+  const t0 = 1_700_000_000_000
+  noteFailure(registry, accountId, 'SERVER', t0) // short cooldown
+  stateOf(registry, accountId, getRecord(registry, accountId).until) // -> HALF_OPEN
+  assert.equal(reserveHalfOpen(registry, accountId), true, 'the probe consumes the only permit')
+  assert.equal(getRecord(registry, accountId).halfOpenPermits, 0)
+  return registry
+}
+
+test('half-open permit starvation: plan() skips by default, opt-in keeps the attempt', () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const accountId = implicitAccountId('p', 'm')
+  const registry = registryWithSpentHalfOpenPermit(accountId)
+  const pool = new AccountPool({ chains, accountHealth: registry })
+
+  assert.deepEqual(pool.plan(chains.auto, Date.now()).map(a => a.account.id), [],
+    'default planning is byte-for-byte unchanged')
+  assert.deepEqual(pool.plan(chains.auto, Date.now(), undefined, undefined, {
+    allowHalfOpenWhenPermitsSpent: true,
+  }).map(a => a.account.id), [accountId])
+  assert.equal(getRecord(registry, accountId).halfOpenPermits, 0,
+    'the failed reserve spends no second permit')
+})
+
+test('half-open permit starvation: adapter.stream() calls the runtime and succeeds', async () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const accountId = implicitAccountId('p', 'm')
+  const registry = registryWithSpentHalfOpenPermit(accountId)
+  const runtime = fakeRuntime({}) // default script: text-delta + stop
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({
+    runtime, chains, meter,
+    health: { enabled: true, accountHealth: registry },
+    logger: { warn: () => {}, error: () => {} },
+  })
+
+  const chunks = await collect(adapter)
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`), ['p/m'],
+    'the recovering account actually reached the upstream runtime')
+  assert.equal(chunks.at(-1).reason.kind, 'stop', 'no RATE_LIMIT starvation error')
+  assert.equal(getRecord(registry, accountId).state, ACCOUNT_STATES.ACTIVE,
+    'the real user request is the recovery evidence')
+  assert.deepEqual(meter.rows.map(r => r.account_id), [accountId])
+})
+
+function abortedRuntime() {
+  let calls = 0
+  return {
+    get calls() { return calls },
+    stream() {
+      calls += 1
+      return (async function* () {
+        yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'user cancelled' } } }
+      })()
+    },
+  }
+}
+
+test('half-open permit starvation: an ABORTED fallback must not re-arm the in-flight probe', async () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const accountId = implicitAccountId('p', 'm')
+  const registry = registryWithSpentHalfOpenPermit(accountId)
+  const runtime = abortedRuntime()
+  const adapter = new SmartAdapter({
+    runtime, chains, meter: fakeMeter(),
+    health: { enabled: true, accountHealth: registry },
+    logger: { warn: () => {}, error: () => {} },
+  })
+
+  const chunks = await collect(adapter)
+  assert.equal(runtime.calls, 1, 'the fallback still reached the runtime')
+  assert.equal(chunks.at(-1).reason.kind, 'aborted')
+  assert.equal(getRecord(registry, accountId).state, ACCOUNT_STATES.HALF_OPEN)
+  assert.equal(getRecord(registry, accountId).halfOpenPermits, 0,
+    'an attempt that reserved no permit must not release the original probe permit')
+})
+
+test('half-open permit: a genuinely reserved ABORTED attempt still returns its permit', async () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const accountId = implicitAccountId('p', 'm')
+  const registry = createAccountHealthRegistry({ halfOpenPermits: 1 })
+  const t0 = 1_700_000_000_000
+  noteFailure(registry, accountId, 'SERVER', t0)
+  stateOf(registry, accountId, getRecord(registry, accountId).until) // HALF_OPEN, permit intact
+  const runtime = abortedRuntime()
+  const adapter = new SmartAdapter({
+    runtime, chains, meter: fakeMeter(),
+    health: { enabled: true, accountHealth: registry },
+    logger: { warn: () => {}, error: () => {} },
+  })
+
+  const chunks = await collect(adapter)
+  assert.equal(runtime.calls, 1)
+  assert.equal(chunks.at(-1).reason.kind, 'aborted')
+  assert.equal(getRecord(registry, accountId).state, ACCOUNT_STATES.HALF_OPEN)
+  assert.equal(getRecord(registry, accountId).halfOpenPermits, 1, 'the reserved permit is handed back')
 })
