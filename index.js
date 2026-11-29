@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url'
 import { Config } from './schema.js'
 import { yaml } from './registry/registry-lib.mjs'
 import { SmartAdapter } from './lib/adapter.js'
-import { discoverAutoChain, migrateChainKeys } from './lib/chains.js'
+import { discoverAutoChain, deriveTierChains, migrateChainKeys } from './lib/chains.js'
+import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
+import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
 import { CostMeter } from './lib/cost-meter.js'
 import { buildHealthDeps } from './lib/health-setup.js' // L7: three-layer health power-on (default-on, opt-out)
 import { hydrateHealthEvidence } from './lib/health-persistence.js' // task-6: cold-start replay of persisted health evidence
@@ -27,6 +29,7 @@ import { readStatsState, clearStatsState } from './lib/stats-state.js' // CF-1: 
 import {
   normalizeRankingConfig, DEFAULT_RANKING_CONFIG, RANKING_STRATEGIES, RANKING_CONFIG_SCHEMA,
   ACCOUNT_RANKING_FIELDS, PRICE_FIELD_REGISTRY, PRICE_FALLBACKS, DEFAULT_TOKEN_MIX,
+  observedTokenMix, // P1: cold-start token mix from the real ledger
 } from './lib/ranking.js'
 
 /**
@@ -375,6 +378,85 @@ export function apply(ctx, config = Config({})) {
     }, 'dsh-smart-provider.health-hydration')
   }
 
+  // P1 stage 3: single source of truth for the live adapter state. The
+  // ledger-mix injection (sync effect) and async chain discovery BOTH call
+  // adapter.reconfigure(), which is a FULL replacement — writing a partial
+  // snapshot captured at apply() time lets the later one silently erase the
+  // earlier one's work. Each effect updates only its own piece here, then both
+  // commit the merged full state, so the final state always holds both.
+  let lateChains = chains
+  let lateAccounts = accounts
+  let lateRanking = ranking
+  const commitLateState = (extra = {}) => {
+    // `extra` lets the volatile-update path carry its own defaultEffort/
+    // timeoutMs while still inheriting the merged chains + accounts + ranking.
+    adapter.reconfigure({ chains: lateChains, accounts: lateAccounts, ranking: lateRanking, ...extra })
+  }
+  // Volatile edits re-derive values from raw config; reconcile them with the P1
+  // late state so a settings-page edit cannot silently erase tier chains or the
+  // ledger-injected mix. User authority always wins; otherwise keep the derived
+  // pieces. Kept as helpers so the handler stays a thin orchestrator.
+  const reconcileChainsForVolatile = nextChains => {
+    if (nextChains) lateChains = nextChains // explicit user config wins
+    // else keep the derived tier chains (do NOT regress to undefined)
+    return lateChains
+  }
+  const reconcileAccountsForVolatile = nextAccounts => {
+    if (nextAccounts) lateAccounts = nextAccounts // explicit user config wins
+    // else keep the current accounts (do NOT regress to the startup snapshot)
+    return lateAccounts
+  }
+  const reconcileRankingForVolatile = freshRanking => {
+    const raw = unwrap(config.ranking)
+    const rawMix = raw && typeof raw === 'object' ? raw.tokenMix : undefined
+    const explicitMix = !!rawMix && typeof rawMix === 'object'
+      && PRICE_FIELD_REGISTRY.some(field => Number.isFinite(rawMix[field.key]) && rawMix[field.key] >= 0)
+    if (explicitMix || !lateRanking?.effectiveMix) return freshRanking // user wins / nothing to carry
+    // Strip withRouting's materialized default tokenMix so the carried
+    // effectiveMix keeps working (same treatment as the ledger injection).
+    const { tokenMix: _defaultMix, ...rest } = freshRanking
+    return { ...rest, effectiveMix: lateRanking.effectiveMix }
+  }
+
+  // P1 stage 3: cold-start token-mix back-feed from the REAL ledger (SPEC C5).
+  // One-shot, fire-and-forget inside ctx.effect: the ledger is read ONCE at
+  // activation, never per request. A user who explicitly configured tokenMix
+  // keeps it (raw config, not the normalized default from withRouting).
+  const hasExplicitTokenMix = () => {
+    const raw = unwrap(config.ranking)?.tokenMix
+    return !!raw && typeof raw === 'object'
+      && PRICE_FIELD_REGISTRY.some(field => Number.isFinite(raw[field.key]) && raw[field.key] >= 0)
+  }
+  const readLedgerRows = () => {
+    if (!dir) return []
+    try {
+      return readFileSync(join(dir, 'cost.jsonl'), 'utf8')
+        .split('\n').filter(Boolean)
+        .map(line => { try { return JSON.parse(line) } catch { return null } })
+        .filter(Boolean)
+    } catch { return [] } // no ledger yet -> no evidence, keep DEFAULT_TOKEN_MIX
+  }
+  let mixInjected = false
+  ctx.effect(() => {
+    if (mixInjected) return () => {}
+    mixInjected = true
+    try {
+      if (hasExplicitTokenMix()) return () => {}
+      const mix = observedTokenMix(readLedgerRows())
+      if (!mix) return () => {}
+      // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
+      // injection so normalizeRankingConfig folds effectiveMix into tokenMix
+      // (otherwise the default tokenMix would suppress the observed mix).
+      const { tokenMix: _defaultMix, ...rankingWithoutTokenMix } = lateRanking
+      lateRanking = { ...rankingWithoutTokenMix, effectiveMix: mix }
+      commitLateState()
+      ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived token mix into ranking')
+    } catch (error) {
+      ctx.logger?.warn?.('dsh-smart-provider: ledger token-mix injection failed: %o', error)
+    }
+    return () => {}
+  }, 'dsh-smart-provider.ledger-mix-injection')
+
   // P1 user resource adaptation: when the user has NOT configured chains,
   // build a NEUTRAL auto chain from the live DSH registry instead of shipping
   // one account's model list. Discovery is async (listModels returns a
@@ -415,7 +497,22 @@ export function apply(ctx, config = Config({})) {
         ctx.logger?.info?.('dsh-smart-provider: no provider models discovered; auto chain stays empty (honest)')
         return
       }
-      adapter.reconfigure({ chains: { smart: auto }, accounts, ranking })
+      // P1 stage 3: differentiate the four virtual models from the SAME neutral
+      // pool. `isFree` must be real price evidence: priceForExact's exact-row
+      // result with estimated !== true (a name-only "free" hop resolves to an
+      // estimated tier hint and must NOT lead the cost chain — SPEC C4).
+      const isFree = hop => {
+        const price = priceForExact(hop.provider, hop.model)
+        return price?.estimated !== true && price?.priceTier === 'free'
+      }
+      // Speed evidence is in-process and cold-start-empty; snapshot once per
+      // refresh and use the same implicit hop key as the account pool. Without
+      // measurements every hop is unranked, so speed === neutral (honest).
+      const evidence = adapter.accountPool?.readSpeedEvidence?.() ?? {}
+      const ttftFor = hop => evidence[implicitAccountId(hop.provider, hop.model)]?.ttftMs
+      const tierChains = deriveTierChains(auto, { isFree, ttftFor })
+      lateChains = tierChains
+      commitLateState()
       ctx.logger?.info?.('dsh-smart-provider: discovered %d neutral auto hop(s) from live registry', auto.length)
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: auto-chain discovery failed (staying empty): %o', error)
@@ -533,10 +630,12 @@ export function apply(ctx, config = Config({})) {
         // health/routing can flip the pool's health wiring and the ranking
         // rewrite must not resurrect a registry the user just opted out of.
         applyHealthUpdate()
-        adapter.reconfigure({
-          chains: nextChains,
-          accounts: nextAccounts,
-          ranking: withRouting(unwrap(config.ranking)),
+        // P1: converge volatile edits onto the single late state instead of
+        // pushing raw values that would erase tier chains / effectiveMix.
+        reconcileChainsForVolatile(nextChains)
+        reconcileAccountsForVolatile(nextAccounts)
+        lateRanking = reconcileRankingForVolatile(withRouting(unwrap(config.ranking)))
+        commitLateState({
           defaultEffort: unwrap(config.defaultEffort),
           // P0-1: volatile timeout edits must reach the live adapter too.
           config: { timeoutMs: unwrap(config.timeoutMs) },

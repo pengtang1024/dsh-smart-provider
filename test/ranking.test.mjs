@@ -10,7 +10,7 @@ import {
   PRICE_FIELD_REGISTRY, DEFAULT_TOKEN_MIX, DEFAULT_RANKING_CONFIG,
   normalizeRankingConfig, normalizeAccountRanking, resolveEffectivePrice,
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
-  resolveWeights,
+  resolveWeights, observedTokenMix,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -246,4 +246,82 @@ test('explainScore returns score/factors/contributions/why with Chinese sentence
   assert.ok(exp.why.some(s => /等级/.test(s)))
   assert.ok(exp.why.some(s => /优先级/.test(s)))
   assert.ok(exp.why.some(s => /路由/.test(s)))
+})
+
+// ---------------------------------------------------------------------------
+// P1-2 / C5: ledger-derived token mix (pure function)
+// ---------------------------------------------------------------------------
+
+const MIX_ROW = (input, output, cacheRead, cacheWrite) => ({
+  input_tokens: input, output_tokens: output,
+  cache_read_tokens: cacheRead, cache_write_tokens: cacheWrite,
+  estimated_cost_usd: 0.001,
+})
+
+test('observedTokenMix derives weights from real ledger usage (>=20 samples)', () => {
+  // 20 rows: cache hits dominate (500 per row), output 10 per row, input 10 per row
+  const rows = Array.from({ length: 20 }, () => MIX_ROW(10, 10, 500, 0))
+  const mix = observedTokenMix(rows)
+  assert.deepEqual(Object.keys(mix).sort(), [
+    'cacheOutput', 'cacheRead', 'cacheWrite', 'input', 'output', 'reasoning',
+  ].sort())
+  // normalized with output=1 base: input 10/10=1, cacheRead 500/10=50
+  assert.ok(Math.abs(mix.input - 1) < 1e-9, `input=${mix.input}`)
+  assert.ok(Math.abs(mix.output - 1) < 1e-9, `output=${mix.output}`)
+  assert.ok(Math.abs(mix.cacheRead - 50) < 1e-9, `cacheRead=${mix.cacheRead}`)
+  assert.equal(mix.cacheWrite, 0)
+  assert.equal(mix.reasoning, 0)
+  assert.equal(mix.cacheOutput, 0)
+})
+
+test('observedTokenMix returns null below the minimum sample count', () => {
+  const rows = Array.from({ length: 19 }, () => MIX_ROW(10, 10, 500, 0))
+  assert.equal(observedTokenMix(rows), null)
+  // The threshold is configurable; lowering it admits the same 19 rows.
+  assert.ok(observedTokenMix(rows, { minSamples: 19 }) !== null)
+})
+
+test('observedTokenMix returns null for all-zero token rows (no NaN, no divide-by-zero)', () => {
+  const rows = Array.from({ length: 25 }, () => MIX_ROW(0, 0, 0, 0))
+  assert.equal(observedTokenMix(rows), null)
+})
+
+test('estimateTypicalCost uses cfg.effectiveMix when no explicit tokenMix was configured', () => {
+  // Priced model: input 1.4e-7, output 2.8e-7 (lib/pricing.example.json).
+  // Default mix favors cheap input 10:1; an observed all-output mix must
+  // raise the blend.
+  const a = account('mix', { provider: 'xiaomi' })
+  const model = 'mimo-v2.6-flash'
+  const observed = { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, cacheOutput: 0 }
+  const baseCfg = normalizeRankingConfig({ enabled: true, strategy: 'balanced' })
+  const base = estimateTypicalCost(a, model, baseCfg)
+  const cfg = normalizeRankingConfig({ enabled: true, strategy: 'balanced', effectiveMix: observed })
+  const withObserved = estimateTypicalCost(a, model, cfg)
+  assert.notEqual(withObserved.usdPerTypicalToken, base.usdPerTypicalToken)
+  assert.ok(withObserved.usdPerTypicalToken > base.usdPerTypicalToken)
+})
+
+test('estimateTypicalCost: explicit cfg.tokenMix wins over effectiveMix', () => {
+  const a = account('mix', { provider: 'xiaomi' })
+  const model = 'mimo-v2.6-flash'
+  const explicit = { input: 10, output: 1, cacheRead: 5, cacheWrite: 1, reasoning: 0, cacheOutput: 0 }
+  const observed = { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, cacheOutput: 0 }
+  const cfg = normalizeRankingConfig({ enabled: true, strategy: 'balanced', tokenMix: explicit, effectiveMix: observed })
+  const withObserved = estimateTypicalCost(a, model, cfg)
+  const withoutObserved = estimateTypicalCost(a, model, normalizeRankingConfig({ enabled: true, strategy: 'balanced', tokenMix: explicit }))
+  assert.deepEqual(withObserved, withoutObserved)
+})
+
+test('ledger mix feedback must never change resolved unit prices', () => {
+  const a = account('mix', { provider: 'xiaomi' })
+  const model = 'mimo-v2.6-flash'
+  // Keep all four priced fields non-zero in both mixes so the breakdown maps
+  // have identical keys — any price tampering would then change a value.
+  const observed = { input: 1, output: 10, cacheRead: 1, cacheWrite: 1, reasoning: 0, cacheOutput: 0 }
+  const base = estimateTypicalCost(a, model, normalizeRankingConfig({ enabled: true, strategy: 'balanced' }))
+  const mixed = estimateTypicalCost(a, model, normalizeRankingConfig({ enabled: true, strategy: 'balanced', effectiveMix: observed }))
+  // Same account + model => per-field unit prices in `breakdown` are identical;
+  // only the mix weights and therefore the blended typical cost may differ.
+  assert.deepEqual(mixed.breakdown, base.breakdown)
+  assert.notEqual(mixed.usdPerTypicalToken, base.usdPerTypicalToken)
 })
