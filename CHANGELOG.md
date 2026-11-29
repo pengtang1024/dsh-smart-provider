@@ -2,6 +2,23 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.13.0
+
+功能版本（2.12.0 → 2.13.0，2026-11-29）：新增「可配置请求超时」，并修复两层智能路由在配置了 ranking 键时静默退回 legacy 的问题；按语义 minor 递增。
+
+### 新增
+
+- **可配置请求超时**：新增 `timeoutMs` 配置（默认 30s，`volatile()` 支持热更新），每跳请求注入 AbortController；超时归类为 SERVER_JITTER，走既有 cooldown + 兜底链路。首字节到达即解除定时器（establishment boundary）；用户主动取消仍按 ABORTED 处理、不触发 cooldown 与兜底。
+
+### 修复
+
+- **两层智能路由静默退回 legacy**：修复 `withRouting()` 合并时丢失 `routing.enabled`，导致用户配置 ranking 键与 positionOverrides 后两层路由被跳过的问题；显式 `enabled:false` 仍被尊重。
+- **超时经 aborted finish chunk 上报时跳过兜底**：修复宿主用 `finish{reason.kind:'aborted'}` 上报超时时被误判为用户取消、跳过 cooldown 与兜底的问题。
+
+### 验证
+
+- `node scripts/run-tests.mjs --unit` 267/267；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 373/373；`git diff --check` 退出码 0；版本四处一致 `2.13.0`。
+
 ## 2.12.0
 
 功能版本（2.11.2 → 2.12.0，2026-11-29）：新增「配置链耗尽后自动兜底」能力，除非所有提供商的所有模型都不可用，否则请求成功；按语义 minor 递增。
