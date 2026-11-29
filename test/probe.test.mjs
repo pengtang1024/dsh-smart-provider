@@ -292,3 +292,129 @@ test('probe: a hydrated unknown row inside the short TTL suppresses the re-probe
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+// --- Real-host chunk-shape contracts (probe verdict regression) -------------
+// The host finish chunk carries reason.failure (NOT reason.error), with kind
+// 'error' / 'aborted'; its allowlisted normal kinds are stop | tool-calls |
+// max-tokens (HYPHENATED). Real TokenUsage has token counts only — no cost and
+// no billingSource — so a genuine host exchange can never claim 'free'; the
+// honest ceiling is 'cost=0 without billing-source confirmation'. These tests
+// pin verdictOf()/probeOne() against those shapes. lib/probe.js is deliberately
+// NOT changed here: these document current behavior, not a fix.
+
+test('probe: max-tokens finish kind is not a failure — free usage still yields free', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'smart-host-shape-'))
+  try {
+    const cacheFile = join(dir, 'cache.jsonl')
+    const runtime = fakeRuntime({
+      r1: [
+        { type: 'usage', usage: { cost: 0, billingSource: 'free-tier' } },
+        { type: 'finish', reason: { kind: 'max-tokens' } },
+      ],
+    })
+    const probe = createProbe({ runtime, availabilityRegistry: {}, cacheFile, ttlMs: 60_000 })
+    const { results } = await probe.probeModels([{ provider: 'r1', model: 'm1' }])
+    assert.equal(results[0].verdict, 'free', 'max-tokens is allowlisted, not a failure')
+    assert.match(results[0].evidence, /upstream usage cost/, 'verdict came from usage, not the finish reason')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('probe: tool-calls finish kind is not a failure — free usage still yields free', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'smart-host-shape-'))
+  try {
+    const cacheFile = join(dir, 'cache.jsonl')
+    const runtime = fakeRuntime({
+      r1: [
+        { type: 'usage', usage: { cost: 0, billingSource: 'free-tier' } },
+        { type: 'finish', reason: { kind: 'tool-calls' } },
+      ],
+    })
+    const probe = createProbe({ runtime, availabilityRegistry: {}, cacheFile, ttlMs: 60_000 })
+    const { results } = await probe.probeModels([{ provider: 'r1', model: 'm1' }])
+    assert.equal(results[0].verdict, 'free', 'tool-calls is allowlisted, not a failure')
+    assert.match(results[0].evidence, /upstream usage cost/, 'verdict came from usage, not the finish reason')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('probe: real host usage shape (token counts only, stop) is an honest unknown', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'smart-host-shape-'))
+  try {
+    const cacheFile = join(dir, 'cache.jsonl')
+    // Real DSH TokenUsage: inputTokens/outputTokens/... — no cost, no billingSource.
+    const runtime = fakeRuntime({
+      r1: [
+        { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } },
+        { type: 'finish', reason: { kind: 'stop' } },
+      ],
+    })
+    const probe = createProbe({ runtime, availabilityRegistry: {}, cacheFile, ttlMs: 60_000 })
+    const { results } = await probe.probeModels([{ provider: 'r1', model: 'm1' }])
+    assert.equal(results[0].verdict, 'unknown', 'cost=0 without billing-source proof is never free')
+    assert.match(results[0].evidence, /billing-source confirmation/, 'honest ceiling of the real host')
+    assert.equal(probe.peek('r1', 'm1'), undefined, 'an honest unknown is never projected as evidence')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('probe: host synthetic error finish (reason.failure.code=UNKNOWN) yields probe error: UNKNOWN', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'smart-host-shape-'))
+  try {
+    const cacheFile = join(dir, 'cache.jsonl')
+    const runtime = fakeRuntime({
+      r1: [
+        {
+          type: 'finish',
+          reason: { kind: 'error', failure: { code: 'UNKNOWN', message: 'something failed' } },
+        },
+      ],
+    })
+    const probe = createProbe({ runtime, availabilityRegistry: {}, cacheFile, ttlMs: 60_000 })
+    const { results } = await probe.probeModels([{ provider: 'r1', model: 'm1' }])
+    assert.equal(results[0].verdict, 'unknown')
+    assert.equal(results[0].evidence, 'probe error: UNKNOWN', 'current-shape behavior is locked down')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('probe: host aborted finish (reason.failure.code=ABORTED) yields probe error: ABORTED', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'smart-host-shape-'))
+  try {
+    const cacheFile = join(dir, 'cache.jsonl')
+    const runtime = fakeRuntime({
+      r1: [
+        { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED' } } },
+      ],
+    })
+    const probe = createProbe({ runtime, availabilityRegistry: {}, cacheFile, ttlMs: 60_000 })
+    const { results } = await probe.probeModels([{ provider: 'r1', model: 'm1' }])
+    assert.equal(results[0].verdict, 'unknown')
+    assert.equal(results[0].evidence, 'probe error: ABORTED', 'current-shape behavior is locked down')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('probe: non-allowlisted finish kind with no failure yields probe error: <kind> (not UNKNOWN)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'smart-host-shape-'))
+  try {
+    const cacheFile = join(dir, 'cache.jsonl')
+    // 'length' is NOT a real host kind — a bare reason with no failure object
+    // falls back to {code: kind}, proving it is not the source of the
+    // observed "probe error: UNKNOWN" rows.
+    const runtime = fakeRuntime({
+      r1: [{ type: 'finish', reason: { kind: 'length' } }],
+    })
+    const probe = createProbe({ runtime, availabilityRegistry: {}, cacheFile, ttlMs: 60_000 })
+    const { results } = await probe.probeModels([{ provider: 'r1', model: 'm1' }])
+    assert.equal(results[0].verdict, 'unknown')
+    assert.equal(results[0].evidence, 'probe error: length')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
