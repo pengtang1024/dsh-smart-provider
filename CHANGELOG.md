@@ -2,6 +2,18 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.12.0
+
+功能版本（2.11.2 → 2.12.0，2026-11-29）：新增「配置链耗尽后自动兜底」能力，除非所有提供商的所有模型都不可用，否则请求成功；按语义 minor 递增。
+
+### 新增
+
+- **配置链耗尽后自动兜底**：配置链的 hop 全部失败后，自动从实时发现的可用路由再试一轮，保证除非所有提供商所有模型都不可用否则请求成功。实现要点：兜底只跑一轮防死循环；排除 smart 自引用、虚拟 provider、已尝试 hop；免费/零价路由优先；复用现有账号池的冷却/健康/拓扑过滤；不套用 routing tier 过滤以保证触达全部已发现路由；routes 为空或未启用 health 时行为与旧版逐字节一致。
+
+### 验证
+
+- `node --check lib/adapter.js` 退出码 0；`node --test test/account-pool.test.mjs` 26 tests / 26 pass / 0 fail；`node scripts/run-tests.mjs --unit` 264 tests / 264 pass / 0 fail；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 360 tests / 360 pass / 0 fail；`git diff --check` 退出码 0。
+
 ## 2.11.2
 
 修复版本（2.11.1 → 2.11.2，2026-11-29）：修复设置页「花费与健康」tab 概览卡空白的问题（成本数据已计算但未渲染）；按语义 patch 递增。
