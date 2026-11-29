@@ -1,0 +1,222 @@
+/**
+ * D1/D2 wiring tests: the pure reliability helpers must be connected into the
+ * REAL index.js apply() production path (same lateRanking channel as P1):
+ *
+ *  1. cold-start ledger reliability evidence is injected as
+ *     ranking.reliabilityEvidence and actually demotes a scored account;
+ *  2. a volatile ranking edit does NOT erase the injected evidence;
+ *  3. an explicit user tokenMix blocks only the mix injection — the
+ *     reliability evidence is still injected and both coexist;
+ *  4. on a default cold start the final reconfigure keeps both the derived
+ *     tier chains and the injected reliabilityEvidence (no cross-effect loss).
+ *
+ * Like test/p1-wiring.test.mjs this suite imports the real index.js, which
+ * loads DSH packages from the Electron app.asar. It therefore runs under the
+ * Electron Node in the full gate; under plain Node (the --unit subset) the
+ * cases skip themselves rather than failing to resolve @deepseek-ai/*.
+ *
+ *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/d1d2-wiring.test.mjs
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { observedReliability, scoreAccounts, rankAccountsForHop } from '../lib/ranking.js'
+
+// `process.versions.electron` is the only reliable signal: ELECTRON_RUN_AS_NODE
+// is set globally in this shell even for plain Node, so it cannot distinguish.
+const hasDshRuntime = !!process.versions.electron
+const electronOnly = hasDshRuntime ? {} : { skip: 'needs Electron runtime (DSH app.asar) to import index.js' }
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+/** Minimal cordis-shaped ctx; captures every adapter.reconfigure() argument. */
+function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
+  const handlers = new Map()
+  const on = (event, fn) => {
+    if (!handlers.has(event)) handlers.set(event, [])
+    handlers.get(event).push(fn)
+    return () => {}
+  }
+  const emit = (event, payload) => {
+    for (const fn of [...(handlers.get(event) ?? [])]) fn(payload)
+  }
+  const reconfigureCalls = []
+  const runtime = {
+    registerAdapter(_names, adapter) {
+      const original = adapter.reconfigure.bind(adapter)
+      adapter.reconfigure = arg => {
+        reconfigureCalls.push(arg)
+        return original(arg)
+      }
+      return () => {}
+    },
+    stream: async function* () {},
+    listProviders,
+    listModels,
+    registerConfigurableProviders() { return () => {} },
+  }
+  const ctx = {
+    llm: runtime,
+    on,
+    effect(fn) { fn(); return () => {} },
+    get() { return undefined },
+    reflect: { provide() {} },
+    logger: { info() {}, warn() {}, error() {} },
+  }
+  return { ctx, reconfigureCalls, emit }
+}
+
+/**
+ * 20 rows for acc-a: 10 successes (4 slow @45000ms, 6 @500ms) + 10 failures
+ * with an absurd duration (D2 red line: failed durations never enter slowRate).
+ * Token counts are non-zero so observedTokenMix also has something to say.
+ */
+function reliabilityRows() {
+  const rows = []
+  for (let i = 0; i < 10; i++) {
+    rows.push({
+      account_id: 'acc-a', failure_code: null,
+      duration_ms: i < 4 ? 45000 : 500, ttft_ms: 300,
+      input_tokens: 10, output_tokens: 100,
+    })
+  }
+  for (let i = 0; i < 10; i++) {
+    rows.push({
+      account_id: 'acc-a', failure_code: 'ETIMEDOUT',
+      duration_ms: 9999999, ttft_ms: null,
+      input_tokens: 10, output_tokens: 100,
+    })
+  }
+  return rows
+}
+
+const EXPECTED = Object.freeze({ failRate: 0.5, slowRate: 0.4, samples: 20 })
+
+test('cold-start ledger reliability is injected and demotes the scored account', electronOnly, async () => {
+  const rows = reliabilityRows()
+  const dir = mkdtempSync(join(tmpdir(), 'd1d2-cold-'))
+  try {
+    writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+    // Explicit chains keep discovery out of the reconfigure log; only the
+    // ledger injection can call reconfigure here.
+    const { ctx, reconfigureCalls } = makeHarness()
+    apply(ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+    })
+    await flush(); await flush()
+
+    assert.equal(reconfigureCalls.length, 1, 'ledger injection reconfigures exactly once')
+    const { ranking } = reconfigureCalls[0]
+    assert.deepEqual(ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
+      'ranking must carry the observed reliability evidence')
+
+    // Prove the injected evidence really drives both scoring paths: two
+    // otherwise identical accounts, acc-a has evidence, acc-b has none.
+    const a = { id: 'acc-a', provider: 'p', ranking: { tier: 'premium', speedTier: 'fast' } }
+    const b = { id: 'acc-b', provider: 'p', ranking: { tier: 'premium', speedTier: 'fast' } }
+    const cfg = { ...ranking, strategy: 'balanced' }
+    const entries = scoreAccounts([a, b], 'm', cfg, { usage: {} })
+    const scoreOf = id => entries.find(entry => entry.account.id === id).score
+    const penalty = (1 - EXPECTED.failRate) * (1 - EXPECTED.slowRate) // 0.3
+    assert.ok(Math.abs(scoreOf('acc-a') / scoreOf('acc-b') - penalty) < 1e-9,
+      'scoreAccounts must multiply by the reliability penalty')
+    assert.deepEqual(rankAccountsForHop([a, b], [a, b], 'm', { provider: 'p' }, cfg, { usage: {} })
+      .map(account => account.id), ['acc-b', 'acc-a'],
+      'the demoted account must rank below the evidence-free one')
+    assert.equal(observedReliability(rows)['acc-a'].slowRate, 0.4,
+      'failed-request durations must not enter slowRate (D2 red line)')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('volatile ranking edit preserves the injected reliabilityEvidence', electronOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'd1d2-volatile-'))
+  try {
+    writeFileSync(join(dir, 'cost.jsonl'),
+      reliabilityRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+    const rankingHolder = { value: { strategy: 'balanced' } }
+    const config = {
+      health: false,
+      costDir: dir,
+      ranking: { get: () => rankingHolder.value },
+    }
+    const { ctx, reconfigureCalls, emit } = makeHarness({
+      listProviders: () => ['p-alpha', 'p-beta'],
+      listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
+    })
+    apply(ctx, config)
+    await flush(); await flush(); await flush()
+
+    const before = reconfigureCalls.at(-1)
+    assert.deepEqual(before.ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
+      'reliability evidence present before the volatile edit')
+
+    // Settings page changes a ranking field and fires the volatile event.
+    rankingHolder.value = { strategy: 'speed-first' }
+    emit('loader/volatile-update', ['ranking'])
+
+    const last = reconfigureCalls.at(-1)
+    assert.equal(last.ranking.strategy, 'speed-first', 'the new user ranking value must apply')
+    assert.deepEqual(last.ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
+      'volatile ranking edit must PRESERVE the injected reliabilityEvidence')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('explicit user tokenMix coexists with the injected reliabilityEvidence', electronOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'd1d2-explicit-'))
+  try {
+    writeFileSync(join(dir, 'cost.jsonl'),
+      reliabilityRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+    const { ctx, reconfigureCalls } = makeHarness()
+    apply(ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+      ranking: { tokenMix: { input: 10, output: 1, cacheRead: 5 } },
+    })
+    await flush(); await flush()
+
+    assert.equal(reconfigureCalls.length, 1,
+      'an explicit tokenMix blocks only mix injection, not reliability injection')
+    const { ranking } = reconfigureCalls[0]
+    assert.equal(ranking.tokenMix.input, 10, 'explicit tokenMix must stay authoritative')
+    assert.equal(ranking.effectiveMix, undefined, 'no ledger mix may be injected over an explicit tokenMix')
+    assert.deepEqual(ranking.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
+      'reliability evidence must still be injected alongside the explicit tokenMix')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('default cold start: last reconfigure keeps tier chains + reliabilityEvidence', electronOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'd1d2-cross-'))
+  try {
+    writeFileSync(join(dir, 'cost.jsonl'),
+      reliabilityRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+    const { ctx, reconfigureCalls } = makeHarness({
+      listProviders: () => ['p-alpha', 'p-beta'],
+      listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
+    })
+    apply(ctx, { health: false, costDir: dir }) // no explicit chains / ranking
+    await flush(); await flush(); await flush()
+
+    assert.ok(reconfigureCalls.length >= 1)
+    const last = reconfigureCalls.at(-1)
+    assert.deepEqual(Object.keys(last.chains ?? {}).sort(), ['balanced', 'cost', 'smart', 'speed'],
+      'all four derived tier chains must survive the final reconfigure')
+    assert.deepEqual(last.ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
+      'reliability evidence must also survive (no cross-effect overwrite)')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

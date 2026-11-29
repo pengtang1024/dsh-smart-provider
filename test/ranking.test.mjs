@@ -10,7 +10,7 @@ import {
   PRICE_FIELD_REGISTRY, DEFAULT_TOKEN_MIX, DEFAULT_RANKING_CONFIG,
   normalizeRankingConfig, normalizeAccountRanking, resolveEffectivePrice,
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
-  resolveWeights, observedTokenMix,
+  resolveWeights, observedTokenMix, observedReliability,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -324,4 +324,135 @@ test('ledger mix feedback must never change resolved unit prices', () => {
   // only the mix weights and therefore the blended typical cost may differ.
   assert.deepEqual(mixed.breakdown, base.breakdown)
   assert.notEqual(mixed.usdPerTypicalToken, base.usdPerTypicalToken)
+})
+
+// ---------------------------------------------------------------------------
+// D1 (reliability) / D2 (duration long tail): ledger-derived routing penalty
+// ---------------------------------------------------------------------------
+
+const REL_ROW = (accountId, failureCode, durationMs) => ({
+  account_id: accountId,
+  failure_code: failureCode,
+  duration_ms: durationMs,
+  input_tokens: 10,
+  output_tokens: 10,
+})
+
+test('observedReliability aggregates failRate over successes and slowRate over successes only', () => {
+  // 20 rows for acc-a: 10 success (4 slow: >30000ms) + 10 failures;
+  // 20 rows for acc-b: 20 success, none slow.
+  const rowsA = Array.from({ length: 20 }, (_, i) =>
+    REL_ROW('acc-a', i < 10 ? null : 'ETIMEDOUT', i < 4 ? 45000 : 1200))
+  const rowsB = Array.from({ length: 20 }, () => REL_ROW('acc-b', null, 500))
+  const result = observedReliability([...rowsA, ...rowsB])
+  assert.deepEqual(Object.keys(result).sort(), ['acc-a', 'acc-b'])
+  assert.equal(result['acc-a'].samples, 20)
+  assert.equal(result['acc-a'].failRate, 0.5)
+  // 4 slow / 10 successes = 0.4 (failures must NOT be counted here)
+  assert.equal(result['acc-a'].slowRate, 0.4)
+  assert.equal(result['acc-b'].failRate, 0)
+  assert.equal(result['acc-b'].slowRate, 0)
+})
+
+test('observedReliability never mixes failed-request durations into slowRate (D2 red line)', () => {
+  // Every failed row has an enormous duration; if a wrong implementation
+  // counted them as slow successes slowRate would be 0.5 instead of 0.
+  const rows = Array.from({ length: 20 }, (_, i) =>
+    REL_ROW('acc', i < 10 ? null : 'EFAIL', i < 10 ? 100 : 9_999_999))
+  const result = observedReliability(rows)
+  assert.equal(result.acc.failRate, 0.5)
+  assert.equal(result.acc.slowRate, 0)
+})
+
+test('observedReliability skips under-sampled accounts and returns null when all are sparse', () => {
+  const sparse = Array.from({ length: 19 }, () => REL_ROW('sparse', null, 100))
+  assert.equal(observedReliability(sparse), null)
+  const rows = [...sparse, ...Array.from({ length: 20 }, () => REL_ROW('rich', null, 100))]
+  const result = observedReliability(rows)
+  assert.deepEqual(Object.keys(result), ['rich'])
+})
+
+test('observedReliability honors the near-window bound (tail rows only)', () => {
+  // 20 ancient failures then 20 recent successes: window=20 sees only successes.
+  const rows = [
+    ...Array.from({ length: 20 }, () => REL_ROW('acc', 'EOLD', 100)),
+    ...Array.from({ length: 20 }, () => REL_ROW('acc', null, 100)),
+  ]
+  const recent = observedReliability(rows, { window: 20 })
+  assert.equal(recent.acc.failRate, 0)
+  assert.equal(recent.acc.samples, 20)
+  const all = observedReliability(rows, { window: 200 })
+  assert.equal(all.acc.failRate, 0.5)
+  assert.equal(all.acc.samples, 40)
+})
+
+test('byte-equivalence: no reliability evidence keeps scoreAccounts/rankAccountsForHop identical', () => {
+  const A = account('A', { tier: 'premium', speedTier: 'fast', priceTier: 'high' })
+  const B = account('B', { tier: 'standard', speedTier: 'normal', priceTier: 'mid' })
+  const cfg = normalizeRankingConfig({ enabled: true, strategy: 'balanced' })
+  const ctx = { domain: [A, B], usage: new Map([['A', 0], ['B', 1]]) }
+  const scored = scoreAccounts([A, B], 'm1', cfg, ctx)
+  // Pinned values from the pre-D1/D2 code — must remain byte-for-byte equal.
+  assert.equal(scored.find(x => x.account.id === 'A').score, 0.75)
+  assert.equal(scored.find(x => x.account.id === 'B').score, 0.55)
+  const ranked = rankAccountsForHop([A, B], [A, B], 'm1', { provider: 'p' }, cfg, ctx)
+  assert.deepEqual(ranked.map(x => x.id), ['A', 'B'])
+  // Passing an empty evidence object also keeps the same path.
+  const withEmpty = normalizeRankingConfig({ enabled: true, strategy: 'balanced', reliabilityEvidence: {} })
+  const scoredEmpty = scoreAccounts([A, B], 'm1', withEmpty, ctx)
+  assert.deepEqual(scoredEmpty.map(x => x.score), scored.map(x => x.score))
+  assert.deepEqual(scoredEmpty.map(x => x.factors), scored.map(x => x.factors))
+  assert.deepEqual(scoredEmpty.map(x => x.contributions), scored.map(x => x.contributions))
+})
+
+test('reliability penalty multiplies the score and reorders equally-configured accounts', () => {
+  // A and B are identical except for reliability evidence: A has a 50%
+  // failure rate and 0 slow rate; B has no evidence (penalty = 1).
+  const A = account('A', { tier: 'premium', speedTier: 'fast', priceTier: 'high' })
+  const B = account('B', { tier: 'premium', speedTier: 'fast', priceTier: 'high' })
+  const ctx = { domain: [A, B], usage: new Map([['A', 0], ['B', 0]]) }
+  const baseCfg = normalizeRankingConfig({ enabled: true, strategy: 'balanced' })
+  const base = scoreAccounts([A, B], 'm1', baseCfg, ctx)
+  const baseScore = base[0].score
+  assert.equal(base[0].score, base[1].score)
+
+  const reliability = { A: { failRate: 0.5, slowRate: 0, samples: 20 } }
+  const penalizedCfg = normalizeRankingConfig({ enabled: true, strategy: 'balanced', reliabilityEvidence: reliability })
+  const penalized = scoreAccounts([A, B], 'm1', penalizedCfg, ctx)
+  const scoreA = penalized.find(x => x.account.id === 'A').score
+  const scoreB = penalized.find(x => x.account.id === 'B').score
+  // penalty(A) = (1-0.5)*(1-0) = 0.5; B keeps base score.
+  assert.equal(scoreA, baseScore * 0.5)
+  assert.equal(scoreB, baseScore)
+  // contributors/factors untouched by the penalty.
+  assert.deepEqual(penalized.find(x => x.account.id === 'A').factors, base[0].factors)
+  assert.deepEqual(penalized.find(x => x.account.id === 'A').contributions, base[0].contributions)
+
+  // Both score paths agree: B ranks ahead of A once A is penalized.
+  const hop = { provider: 'p' }
+  const ranked = rankAccountsForHop([A, B], [A, B], 'm1', hop, penalizedCfg, ctx)
+  assert.deepEqual(ranked.map(x => x.id), ['B', 'A'])
+})
+
+test('reliability penalty combines both factors and clamps explicit values to [0,1]', () => {
+  const A = account('A', { tier: 'premium', speedTier: 'fast', priceTier: 'high' })
+  const cfgBase = normalizeRankingConfig({ enabled: true, strategy: 'balanced' })
+  const base = scoreAccounts([A], 'm1', cfgBase, { domain: [A], usage: new Map() })[0].score
+  // Explicit config wins over the evidence channel; invalid values are dropped.
+  const cfg = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    reliability: { A: { failRate: 0.2, slowRate: 0.5, samples: 20 } },
+    reliabilityEvidence: { A: { failRate: 0, slowRate: 0, samples: 20 } },
+  })
+  const scored = scoreAccounts([A], 'm1', cfg, { domain: [A], usage: new Map() })[0].score
+  // (1-0.2)*(1-0.5) = 0.4
+  assert.equal(scored, base * 0.4)
+  const invalid = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    // Out-of-range / non-finite entries are rejected wholesale (no partial
+    // evidence): both rates must be finite numbers in [0,1].
+    reliability: { A: { failRate: 7, slowRate: -1, samples: 20 } },
+  })
+  const invalidScore = scoreAccounts([A], 'm1', invalid, { domain: [A], usage: new Map() })[0].score
+  assert.equal(invalidScore, base, 'invalid evidence must be dropped -> penalty 1')
 })

@@ -30,6 +30,7 @@ import {
   normalizeRankingConfig, DEFAULT_RANKING_CONFIG, RANKING_STRATEGIES, RANKING_CONFIG_SCHEMA,
   ACCOUNT_RANKING_FIELDS, PRICE_FIELD_REGISTRY, PRICE_FALLBACKS, DEFAULT_TOKEN_MIX,
   observedTokenMix, // P1: cold-start token mix from the real ledger
+  observedReliability, // D1/D2: cold-start reliability evidence from the same ledger
 } from './lib/ranking.js'
 
 /**
@@ -411,11 +412,23 @@ export function apply(ctx, config = Config({})) {
     const rawMix = raw && typeof raw === 'object' ? raw.tokenMix : undefined
     const explicitMix = !!rawMix && typeof rawMix === 'object'
       && PRICE_FIELD_REGISTRY.some(field => Number.isFinite(rawMix[field.key]) && rawMix[field.key] >= 0)
-    if (explicitMix || !lateRanking?.effectiveMix) return freshRanking // user wins / nothing to carry
-    // Strip withRouting's materialized default tokenMix so the carried
-    // effectiveMix keeps working (same treatment as the ledger injection).
-    const { tokenMix: _defaultMix, ...rest } = freshRanking
-    return { ...rest, effectiveMix: lateRanking.effectiveMix }
+    // D1/D2: an explicitly configured per-account reliability map outranks the
+    // ledger-derived reliabilityEvidence (same precedence as normalizeRankingConfig).
+    const explicitReliability = !!(raw && typeof raw === 'object' && raw.reliability
+      && typeof raw.reliability === 'object')
+    const carryMix = !explicitMix && !!lateRanking?.effectiveMix
+    const carryReliability = !explicitReliability && !!lateRanking?.reliabilityEvidence
+    if (!carryMix && !carryReliability) return freshRanking // user wins / nothing to carry
+
+    let next = freshRanking
+    if (carryMix) {
+      // Strip withRouting's materialized default tokenMix so the carried
+      // effectiveMix keeps working (same treatment as the ledger injection).
+      const { tokenMix: _defaultMix, ...rest } = next
+      next = { ...rest, effectiveMix: lateRanking.effectiveMix }
+    }
+    if (carryReliability) next = { ...next, reliabilityEvidence: lateRanking.reliabilityEvidence }
+    return next
   }
 
   // P1 stage 3: cold-start token-mix back-feed from the REAL ledger (SPEC C5).
@@ -436,26 +449,36 @@ export function apply(ctx, config = Config({})) {
         .filter(Boolean)
     } catch { return [] } // no ledger yet -> no evidence, keep DEFAULT_TOKEN_MIX
   }
-  let mixInjected = false
+  let ledgerEvidenceInjected = false
   ctx.effect(() => {
-    if (mixInjected) return () => {}
-    mixInjected = true
+    if (ledgerEvidenceInjected) return () => {}
+    ledgerEvidenceInjected = true
     try {
-      if (hasExplicitTokenMix()) return () => {}
-      const mix = observedTokenMix(readLedgerRows())
-      if (!mix) return () => {}
-      // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
-      // injection so normalizeRankingConfig folds effectiveMix into tokenMix
-      // (otherwise the default tokenMix would suppress the observed mix).
-      const { tokenMix: _defaultMix, ...rankingWithoutTokenMix } = lateRanking
-      lateRanking = { ...rankingWithoutTokenMix, effectiveMix: mix }
+      // D1/D2: read the ledger ONCE and derive both signals in the same effect;
+      // mix and reliability are independent (an explicit tokenMix blocks only
+      // the mix injection, never the reliability evidence).
+      const rows = readLedgerRows()
+      const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
+      const rel = observedReliability(rows)
+      if (!mix && !rel) return () => {}
+      let next = lateRanking
+      if (mix) {
+        // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
+        // injection so normalizeRankingConfig folds effectiveMix into tokenMix
+        // (otherwise the default tokenMix would suppress the observed mix).
+        const { tokenMix: _defaultMix, ...rankingWithoutTokenMix } = next
+        next = { ...rankingWithoutTokenMix, effectiveMix: mix }
+      }
+      if (rel) next = { ...next, reliabilityEvidence: rel }
+      lateRanking = next
       commitLateState()
-      ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived token mix into ranking')
+      ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived %s into ranking',
+        mix && rel ? 'token mix + reliability evidence' : mix ? 'token mix' : 'reliability evidence')
     } catch (error) {
-      ctx.logger?.warn?.('dsh-smart-provider: ledger token-mix injection failed: %o', error)
+      ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
     }
     return () => {}
-  }, 'dsh-smart-provider.ledger-mix-injection')
+  }, 'dsh-smart-provider.ledger-ranking-evidence-injection')
 
   // P1 user resource adaptation: when the user has NOT configured chains,
   // build a NEUTRAL auto chain from the live DSH registry instead of shipping
