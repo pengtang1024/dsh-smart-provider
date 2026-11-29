@@ -2315,6 +2315,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       price: 'health.freeMeasuredPrice',
       probe: 'health.freeMeasuredProbe',
       billing: 'health.freeMeasuredBilling',
+      ledger: 'health.freeMeasuredLedger',
     }
     const freeTagText = (t, tag) => {
       if (!tag || tag.free !== true) return t('health.freeNone')
@@ -3531,6 +3532,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'health.freeMeasuredPrice': '实测免费（价格表）',
       'health.freeMeasuredProbe': '实测免费（探测）',
       'health.freeMeasuredBilling': '实测免费（账单）',
+      'health.freeMeasuredLedger': '实测免费（账本）',
     }
 const en = {
       nav: 'Smart provider',
@@ -3735,6 +3737,7 @@ const en = {
       'health.freeMeasuredPrice': 'Measured free (price list)',
       'health.freeMeasuredProbe': 'Measured free (probe)',
       'health.freeMeasuredBilling': 'Measured free (billing)',
+      'health.freeMeasuredLedger': 'Measured free (ledger)',
     }
 const de = {
       nav: 'Smart-Provider',
@@ -4024,6 +4027,7 @@ const de = {
       'health.freeMeasuredPrice': 'Gemessen kostenlos (Preisliste)',
       'health.freeMeasuredProbe': 'Gemessen kostenlos (Sonde)',
       'health.freeMeasuredBilling': 'Gemessen kostenlos (Abrechnung)',
+      'health.freeMeasuredLedger': 'Gemessen kostenlos (Ledger)',
     }
 const es = {
       nav: 'Proveedor inteligente',
@@ -4313,6 +4317,7 @@ const es = {
       'health.freeMeasuredPrice': 'Gratis medido (lista de precios)',
       'health.freeMeasuredProbe': 'Gratis medido (sonda)',
       'health.freeMeasuredBilling': 'Gratis medido (facturación)',
+      'health.freeMeasuredLedger': 'Gratis medido (libro de registro)',
     }
     const fr = {
       nav: 'Fournisseur intelligent',
@@ -4517,6 +4522,7 @@ const es = {
       'health.freeMeasuredPrice': 'Gratuit mesuré (tarif)',
       'health.freeMeasuredProbe': 'Gratuit mesuré (sonde)',
       'health.freeMeasuredBilling': 'Gratuit mesuré (facturation)',
+      'health.freeMeasuredLedger': 'Gratuit mesuré (registre)',
     }
     const pt = {
       nav: 'Provedor inteligente',
@@ -4721,6 +4727,7 @@ const es = {
       'health.freeMeasuredPrice': 'Gratuito medido (tabela de preços)',
       'health.freeMeasuredProbe': 'Gratuito medido (sonda)',
       'health.freeMeasuredBilling': 'Gratuito medido (faturamento)',
+      'health.freeMeasuredLedger': 'Gratuito medido (razão)',
     }
 const ru = {
       nav: 'Умный провайдер',
@@ -5010,6 +5017,7 @@ const ru = {
       'health.freeMeasuredPrice': 'Бесплатно (по прайс-листу)',
       'health.freeMeasuredProbe': 'Бесплатно (по зонду)',
       'health.freeMeasuredBilling': 'Бесплатно (по счёту)',
+      'health.freeMeasuredLedger': 'Бесплатно (по журналу)',
     }
     return {
       // 组件级 inject 列出 Host 提供的 remote.<子服务>（llm/session/settings 等）。

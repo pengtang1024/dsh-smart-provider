@@ -218,6 +218,7 @@ test('I18N-1: the 18 previously dropped keys exist in all seven dictionaries', (
     'cost.col.tps', 'cost.col.cost', 'cost.col.status',
     'health.freeMeasured', 'health.freeMeasuredPrice',
     'health.freeMeasuredProbe', 'health.freeMeasuredBilling',
+    'health.freeMeasuredLedger',
   ]
   for (const key of required) {
     for (const loc of LOCALES) {
@@ -262,4 +263,25 @@ test('I18N-4: placeholders agree across locales and cost.overviewLine uses plain
     'zh cost.overviewLine must use a plain {total} placeholder')
   assert.doesNotMatch(dictionaries.zh['cost.overviewLine'], /\$\{total\}/,
     'zh cost.overviewLine must not double the dollar sign')
+})
+
+test('FREE-LEDGER: a measured-free ledger tag resolves to the ledger-specific key', () => {
+  // client.js is a browser module; assert at source level and evaluate the pure
+  // helper in an isolated vm with a stub t(key) => key (same trade as the gates above).
+  const sourceKey = region('const FREE_MEASURED_SOURCE_KEY = {')
+  assert.match(sourceKey, /ledger:\s*'health\.freeMeasuredLedger'/,
+    'FREE_MEASURED_SOURCE_KEY must map ledger to its own i18n key')
+  const freeTagText = region('const freeTagText = (t, tag) => {')
+  const tagText = vm.runInNewContext(
+    'const str = v => (typeof v === "string" ? v : "")\n' +
+      sourceKey + '\n' + freeTagText + '\n' + ';freeTagText',
+  )
+  const stubT = key => key
+  assert.equal(tagText(stubT, { free: true, level: 'measured', source: 'ledger' }),
+    'health.freeMeasuredLedger',
+    'ledger source must NOT fall back to the generic health.freeMeasured label')
+  // Guard the untouched fallback for an unrecognised source.
+  assert.equal(tagText(stubT, { free: true, level: 'measured', source: 'unknown' }),
+    'health.freeMeasured',
+    'unknown source must still fall back to the generic label')
 })
