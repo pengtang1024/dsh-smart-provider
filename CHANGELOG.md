@@ -2,6 +2,18 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.11.2
+
+修复版本（2.11.1 → 2.11.2，2026-11-29）：修复设置页「花费与健康」tab 概览卡空白的问题（成本数据已计算但未渲染）；按语义 patch 递增。
+
+### 修复
+
+- **概览卡恢复渲染成本数据**：恢复 `{overview}` 渲染，概览卡重新显示「预估成本 / 记录数 / 节省」三行数据及 loading / error / 空态（此前 11-26 加刷新按钮时丢失）。
+
+### 验证
+
+- `node --check client.js` 退出码 0；`node --test test/free-ui-chain.test.mjs` 11 tests / 11 pass / 0 fail；`node scripts/run-tests.mjs --unit` 264 tests / 264 pass / 0 fail；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 355 tests / 355 pass / 0 fail；`git diff --check` 退出码 0；版本四处一致 `2.11.2`（package.json / client.js / FX3-5 测试 / CHANGELOG）。
+
 ## 2.11.1
 
 修复版本（2.11.0 → 2.11.1，2026-11-29）：修复设置页「花费」tab 两个翻译键缺失导致显示裸键的问题；按语义 patch 递增。
