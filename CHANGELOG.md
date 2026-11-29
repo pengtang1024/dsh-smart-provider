@@ -2,6 +2,19 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.11.1
+
+修复版本（2.11.0 → 2.11.1，2026-11-29）：修复设置页「花费」tab 两个翻译键缺失导致显示裸键的问题；按语义 patch 递增。
+
+### 修复
+
+- **补齐花费页两个缺失的翻译键**：`cost.overviewTitle` / `cost.detailTitle` 补齐中英德西法葡俄七语翻译，消除设置页「花费」tab 显示裸键的问题。
+- **放宽 I18N 门禁正则覆盖驼峰段名键**：修正静态扫描正则以识别驼峰命名的段名键，防止同类缺键再次漏检。
+
+### 验证
+
+- `node --check client.js` 退出码 0；`node --test test/free-ui-chain.test.mjs` 11 tests / 11 pass / 0 fail；`node scripts/run-tests.mjs --unit` 264 tests / 264 pass / 0 fail；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 355 tests / 355 pass / 0 fail；`git diff --check` 退出码 0；版本四处一致 `2.11.1`（package.json / client.js / FX3-5 测试 / CHANGELOG）。
+
 ## 2.11.0
 
 功能版本（2.10.3 → 2.11.0，2026-11-29）：智能虚拟模型在模型选择器中置顶、恢复设置页「Smart 智能路由」分区，修复两个 failover / 冷却误报问题与 Node 24 schemastery ESM 加载竞态；按语义 minor 递增（含 feat）。
