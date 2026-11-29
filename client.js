@@ -2467,6 +2467,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                   const cooling = state === 'COOLING' || state === 'HALF_OPEN'
                   const remain = cooling ? remainNow(row) : 0
                   const fullId = str(row.id)
+                  const shownId = displayId(fullId) || '—'
+                  const provider = str(row.provider)
+                  // 隐式账号 id 即 hop:provider/model，displayId() 去前缀后已含 provider，
+                  // 不再重复；显式账号 id 是用户自定义名，内联 provider 才能看出路由归属。
+                  const inlineProvider = provider && !shownId.startsWith(provider + '/') ? provider : ''
                   const detail = [
                     t('health.provider') + ': ' + (str(row.provider) || '—'),
                     models.length ? fmt(t, 'health.accountModels', { models: models.join(' · ') }) : null,
@@ -2482,10 +2487,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                   return h('tr', { key: `a:${fullId || i}`, title: detail },
                     h('td', { style: idCell },
                       h('div', { title: fullId || undefined },
-                        displayId(fullId) || '—',
+                        shownId,
                         row.implicit === true ? h('span', { style: implicitBadge }, t('health.implicit')) : null,
+                        inlineProvider ? h('span', { style: S.muted }, ' · ' + inlineProvider) : null,
                       ),
-                      h('div', { style: S.muted }, str(row.provider) || '—'),
                     ),
                     h('td', { style: S.td },
                       h('div', null,
