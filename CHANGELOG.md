@@ -9,10 +9,11 @@
 ### 新增
 
 - **配置链耗尽后自动兜底**：配置链的 hop 全部失败后，自动从实时发现的可用路由再试一轮，保证除非所有提供商所有模型都不可用否则请求成功。实现要点：兜底只跑一轮防死循环；排除 smart 自引用、虚拟 provider、已尝试 hop；免费/零价路由优先；复用现有账号池的冷却/健康/拓扑过滤；不套用 routing tier 过滤以保证触达全部已发现路由；routes 为空或未启用 health 时行为与旧版逐字节一致。
+- **零可调度账号场景同样兜底**：兜底覆盖两种触发场景——一是配置链各 hop 全部尝试失败后转从已发现路由兜底；二是配置链在规划阶段就没有任何可调度账号（账号全部冷却 / 被 tier 过滤排除）时，同样改为从已发现路由继续尝试，而不是直接返回错误。
 
 ### 验证
 
-- `node --check lib/adapter.js` 退出码 0；`node --test test/account-pool.test.mjs` 26 tests / 26 pass / 0 fail；`node scripts/run-tests.mjs --unit` 264 tests / 264 pass / 0 fail；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 360 tests / 360 pass / 0 fail；`git diff --check` 退出码 0。
+- `node --check lib/adapter.js` 退出码 0；`node --test test/account-pool.test.mjs` 28 tests / 28 pass / 0 fail；`node scripts/run-tests.mjs --unit` 264 tests / 264 pass / 0 fail；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 362 tests / 362 pass / 0 fail；`git diff --check` 退出码 0。
 
 ## 2.11.2
 
