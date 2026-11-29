@@ -444,3 +444,113 @@ test('half-open permit: a genuinely reserved ABORTED attempt still returns its p
   assert.equal(getRecord(registry, accountId).state, ACCOUNT_STATES.HALF_OPEN)
   assert.equal(getRecord(registry, accountId).halfOpenPermits, 1, 'the reserved permit is handed back')
 })
+
+// ---------------------------------------------------------------------------
+// Chain-exhaustion fallback (2026-11-29)
+// The user's contract: smart routing must still succeed as long as ANY
+// discovered provider/model works, even when the configured chain is a single
+// dead hop. `adapter.routes` holds the live discovery result (index.js:387),
+// so the fallback needs no extra I/O and is attempted exactly once.
+// ---------------------------------------------------------------------------
+
+const FALLBACK_CHAINS = { smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }] }
+
+test('configured chain exhausted: falls back to discovered routes and succeeds', async () => {
+  const runtime = fakeRuntime({
+    'x-opencode-free/hy4-flash-free': [failureChunk('SERVER')],
+    'p3/free-model': [{ type: 'text-delta', text: 'ok' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  const meter = fakeMeter()
+  const warnings = []
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter,
+    logger: { warn: (...args) => warnings.push(args.map(String).join(' ')), error: () => {} },
+  })
+  adapter.routes = [
+    { provider: 'smart', models: ['never-self'] },                          // self-reference: excluded
+    { provider: 'x-opencode-free', models: [{ id: 'hy4-flash-free' }] },    // already tried: excluded
+    { provider: 'p2', models: [{ id: 'paid-model' }] },                     // paid, discovered later
+    { provider: 'p3', models: ['free-model'] },                             // free: cost-first
+  ]
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`),
+    ['x-opencode-free/hy4-flash-free', 'p3/free-model'],
+    'configured hop first, then the free discovered hop; paid route not reached')
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  assert.deepEqual(meter.rows.map(r => r.failure_code), ['SERVER', null],
+    'both attempts are metered through the existing loop body')
+  assert.equal(meter.rows.length, 2)
+  assert.ok(warnings.some(w => w.includes('falling back to') && w.includes('2')),
+    'one observability line names the fallback hop count')
+})
+
+test('configured chain and every discovered route fail: bounded single round, final error', async () => {
+  const runtime = fakeRuntime({
+    'x-opencode-free/hy4-flash-free': [failureChunk('SERVER')],
+    'p2/m2': [failureChunk('SERVER')],
+    'p3/m3': [failureChunk('RATE_LIMIT')],
+  })
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter })
+  adapter.routes = [
+    { provider: 'p2', models: ['m2'] },
+    { provider: 'p3', models: [{ id: 'm3' }] },
+  ]
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`),
+    ['x-opencode-free/hy4-flash-free', 'p2/m2', 'p3/m3'],
+    'exactly one configured round + one fallback round, no pair repeated')
+  assert.equal(runtime.calls.length, 3, 'call count equals the candidate count (no loop)')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT',
+    'the final error is the LAST failure (fallback failure kept)')
+  assert.equal(meter.rows.length, 3)
+})
+
+test('empty routes keep the legacy error path byte-for-byte (no fallback work)', async () => {
+  const runtime = fakeRuntime({ 'x-opencode-free/hy4-flash-free': [failureChunk('QUOTA')] })
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`), ['x-opencode-free/hy4-flash-free'])
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'QUOTA')
+  assert.equal(meter.rows.length, 1)
+})
+
+test('ABORTED is user cancellation: no fallback round is attempted', async () => {
+  const runtime = abortedRuntime()
+  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter: fakeMeter() })
+  adapter.routes = [{ provider: 'p2', models: ['m2'] }]
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls, 1, 'the discovered route is never tried after a cancellation')
+  assert.equal(chunks.at(-1).reason.kind, 'aborted')
+})
+
+test('content already emitted: a late failure is committed, no fallback round', async () => {
+  const runtime = fakeRuntime({
+    'x-opencode-free/hy4-flash-free': [
+      { type: 'text-delta', text: 'partial' },
+      failureChunk('SERVER'),
+    ],
+  })
+  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter: fakeMeter() })
+  adapter.routes = [{ provider: 'p2', models: ['m2'] }]
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 1, 'establishment boundary: committed content is never retried')
+  assert.equal(chunks[0].type, 'text-delta')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'SERVER')
+})
