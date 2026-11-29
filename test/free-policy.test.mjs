@@ -13,7 +13,7 @@ import { freeSignal, FREE_POLICY_VECTORS, FREE_SIGNAL_RULE_VERSION, FREE_SIGNAL_
 const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
 
 test('rule version is the shared mirror identifier', () => {
-  assert.equal(FREE_SIGNAL_RULE_VERSION, 'free-signal-v1')
+  assert.equal(FREE_SIGNAL_RULE_VERSION, 'free-signal-v2')
   assert.deepEqual([...FREE_SIGNAL_LEVELS], ['measured', 'declared', 'weak', 'none'])
 })
 
@@ -27,6 +27,14 @@ for (const vector of FREE_POLICY_VECTORS) {
     assert.equal(typeof got.source, 'string')
   })
 }
+
+test('confirmedFree threshold: 19 is none, 20 is measured', () => {
+  const below = freeSignal({ model: 'm', billing: { confirmedFree: 19 } })
+  assert.deepEqual({ free: below.free, level: below.level }, { free: false, level: 'none' })
+  const at = freeSignal({ model: 'm', billing: { confirmedFree: 20 } })
+  assert.deepEqual({ free: at.free, level: at.level }, { free: true, level: 'measured' })
+  assert.equal(at.source, 'ledger')
+})
 
 test('paid hard evidence beats a measured free verdict and a zero multiplier', () => {
   const r = freeSignal({
@@ -170,11 +178,11 @@ function clientFreeMirror() {
   )
 }
 
-test('client inline mirror shares the exact rule version and the 24 host vectors', () => {
+test('client inline mirror shares the exact rule version and the 26 host vectors', () => {
   const mirror = clientFreeMirror()
   assert.equal(mirror.FREE_SIGNAL_RULE_VERSION, FREE_SIGNAL_RULE_VERSION,
     'client and Host must share the same rule version')
-  assert.equal(FREE_POLICY_VECTORS.length, 24, 'the shared vector table must have 24 rows')
+  assert.equal(FREE_POLICY_VECTORS.length, 26, 'the shared vector table must have 26 rows')
   assert.equal(mirror.FREE_POLICY_VECTORS.length, FREE_POLICY_VECTORS.length,
     'the browser mirror must export the same number of vectors')
   for (let n = 0; n < FREE_POLICY_VECTORS.length; n += 1) {
@@ -188,7 +196,7 @@ test('client inline mirror shares the exact rule version and the 24 host vectors
   }
 })
 
-test('client inline freeSignal matches host free + level for all 24 vectors', () => {
+test('client inline freeSignal matches host free + level for all 26 vectors', () => {
   const mirror = clientFreeMirror()
   for (const vector of FREE_POLICY_VECTORS) {
     const host = freeSignal(vector.input)

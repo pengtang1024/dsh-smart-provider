@@ -54,7 +54,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // Browser modules cannot import lib/, so this mirror must stay in lockstep with
     // the Host policy. Rule version is shared verbatim; free-verify (task-26)
     // compares FREE_POLICY_VECTORS + this function against the Host copy.
-    const FREE_SIGNAL_RULE_VERSION = 'free-signal-v1'
+    const FREE_SIGNAL_RULE_VERSION = 'free-signal-v2'
+    // provenance 确认的真实零成本样本阈值；与 Host 端 CONFIRMED_FREE_SAMPLES 锁步。
+    const CONFIRMED_FREE_SAMPLES = 20
     // Vectors mirror lib/free-policy.js FREE_POLICY_VECTORS verbatim; free-verify
     // (task-26) compares the two exports. Only {name,input,expected:{free,level}}
     // is checked — evidence/source wording may differ between Host and client.
@@ -77,6 +79,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       { name: 'ledger-positive-cost', input: { model: 'free-model', billing: { costUsd: 0.01 } }, expected: { free: false, level: 'none' } },
       { name: 'ledger-paid-source', input: { model: 'free-model', billing: { billingSource: 'subscription-credit' } }, expected: { free: false, level: 'none' } },
       { name: 'ledger-free-source', input: { model: 'm', billing: { billingSource: 'free-allowance' } }, expected: { free: true, level: 'measured' } },
+      { name: 'confirmed-free-samples-measured', input: { model: 'm', billing: { confirmedFree: 20 } }, expected: { free: true, level: 'measured' } },
+      { name: 'confirmed-free-samples-paid-veto', input: { model: 'free-model', billing: { confirmedFree: 25 }, price: { known: true, estimated: false, input: 1e-6, output: 2e-6 } }, expected: { free: false, level: 'none' } },
       { name: 'no-price-weak-signal', input: { model: 'm', name: 'free-tier' }, expected: { free: true, level: 'weak' } },
       { name: 'flash-not-free', input: { model: 'deepseek-v4-flash', provider: 'opencode-go' }, expected: { free: false, level: 'none' } },
       { name: 'price-tier-free-weak', input: { model: 'm', priceTier: 'free' }, expected: { free: true, level: 'weak' } },
@@ -118,6 +122,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // 2. Measured free: probe verdict or a real (non-estimated) zero price.
       if (verdict === 'free' || zero) {
         return { free: true, level: 'measured', source: verdict === 'free' ? 'probe' : 'price' }
+      }
+      // 2a. provenance 确认的真实零成本样本足够多（20+）时也是 measured 证据；
+      // 占位零不进 confirmedFree，付费硬否决已在规则 1 优先处理。
+      const confirmedFree = b && Number.isFinite(b.confirmedFree) ? b.confirmedFree : 0
+      if (confirmedFree >= CONFIRMED_FREE_SAMPLES) {
+        return { free: true, level: 'measured', source: 'ledger' }
       }
       // 2b. Upstream free billing source is real but softer than probe/zero price.
       if (/free|trial|bonus|allowance/i.test(bs)) {

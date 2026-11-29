@@ -218,6 +218,12 @@ test('billing: an upstream billing source is authoritative', () => {
   assert.equal(metered.billingTier, BILLING_TIER.METERED)
 })
 
+test('billing: free billingSource with positive cost does not increment confirmedFree', () => {
+  const record = updateHealth({}, { ...KEY, success: true, cost: 5, billingSource: 'free' })
+  assert.equal(record.billing.meteredSamples, 1)
+  assert.equal(record.billing.confirmedFree, 0)
+})
+
 test('billing: a rename voids old billing confidence (forced recheck §4.1)', () => {
   let record = updateHealth({}, { ...KEY, success: true, cost: 0, billingSource: 'free' })
   assert.equal(record.billingTier, BILLING_TIER.FREE)
@@ -231,7 +237,7 @@ test('billing: a rename voids old billing confidence (forced recheck §4.1)', ()
   // A fresh registry reproduces the "only the rename happened" case.
   assert.equal(record.health, HEALTH.DEPRECATED)
   assert.deepEqual(record.billing, {
-    freeSamples: 0, meteredSamples: 0, upstreamFree: false, upstreamMetered: false,
+    freeSamples: 0, meteredSamples: 0, confirmedFree: 0, upstreamFree: false, upstreamMetered: false,
   })
 })
 

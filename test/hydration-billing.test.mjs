@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process'
 
 import { BILLING_TIER, billingTierOf, healthOf, HEALTH } from '../lib/availability.js'
 import { buildHealthDeps } from '../lib/health-setup.js'
-import { hydrateAccountEvidence, hydrateHealthEvidence, liveWins } from '../lib/health-persistence.js'
+import { hydrateAccountEvidence, hydrateHealthEvidence, hydrateRouteEvidence, liveWins } from '../lib/health-persistence.js'
 import { localDayOf, readCostDetail, readCostStats } from '../lib/cost-stats.js'
 
 const BASE = Date.parse('2026-11-25T00:00:00.000Z')
@@ -128,6 +128,30 @@ test('a real zero-price row explicitly marked estimated:false is still FREE', as
       BILLING_TIER.FREE,
     )
   })
+})
+
+// ---------------------------------------------------------------------------
+// End-to-end provenance gate: hydrateRouteEvidence only marks cost===0 samples
+// as confirmedFree when replayCost actually确认了真实零（price_known=true 且
+// estimated!==true）。占位零即便 estimated_cost_usd=0 也不能被当免费证据累积。
+// ---------------------------------------------------------------------------
+
+test('hydrateRouteEvidence: only provenance-confirmed real zeros count as confirmedFree', () => {
+  const key = 'deepseek-account::deepseek-flash'
+
+  // 真实零：price_known=true 且 estimated=false，estimated_cost_usd=0。
+  const realZeroRegistry = {}
+  const realZeroRows = rows(20, at => JSON.parse(row({ at, priceKnown: true, estimated: false, cost: 0 })))
+  const realZeroSummary = hydrateRouteEvidence(realZeroRegistry, realZeroRows)
+  assert.equal(realZeroSummary.replayed, 20)
+  assert.equal(realZeroRegistry[key].billing.confirmedFree, 20)
+
+  // 占位零：price_known 缺失/为 false，或 estimated=true，estimated_cost_usd=0。
+  const placeholderRegistry = {}
+  const placeholderRows = rows(20, at => JSON.parse(row({ at, priceKnown: false, estimated: true, cost: 0 })))
+  const placeholderSummary = hydrateRouteEvidence(placeholderRegistry, placeholderRows)
+  assert.equal(placeholderSummary.replayed, 20)
+  assert.equal(placeholderRegistry[key].billing.confirmedFree, 0)
 })
 
 // ---------------------------------------------------------------------------
