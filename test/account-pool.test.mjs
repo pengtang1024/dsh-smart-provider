@@ -11,6 +11,11 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { SmartAdapter } from '../lib/adapter.js'
 import { AccountPool, normalizeAccounts, implicitAccountId } from '../lib/account-pool.js'
@@ -486,6 +491,160 @@ test('configured chain exhausted: falls back to discovered routes and succeeds',
   assert.equal(meter.rows.length, 2)
   assert.ok(warnings.some(w => w.includes('falling back to') && w.includes('2')),
     'one observability line names the fallback hop count')
+})
+
+// ---------------------------------------------------------------------------
+// Fallback free-signal unification (free-signal-v2)
+// The fallback sorter must use the SAME policy as the UI/probe surface: exact
+// (provider, model) prices only, plus this route's own ledger evidence. The
+// price module memoizes its index on first lookup, so scenarios that need a
+// custom table run in a fresh child process with DSH_SMART_PRICING_FILE set
+// BEFORE module load. No temp script is left in the repo — the driver is an
+// inline `-e` module and its price table lives in a cleaned-up temp dir.
+// ---------------------------------------------------------------------------
+
+const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
+const ADAPTER_URL = new URL('../lib/adapter.js', import.meta.url).href
+
+/**
+ * Run one collect() in a fresh process under a temporary pricing table.
+ * @returns {string[]} `${provider}/${model}` call order from the fake runtime
+ */
+function fallbackOrderWithTable({ entries, routes, registry }) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-free-sort-'))
+  const pricingFile = join(dir, 'pricing.json')
+  writeFileSync(pricingFile, JSON.stringify({ entries }))
+  const driver = `
+import { SmartAdapter } from ${JSON.stringify(ADAPTER_URL)}
+const routes = JSON.parse(process.env.TEST_ROUTES)
+const availabilityRegistry = process.env.TEST_REGISTRY ? JSON.parse(process.env.TEST_REGISTRY) : undefined
+const calls = []
+const runtime = {
+  stream(options) {
+    const key = options.provider + '/' + options.model
+    calls.push(key)
+    return (async function* () {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: 'SERVER' } } }
+    })()
+  },
+  resolveRetryPolicy(config) { return config },
+  resolveModelInfo(provider, model) { return Promise.resolve({ provider, id: model, name: model }) },
+  imageRequestPricing() { return undefined },
+}
+const meter = { rows: [], record() {}, close: async () => {} }
+const adapter = new SmartAdapter({
+  runtime,
+  chains: { smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }] },
+  meter,
+  logger: { warn() {}, error() {} },
+  ...(availabilityRegistry ? { health: { enabled: true, availabilityRegistry } } : {}),
+})
+adapter.routes = routes.map(r => ({ provider: r.provider, models: [r.model] }))
+for await (const chunk of adapter.stream({ model: 'auto', sessionId: 'child' })) { void chunk }
+process.stdout.write('RESULT:' + JSON.stringify(calls) + '\\n')
+`
+  try {
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', driver], {
+      cwd: PKG,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        DSH_SMART_PRICING_FILE: pricingFile,
+        TEST_ROUTES: JSON.stringify(routes),
+        TEST_REGISTRY: registry ? JSON.stringify(registry) : '',
+      },
+    })
+    assert.equal(result.status, 0, `child process failed: ${result.stderr}`)
+    const line = result.stdout.split('\n').find(s => s.startsWith('RESULT:'))
+    assert.ok(line, `child process produced no result: ${result.stdout}`)
+    return JSON.parse(line.slice('RESULT:'.length))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('fallback free sort: exact tuple isolation, no cross-provider bare-model leak', async () => {
+  // Same bare model id, two providers with opposite exact rows. The paid route
+  // is listed FIRST so the old bare-model fallback (cheapest zero row wins for
+  // both) would have kept it first; exact lookup must sort the zero-price
+  // provider's hop ahead of it.
+  const calls = fallbackOrderWithTable({
+    entries: [
+      { provider: 'pA', model: 'shared-model', input: 0, output: 0 },
+      { provider: 'pB', model: 'shared-model', input: 0.000002, output: 0.000003 },
+    ],
+    routes: [
+      { provider: 'pB', model: 'shared-model' },
+      { provider: 'pA', model: 'shared-model' },
+    ],
+  })
+  assert.deepEqual(calls, [
+    'x-opencode-free/hy4-flash-free', 'pA/shared-model', 'pB/shared-model',
+  ], 'only the provider with the exact zero-price row is free; paid hop is not promoted')
+})
+
+test('fallback free sort: provenance confirmedFree (20+) is measured free', async () => {
+  // Neutral provider/model names (no "free" substring) and an EMPTY price
+  // table: the only free evidence is the ledger's confirmedFree counter.
+  const calls = fallbackOrderWithTable({
+    entries: [],
+    routes: [
+      { provider: 'prov-paid', model: 'plain-model' },
+      { provider: 'prov-confirmed', model: 'mid-model' },
+    ],
+    registry: {
+      'prov-confirmed::mid-model': {
+        key: { provider: 'prov-confirmed', modelId: 'mid-model' },
+        billing: {
+          freeSamples: 25, meteredSamples: 0, confirmedFree: 25,
+          upstreamFree: false, upstreamMetered: false,
+        },
+      },
+    },
+  })
+  assert.deepEqual(calls, [
+    'x-opencode-free/hy4-flash-free', 'prov-confirmed/mid-model', 'prov-paid/plain-model',
+  ], 'confirmed-free ledger promotes the hop ahead of an unclassified paid hop')
+})
+
+test('fallback free sort: real positive price vetoes a free-looking name', async () => {
+  // Model name contains "free" (weak signal) but the exact price row is a
+  // real positive price -> paid veto wins; a weak name-only hop elsewhere is
+  // still free and must be tried first.
+  const calls = fallbackOrderWithTable({
+    entries: [
+      { provider: 'pPaid', model: 'free-but-paid', input: 0.000001, output: 0.000002 },
+    ],
+    routes: [
+      { provider: 'pPaid', model: 'free-but-paid' },
+      { provider: 'pWeak', model: 'weak-free' },
+    ],
+  })
+  assert.deepEqual(calls, [
+    'x-opencode-free/hy4-flash-free', 'pWeak/weak-free', 'pPaid/free-but-paid',
+  ], 'a real positive price vetoes the free name; weak name-only hop leads')
+})
+
+test('fallback free sort: health disabled still sorts without availabilityRegistry', async () => {
+  const runtime = fakeRuntime({
+    'x-opencode-free/hy4-flash-free': [failureChunk('SERVER')],
+    'pWeak/weak-free': [failureChunk('SERVER')],
+    'pPlain/plain-model': [failureChunk('SERVER')],
+  })
+  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter: fakeMeter() })
+  assert.equal(adapter.availabilityRegistry, undefined, 'health opt-in is off by default')
+  adapter.routes = [
+    { provider: 'pPlain', models: ['plain-model'] },
+    { provider: 'pWeak', models: ['weak-free'] },
+  ]
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`), [
+    'x-opencode-free/hy4-flash-free', 'pWeak/weak-free', 'pPlain/plain-model',
+  ], 'name-only weak signal still leads; no registry access throws when health is off')
+  assert.equal(chunks.at(-1).reason.kind, 'error', 'the bounded round still ends cleanly')
 })
 
 test('configured chain and every discovered route fail: bounded single round, final error', async () => {
