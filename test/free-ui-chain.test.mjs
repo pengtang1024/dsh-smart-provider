@@ -191,7 +191,7 @@ for (const loc of LOCALES) {
 function staticCallKeys() {
   const keys = new Set()
   // Literal keys: t('x'), fmt(t, 'x'), t(x, 'x') — quote-bearing first/second arg.
-  const literal = /\b(?:t|fmt)\s*\(\s*(?:[^,()]+,\s*)?'([a-z][a-z0-9]*(?:\.[a-z0-9_.]+)*)'/g
+  const literal = /\b(?:t|fmt)\s*\(\s*(?:[^,()]+,\s*)?'([a-z][a-z0-9]*(?:\.[A-Za-z0-9_.]+)*)'/g
   let m
   while ((m = literal.exec(client))) keys.add(m[1])
   // Backtick template calls: t(\`prefix.${key}\`) — expand the pool root from en.
