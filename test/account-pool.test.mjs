@@ -554,3 +554,68 @@ test('content already emitted: a late failure is committed, no fallback round', 
   assert.equal(chunks.at(-1).reason.kind, 'error')
   assert.equal(chunks.at(-1).reason.failure.code, 'SERVER')
 })
+
+// ---------------------------------------------------------------------------
+// Zero dispatchable account (2026-11-29)
+// The fallback round above only ran AFTER a configured attempt failed. When the
+// configured chain has no dispatchable account at all (every account cooling,
+// or the routing tier filter excluded every hop) planning returned [] and the
+// request failed without ever entering the while loop — even though
+// `this.routes` still held usable hops.
+// ---------------------------------------------------------------------------
+
+test('zero dispatchable account: falls back to discovered routes and succeeds', async () => {
+  const runtime = fakeRuntime({
+    'p3/free-model': [{ type: 'text-delta', text: 'ok' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  const meter = fakeMeter()
+  const warnings = []
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter,
+    logger: { warn: (...args) => warnings.push(args.map(String).join(' ')), error: () => {} },
+  })
+  adapter.routes = [
+    { provider: 'smart', models: ['never-self'] },              // self-reference: excluded
+    { provider: 'p3', models: ['free-model'] },                 // live discovered hop
+  ]
+  // The configured chain's only account is cooling down -> attempts.length === 0.
+  adapter.cooldowns.set(implicitAccountId('x-opencode-free', 'hy4-flash-free'), {
+    until: Date.now() + 60_000,
+    reason: 'QUOTA',
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`), ['p3/free-model'],
+    'the cooling configured account is skipped; the discovered hop is really dispatched')
+  assert.equal(chunks.at(-1).reason.kind, 'stop', 'no RATE_LIMIT early return while a route works')
+  assert.deepEqual(meter.rows.map(r => `${r.actualProvider}/${r.actualModel}`), ['p3/free-model'],
+    'the fallback attempt is metered through the existing loop body')
+  assert.ok(warnings.some(w => w.includes('no dispatchable account') && w.includes('falling back')),
+    'one observability line explains the zero-attempt fallback')
+})
+
+test('zero dispatchable account with no discovered route: legacy RATE_LIMIT early return', async () => {
+  const runtime = fakeRuntime({})
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter })
+  adapter.routes = []
+  adapter.cooldowns.set(implicitAccountId('x-opencode-free', 'hy4-flash-free'), {
+    until: Date.now() + 60_000,
+    reason: 'QUOTA',
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 0, 'nothing was dispatchable and no fallback existed')
+  assert.deepEqual(chunks, [{
+    type: 'finish',
+    reason: {
+      kind: 'error',
+      failure: { code: 'RATE_LIMIT', message: 'smart: all accounts cooling down (QUOTA)' },
+    },
+  }], 'the early-return message stays byte-for-byte identical')
+  assert.equal(meter.rows.length, 0, 'no attempt means no cost row')
+})
