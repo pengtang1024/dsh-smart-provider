@@ -274,8 +274,8 @@ const chainsYaml = yaml.stringify({ chains }, { indent: 2 }).trimEnd()
 const chainsBlock = `${CM_B}\n${chainsYaml}\n${CM_E}`
 // Quote-agnostic: yaml.stringify emits the name with double quotes while
 // hand-written patches often use single quotes; accept both shapes.
-const smartPrefixRe = /- id: smart-provider\n  name: (['"])@local\/dsh-smart-provider\1\n  config:/
-const smartAnchorRe = /- id: smart-provider\n  name: (['"])@local\/dsh-smart-provider\1\n  config: \{\}\n/
+const smartPrefixRe = /- id: smart-provider\n  name: (['"])(?:@local\/)?dsh-smart-provider\1\n  config:/
+const smartAnchorRe = /- id: smart-provider\n  name: (['"])(?:@local\/)?dsh-smart-provider\1\n  config: \{\}\n/
 let finalCordis
 if (cordis.includes(CM_B) && cordis.includes(CM_E)) {
   const a = cordis.indexOf(CM_B)
