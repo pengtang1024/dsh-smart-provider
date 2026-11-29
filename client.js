@@ -19,7 +19,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: '@local/dsh-smart-provider',
+  id: 'dsh-smart-provider',
   factory: require => {
     const React = require('react')
     const h = React.createElement
@@ -394,9 +394,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // true enables the pill. An absent/0 refresh interval means no monitoring.
     const costPillEnabledOf = config => obj(config)[COST_PILL_ENABLED_KEY] === true
     const makeCostContribution = () => ({
-      package: '@local/dsh-smart-provider',
+      package: 'dsh-smart-provider',
       descriptors: [{
-        id: '@local/dsh-smart-provider#smartProvider/cost',
+        id: 'dsh-smart-provider#smartProvider/cost',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'cost',
@@ -409,7 +409,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           // $mount 直接 reject，namespace 永远装不上 → 软探测四次全空。
           // 官方 createTypertRemoteInfo 生成的 descriptor 必带 typeSymbol，1:1 对齐。
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#CostSummary',
+          typeSymbol: 'dsh-smart-provider/types#CostSummary',
           create: () => COST_RESULT_SCHEMA ?? { parse: v => v },
           description: 'cost ledger summary',
         },
@@ -419,7 +419,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           return receiver.cost(signal)
         },
       }, {
-        id: '@local/dsh-smart-provider#smartProvider/costDetail',
+        id: 'dsh-smart-provider#smartProvider/costDetail',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'costDetail',
@@ -433,7 +433,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           // Mirror official generated strict codec: mode + typeSymbol + create.
           codec: {
             mode: 'strict',
-            typeSymbol: '@local/dsh-smart-provider/types#CostDetailOptions',
+            typeSymbol: 'dsh-smart-provider/types#CostDetailOptions',
             create: () => (() => {
               let zod; try { zod = require('zod') } catch { return { parse: v => v } }
               const z = zod.z ?? zod
@@ -443,7 +443,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         }],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#CostDetail',
+          typeSymbol: 'dsh-smart-provider/types#CostDetail',
           create: () => COST_DETAIL_SCHEMA ?? { parse: v => v },
           description: 'cost detail page',
         },
@@ -454,7 +454,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           return receiver.costDetail(opts, signal)
         },
       }, {
-        id: '@local/dsh-smart-provider#smartProvider/availabilityStatus',
+        id: 'dsh-smart-provider#smartProvider/availabilityStatus',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'availabilityStatus',
@@ -463,7 +463,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         parameters: [],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#AvailabilityProjection',
+          typeSymbol: 'dsh-smart-provider/types#AvailabilityProjection',
           create: () => AVAIL_STATUS_SCHEMA ?? { parse: v => v },
           description: 'model availability projection',
         },
@@ -473,7 +473,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           return receiver.availabilityStatus(signal)
         },
       }, {
-        id: '@local/dsh-smart-provider#smartProvider/probeModels',
+        id: 'dsh-smart-provider#smartProvider/probeModels',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'probeModels',
@@ -483,13 +483,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           name: 'opts', wire: 'opts', description: 'candidates to probe', source: 'json',
           codec: {
             mode: 'strict',
-            typeSymbol: '@local/dsh-smart-provider/types#ProbeCandidates',
+            typeSymbol: 'dsh-smart-provider/types#ProbeCandidates',
             create: () => PROBE_CANDIDATES_SCHEMA ?? { parse: v => v },
           },
         }],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#ProbeResult',
+          typeSymbol: 'dsh-smart-provider/types#ProbeResult',
           create: () => PROBE_RESULT_SCHEMA ?? { parse: v => v },
           description: 'probe verdicts',
         },
@@ -502,7 +502,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }, {
         // T3a: 账号健康 + 冷却快照。零参数 direct 方法；result codec 必须带
         // mode + 非空 typeSymbol + create，漏一项整个 smartProvider 命名空间挂不上。
-        id: '@local/dsh-smart-provider#smartProvider/accountHealth',
+        id: 'dsh-smart-provider#smartProvider/accountHealth',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'accountHealth',
@@ -511,7 +511,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         parameters: [],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#AccountHealthSnapshot',
+          typeSymbol: 'dsh-smart-provider/types#AccountHealthSnapshot',
           create: () => ACCOUNT_HEALTH_SCHEMA ?? { parse: v => v },
           description: 'account health snapshot',
         },
@@ -522,7 +522,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         },
       }, {
         // 逐台定位快照：零参数 direct，strict codec 三件套缺一整个 namespace 挂不上。
-        id: '@local/dsh-smart-provider#smartProvider/modelPositions',
+        id: 'dsh-smart-provider#smartProvider/modelPositions',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'modelPositions',
@@ -531,7 +531,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         parameters: [],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#ModelPositionsSnapshot',
+          typeSymbol: 'dsh-smart-provider/types#ModelPositionsSnapshot',
           create: () => MODEL_POSITIONS_SCHEMA ?? { parse: v => v },
           description: 'per-model position rows',
         },
@@ -544,7 +544,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         // CF-2: statistics total from an explicit start or the persisted
         // marker. Same strict-codec 三件套 rule as every other descriptor:
         // without mode/typeSymbol/create the WHOLE namespace fails to mount.
-        id: '@local/dsh-smart-provider#smartProvider/statsSince',
+        id: 'dsh-smart-provider#smartProvider/statsSince',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'statsSince',
@@ -554,13 +554,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           name: 'opts', wire: 'opts', description: 'optional {since} (ISO string or epoch ms)', source: 'json',
           codec: {
             mode: 'strict',
-            typeSymbol: '@local/dsh-smart-provider/types#StatsSinceOptions',
+            typeSymbol: 'dsh-smart-provider/types#StatsSinceOptions',
             create: () => STATS_OPTIONS_SCHEMA ?? { parse: v => v },
           },
         }],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#StatsSinceSummary',
+          typeSymbol: 'dsh-smart-provider/types#StatsSinceSummary',
           create: () => STATS_SINCE_SCHEMA ?? { parse: v => v },
           description: 'cost summary plus canonical since instant',
         },
@@ -573,7 +573,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }, {
         // CF-2: set the statistics start to now. Never deletes cost.jsonl;
         // the Host writes stats-state.json and returns the instant.
-        id: '@local/dsh-smart-provider#smartProvider/clearStats',
+        id: 'dsh-smart-provider#smartProvider/clearStats',
         service: 'smartProvider',
         namespace: 'smartProvider',
         method: 'clearStats',
@@ -582,7 +582,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         parameters: [],
         result: {
           mode: 'strict',
-          typeSymbol: '@local/dsh-smart-provider/types#ClearStatsResult',
+          typeSymbol: 'dsh-smart-provider/types#ClearStatsResult',
           create: () => CLEAR_STATS_SCHEMA ?? { parse: v => v },
           description: 'clear acknowledgement with canonical since instant',
         },

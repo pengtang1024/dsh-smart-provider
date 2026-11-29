@@ -63,11 +63,11 @@ test('client contribution declares both new stats descriptors as strict codec tr
     assert.notEqual(at, -1, `client.js must declare a descriptor for ${method}()`)
     const block = src.slice(at, at + 1400)
     assert.match(block, /mode:\s*'strict'/, `${method} result must be strict`)
-    assert.match(block, /typeSymbol:\s*'@local\/dsh-smart-provider\/types#[A-Za-z]+'/, `${method} needs a non-empty unique typeSymbol`)
+    assert.match(block, /typeSymbol:\s*'dsh-smart-provider\/types#[A-Za-z]+'/, `${method} needs a non-empty unique typeSymbol`)
     assert.match(block, /create:\s*\(\)/, `${method} needs a create() factory`)
     assert.match(block, new RegExp('receiver\\.' + method + '\\('), `${method} must invoke the Host method`)
   }
-  assert.doesNotMatch(src, /typeSymbol:\s*'@local\/dsh-smart-provider\/types#Stats[^']*'[\s\S]{0,80}typeSymbol:\s*'\1'/, 'typeSymbols must be unique')
+  assert.doesNotMatch(src, /typeSymbol:\s*'dsh-smart-provider\/types#Stats[^']*'[\s\S]{0,80}typeSymbol:\s*'\1'/, 'typeSymbols must be unique')
 })
 
 test('schema declares health as a volatile any field, next to ranking', () => {

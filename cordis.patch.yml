@@ -11,5 +11,5 @@
 # hmr-trigger: 2026-11-23 config-channel-fix — client drops all smart-* command calls; settings reads configForms+STATIC_* only; honest configured-state hero, no spinner; cost empty-state (no restart)
 - insert:
     - id: smart-provider
-      name: '@local/dsh-smart-provider'
+      name: 'dsh-smart-provider'
       config: {}
