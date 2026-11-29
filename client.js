@@ -2685,6 +2685,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             h('span', { style: S.sectionTitle }, t('cost.overviewTitle')),
             h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.refresh')),
           ),
+          overview,
         ),
         // 逐笔明细 / 趋势 / 按模型 / 节省账本 全部收进「详细数据」折叠；
         // 失败时默认展开，让错误当场可见。
