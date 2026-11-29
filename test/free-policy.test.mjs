@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { freeSignal, FREE_POLICY_VECTORS, FREE_SIGNAL_RULE_VERSION, FREE_SIGNAL_LEVELS } from '../lib/free-policy.js'
+import { freeSignal, registryFreeBilling, FREE_POLICY_VECTORS, FREE_SIGNAL_RULE_VERSION, FREE_SIGNAL_LEVELS } from '../lib/free-policy.js'
 
 const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -298,10 +298,15 @@ test('projectFreeSignal unwraps the lazy probeReader before peek (behavioral gat
   const open = host.indexOf('{', at)
   const close = matchMirrorBracket(host, open)
   const src = host.slice(at, close + 1)
-  const build = new Function('freeSignal', 'priceFor',
+  // projectFreeSignal delegates exact-tuple validation + billing mapping to the
+  // shared host helper; inject the real one so this behavioral gate runs the
+  // exact body the plugin uses. priceFor is intentionally NOT bound to
+  // priceForExact: the unbound reference throws inside the try/catch and leaves
+  // price undefined, isolating the probe path from any real pricing.json row.
+  const build = new Function('freeSignal', 'priceFor', 'registryFreeBilling',
     src + '\nreturn projectFreeSignal')
-  // No price table row: isolate the probe path from any real pricing.json row.
-  const project = build(freeSignal, () => ({ known: false, estimated: true, input: 0, output: 0, priceTier: 'mid' }))
+  const project = build(freeSignal,
+    () => ({ known: false, estimated: true, input: 0, output: 0, priceTier: 'mid' }), registryFreeBilling)
   const registry = {
     'opencode-go::m1': {
       key: { provider: 'opencode-go', modelId: 'm1' },
@@ -319,4 +324,87 @@ test('projectFreeSignal unwraps the lazy probeReader before peek (behavioral gat
   const noProbe = project(registry, 'opencode-go', 'm1', undefined)
   assert.deepEqual(noProbe, { free: false, level: 'none', source: 'none' },
     'without probe evidence nothing may claim free')
+})
+
+test('remote projection and adapter fallback share one billing projection (no inline drift)', () => {
+  const remoteSrc = readFileSync(join(PKG, 'lib', 'remote.js'), 'utf8')
+  const adapterSrc = readFileSync(join(PKG, 'lib', 'adapter.js'), 'utf8')
+
+  // 断层：both chains must delegate to the single source; the four-field
+  // mapping must never be re-inlined in either caller.
+  assert.match(remoteSrc, /registryFreeBilling\(registry, provider, modelId\)/,
+    'remote.js must call the shared helper')
+  assert.match(adapterSrc, /registryFreeBilling\(registry, provider, model\)/,
+    'adapter.js must call the shared helper')
+  for (const [name, src] of [['remote.js', remoteSrc], ['adapter.js', adapterSrc]]) {
+    assert.doesNotMatch(src, /meteredSamples:\s*[\w.]+\s*\?\?\s*0/,
+      name + ' re-inlined the billing mapping instead of calling the helper')
+  }
+
+  // Neither module can be imported under plain Node (DSH deps / top-level
+  // await), so evaluate the REAL function bodies with injected deps.
+  function extractFunction(src, name) {
+    const at = src.indexOf('function ' + name + '(')
+    assert.notEqual(at, -1, name + '() must exist')
+    const open = src.indexOf('{', at)
+    const close = matchMirrorBracket(src, open)
+    assert.notEqual(close, -1, name + '() body is unbalanced')
+    return src.slice(at, close + 1)
+  }
+  const noPriceRow = () => ({ known: false, estimated: true, input: 0, output: 0, priceTier: 'mid' })
+  // With no price row and no probe, the ONLY free evidence is the ledger —
+  // which is exactly where a two-chain split would show up.
+  const project = new Function('freeSignal', 'priceForExact', 'registryFreeBilling',
+    extractFunction(remoteSrc, 'projectFreeSignal') + '\nreturn projectFreeSignal')(
+    freeSignal, noPriceRow, registryFreeBilling)
+  const isFreeRoute = new Function('freeSignal', 'priceForExact', 'registryFreeBilling',
+    extractFunction(adapterSrc, 'isFreeRoute') + '\nreturn isFreeRoute')(
+    freeSignal, noPriceRow, registryFreeBilling)
+
+  const registry = {
+    // Confirmed-free exact tuple with a matching key: both chains must see it.
+    'prov-confirmed::mid-model': {
+      key: { provider: 'prov-confirmed', modelId: 'mid-model' },
+      billing: { meteredSamples: 0, freeSamples: 25, confirmedFree: 25,
+        upstreamFree: false, upstreamMetered: false },
+    },
+    // Same bare modelId, other provider: must NOT inherit the ledger above.
+    'prov-sibling::mid-model': {
+      key: { provider: 'prov-sibling', modelId: 'mid-model' },
+      billing: { meteredSamples: 0, freeSamples: 0, confirmedFree: 0,
+        upstreamFree: false, upstreamMetered: false },
+    },
+    // Strict ruling: virtual / missing key / mismatched key are all rejected.
+    'prov-virtual::ghost-model': {
+      key: { provider: 'prov-virtual', modelId: 'ghost-model', isVirtual: true },
+      billing: { confirmedFree: 25 },
+    },
+    'prov-nokey::orphan-model': { billing: { confirmedFree: 25 } },
+    'prov-mismatch::wrong-model': {
+      key: { provider: 'someone-else', modelId: 'wrong-model' },
+      billing: { confirmedFree: 25 },
+    },
+  }
+  const cases = [
+    ['prov-confirmed', 'mid-model', true, 'confirmedFree>=20 exact tuple'],
+    ['prov-sibling', 'mid-model', false, 'same bare modelId must not leak'],
+    ['prov-virtual', 'ghost-model', false, 'virtual route rejected'],
+    ['prov-nokey', 'orphan-model', false, 'missing key rejected'],
+    ['prov-mismatch', 'wrong-model', false, 'mismatched key rejected'],
+  ]
+  for (const [provider, model, expected, label] of cases) {
+    const tag = project(registry, provider, model, undefined)
+    assert.equal(tag.free, expected, 'remote projection: ' + label)
+    assert.equal(isFreeRoute(provider, model, registry), expected, 'adapter fallback: ' + label)
+    assert.equal(tag.free, isFreeRoute(provider, model, registry),
+      'two chains disagreed on ' + provider + '/' + model)
+  }
+
+  // The helper itself owns the mapping: metered beats free, numbers pass through.
+  assert.deepEqual(registryFreeBilling({
+    'p::m': { key: { provider: 'p', modelId: 'm' },
+      billing: { meteredSamples: 2, freeSamples: 3, confirmedFree: 21,
+        upstreamMetered: true, upstreamFree: true } },
+  }, 'p', 'm'),
+  { meteredSamples: 2, freeSamples: 3, confirmedFree: 21, billingSource: 'metered' })
 })

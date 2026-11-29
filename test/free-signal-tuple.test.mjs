@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { updateHealth, projectStatus } from '../lib/availability.js'
+import { registryFreeBilling } from '../lib/free-policy.js'
 
 const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
 const REMOTE_SRC = readFileSync(join(PKG, 'lib', 'remote.js'), 'utf8')
@@ -71,11 +72,14 @@ function classifier(input) {
 
 function projectSignal(registry, provider, model, priceLookup, verdict = 'unknown') {
   const body = functionBody('projectFreeSignal')
-  const fn = new Function('registry', 'provider', 'modelId', 'probeReader', 'priceForExact', 'freeSignal',
+  // projectFreeSignal now delegates the exact-tuple lookup + billing mapping to
+  // the shared host helper; inject the REAL helper so the extracted body runs
+  // exactly as it does in the plugin.
+  const fn = new Function('registry', 'provider', 'modelId', 'probeReader', 'priceForExact', 'freeSignal', 'registryFreeBilling',
     body + '\nreturn projectFreeSignal(registry, provider, modelId, probeReader)')
   return fn(registry, provider, model,
     () => ({ peek: (p, m) => ({ verdict: p === provider && m === model ? verdict : 'unknown' }) }),
-    priceLookup, classifier)
+    priceLookup, classifier, registryFreeBilling)
 }
 
 test('AX1: projectFreeSignal uses the explicit provider, not a bare-modelId winner', () => {
