@@ -5,7 +5,7 @@
  * loaded from the DSH installation):
  *
  *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" \
- *     node --test test/account-pool.test.mjs
+ *     --test test/account-pool.test.mjs
  *
  * No real network calls: `runtime.stream` is stubbed with scripted chunks.
  */
@@ -618,4 +618,219 @@ test('zero dispatchable account with no discovered route: legacy RATE_LIMIT earl
     },
   }], 'the early-return message stays byte-for-byte identical')
   assert.equal(meter.rows.length, 0, 'no attempt means no cost row')
+})
+
+// ---------------------------------------------------------------------------
+// P0-1: per-attempt configurable timeout (2026-11-29)
+// The host contract is `GenerateOptions.signal?: AbortSignal` and providers
+// settle promptly after it aborts. A hung attempt must be cut off at the
+// configured deadline and treated as SERVER_JITTER (cooldown + one bounded
+// fallback round), without ever aborting after content was emitted.
+// ---------------------------------------------------------------------------
+
+/** Runtime whose first hop hangs until its per-attempt signal aborts. */
+function hangingRuntime() {
+  const base = fakeRuntime({})
+  const calls = []
+  const signals = []
+  return {
+    calls,
+    signals,
+    stream(options) {
+      calls.push(`${options.provider}/${options.model}`)
+      signals.push(options.signal)
+      if (options.provider === 'x-opencode-free') {
+        return (async function* () {
+          // Mimic a host adapter: reject promptly when the per-attempt signal
+          // aborts. The bounded safety timer makes the test FAIL FAST (rather
+          // than hang) when the adapter does not pass a signal at all.
+          await new Promise((resolve, reject) => {
+            const signal = options.signal
+            if (!signal) return setTimeout(resolve, 150)
+            if (signal.aborted) return reject(new Error('aborted'))
+            const safety = setTimeout(resolve, 500)
+            signal.addEventListener('abort', () => {
+              clearTimeout(safety)
+              reject(new Error('aborted'))
+            }, { once: true })
+          })
+          yield { type: 'text-delta', text: 'unexpected late success' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      }
+      return (async function* () {
+        yield { type: 'text-delta', text: 'ok' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+    resolveRetryPolicy: base.resolveRetryPolicy,
+    resolveModelInfo: base.resolveModelInfo,
+    imageRequestPricing: base.imageRequestPricing,
+  }
+}
+
+test('timeout aborts the attempt, classifies it as SERVER jitter, and tries the fallback', async () => {
+  const runtime = hangingRuntime()
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter,
+    config: { timeoutMs: 15 },
+  })
+  adapter.routes = [{ provider: 'p2', models: ['m2'] }]
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, ['x-opencode-free/hy4-flash-free', 'p2/m2'],
+    'the hung configured hop is cut off and the discovered fallback is dispatched')
+  assert.equal(runtime.signals[0]?.aborted, true,
+    'a per-attempt AbortSignal is passed to runtime.stream and fires at the deadline')
+  assert.equal(chunks.at(-1).reason.kind, 'stop',
+    'the discovered fallback replies, so the request still completes')
+  assert.ok(!chunks.some(c => c.type === 'text-delta' && /late success/.test(c.text)),
+    'the aborted hop never emits its late success after the deadline')
+  const cool = adapter.cooldowns.get(implicitAccountId('x-opencode-free', 'hy4-flash-free'))
+  assert.ok(cool, 'the timed-out hop gets a cooldown')
+  assert.equal(cool.reason, 'SERVER',
+    'timeout is SERVER_JITTER, never ABORTED (which would skip cooldown/fallback)')
+  assert.ok(cool.until > Date.now())
+  assert.deepEqual(meter.rows.map(r => r.failure_code), ['SERVER', null],
+    'both attempts are metered through the existing loop body')
+})
+
+test('timeout reported as a finish/aborted chunk still cooldowns and falls back', async () => {
+  // Some host adapters report cancellation as a terminal finish chunk instead
+  // of throwing. Our own deadline in that shape must NOT be mistaken for user
+  // cancellation: SERVER jitter => cooldown + fallback dispatch.
+  const base = fakeRuntime({})
+  const calls = []
+  const runtime = {
+    ...base,
+    stream(options) {
+      calls.push(`${options.provider}/${options.model}`)
+      if (options.provider === 'x-opencode-free') {
+        return (async function* () {
+          await new Promise(resolve => {
+            const signal = options.signal
+            if (!signal) return setTimeout(resolve, 150)
+            if (signal.aborted) return resolve()
+            const safety = setTimeout(resolve, 500)
+            signal.addEventListener('abort', () => { clearTimeout(safety); resolve() }, { once: true })
+          })
+          yield { type: 'finish', reason: { kind: 'aborted' } }
+        })()
+      }
+      return (async function* () {
+        yield { type: 'text-delta', text: 'ok' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter: fakeMeter(),
+    config: { timeoutMs: 15 },
+  })
+  adapter.routes = [{ provider: 'p2', models: ['m2'] }]
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(calls, ['x-opencode-free/hy4-flash-free', 'p2/m2'],
+    'finish/aborted from our own timeout must not short-circuit the fallback')
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  const cool = adapter.cooldowns.get(implicitAccountId('x-opencode-free', 'hy4-flash-free'))
+  assert.ok(cool, 'the timed-out hop gets a cooldown')
+  assert.equal(cool.reason, 'SERVER', 'timeout is SERVER_JITTER, never ABORTED')
+})
+
+test('timeout without a fallback surfaces SERVER_JITTER, and no further attempt follows', async () => {
+  const runtime = hangingRuntime()
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter: fakeMeter(),
+    config: { timeoutMs: 15 },
+  })
+  // No adapter.routes -> no fallback round: the timeout itself is the result.
+  const chunks = await collect(adapter)
+  assert.deepEqual(runtime.calls, ['x-opencode-free/hy4-flash-free'],
+    'no hop is retried after the deadline with nowhere left to fall back')
+  assert.equal(runtime.signals[0]?.aborted, true)
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'SERVER',
+    'the final failure keeps the SERVER_JITTER code')
+  assert.match(chunks.at(-1).reason.failure.message, /timed out|timeout/i)
+})
+
+test('emitted content disarms the deadline: the stream is never aborted mid-response', async () => {
+  const base = fakeRuntime({})
+  const signals = []
+  const runtime = {
+    ...base,
+    stream(options) {
+      callsRecord.push(`${options.provider}/${options.model}`)
+      signals.push(options.signal)
+      return (async function* () {
+        yield { type: 'text-delta', text: 'hello' }
+        // Stay open past the deadline; a real host adapter keeps streaming.
+        await new Promise(resolve => setTimeout(resolve, 60))
+        yield { type: 'text-delta', text: ' world' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const callsRecord = []
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter: fakeMeter(),
+    config: { timeoutMs: 10 },
+  })
+  const chunks = await collect(adapter)
+  assert.deepEqual(callsRecord, ['x-opencode-free/hy4-flash-free'],
+    'no fallback: the response completed on the first hop')
+  assert.equal(signals[0]?.aborted, false,
+    'once content is emitted the attempt signal must never be aborted')
+  assert.equal(chunks.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'hello world')
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
+
+test('timeoutTier object config selects the interactive/background deadline', async () => {
+  const base = fakeRuntime({})
+  const seen = []
+  const runtime = {
+    ...base,
+    stream(options) {
+      seen.push({ signal: options.signal, tier: options.timeoutTier })
+      const wait = new Promise((resolve, reject) => {
+        const signal = options.signal
+        if (signal.aborted) return reject(new Error('aborted'))
+        const safety = setTimeout(resolve, 300)
+        signal.addEventListener('abort', () => { clearTimeout(safety); reject(new Error('aborted')) }, { once: true })
+      })
+      return (async function* () {
+        await wait
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  // Fresh adapter per tier: the interactive timeout legitimately cooldowns the
+  // account, which would suppress a second dispatch on the same adapter.
+  const makeAdapter = () => new SmartAdapter({
+    runtime,
+    chains: FALLBACK_CHAINS,
+    meter: fakeMeter(),
+    config: { timeoutMs: { default: 30_000, interactive: 8, background: 400 } },
+  })
+  // Interactive tier aborts quickly; background tier outlives the interactive
+  // deadline and therefore finishes without ever aborting.
+  const interactive = await collect(makeAdapter(), { timeoutTier: 'interactive' })
+  assert.equal(seen[0].signal.aborted, true, 'interactive tier uses the short deadline')
+  assert.equal(interactive.at(-1).reason.failure.code, 'SERVER')
+  seen.length = 0
+  const background = await collect(makeAdapter(), { timeoutTier: 'background' })
+  assert.equal(seen[0].signal.aborted, false, 'background tier uses the long deadline')
+  assert.equal(background.at(-1).reason.kind, 'stop')
 })

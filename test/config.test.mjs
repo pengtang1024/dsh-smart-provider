@@ -20,7 +20,7 @@ import { Config } from '../schema.js'
 const EXPECTED_KEYS = [
   'accounts', 'chains', 'costBatchSize', 'costDir', 'costEnabled',
   'costFlushIntervalMs', 'costPillEnabled', 'costPillPosition',
-  'costPillRefreshMs', 'defaultEffort', 'health', 'ranking', 'routing',
+  'costPillRefreshMs', 'defaultEffort', 'health', 'ranking', 'routing', 'timeoutMs',
 ]
 
 test('schema declares the three cost-pill fields as volatile with documented defaults', () => {
@@ -42,6 +42,15 @@ test('schema declares the three cost-pill fields as volatile with documented def
   }
   // The statistics start marker is state, not config: never let it sneak in.
   assert.equal(Object.hasOwn(dict, 'statStartAt'), false, 'statStartAt belongs in stats-state.json, not config')
+})
+
+test('schema declares timeoutMs as a volatile field with a 30000 default', () => {
+  const dict = Config.dict
+  assert.ok(dict.timeoutMs, 'timeoutMs must be declared in the config schema (P0-1)')
+  assert.equal(dict.timeoutMs.meta?.volatile, true, 'timeoutMs must be volatile (no restart to edit)')
+  const value = Config({}).timeoutMs
+  assert.equal(typeof (typeof value?.get === 'function' ? value.get() : value), 'number', 'timeoutMs default must be numeric')
+  assert.equal(typeof value?.get === 'function' ? value.get() : value, 30000, 'timeoutMs default must be 30000')
 })
 
 test('schema declares defaultEffort with the 6-effort enum and auto default', () => {

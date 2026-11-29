@@ -85,4 +85,12 @@ export const Config = z.object({
   costPillEnabled: z.boolean().default(false).volatile(),
   costPillPosition: z.string().default('conversation.input.right').volatile(),
   costPillRefreshMs: z.number().default(60000).volatile(),
+  /**
+   * P0-1: per-attempt request timeout (ms). A bare number applies to every
+   * call (default 30_000); an object {default, interactive, background} allows
+   * per-tier overrides (interactive 15_000 / background 120_000 recommended).
+   * Volatile so settings can change it without restart. Any absent/invalid
+   * value keeps the conservative default; see lib/adapter.js #timeoutFor.
+   */
+  timeoutMs: z.any().default(30_000).volatile(),
 })

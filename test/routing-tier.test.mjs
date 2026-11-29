@@ -11,11 +11,15 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   POSITION_TAGS, classifyTask, derivePosition, selectTiers, explainTierMiss,
   resolveRoutingPolicy,
 } from '../lib/routing.js'
+import { normalizeRankingConfig, DEFAULT_RANKING_CONFIG } from '../lib/ranking.js'
 
 const RELAX_LINE = 'smart routing: no tier matches task "reasoning"; relaxing to all available routes'
 
@@ -265,4 +269,90 @@ test('every position tag hint covers a documented tag', () => {
     assert.ok(probe.message.includes('why "' + tag + '" is missing everywhere:'), tag)
     assert.ok(!probe.message.includes('no auto-derivation rule exists'), tag)
   }
+})
+
+// ---------------------------------------------------------------------------
+// 6) P0-2: withRouting() in index.js must keep layer-1 routing enabled once a
+//    user configures ANY ranking key (e.g. cost-first) together with
+//    positionOverrides. The old merge dropped routing.enabled, so SmartAdapter
+//    #applyRouting (lib/adapter.js:278-280) silently fell back to legacy.
+//
+//    index.js cannot be imported under plain `node --test` (it loads DSH
+//    packages from app.asar). Following test/remote-surface.test.mjs, the real
+//    `withRouting` SOURCE is extracted from index.js and executed via new
+//    Function with the real pure helpers — no copy of the merge logic, so a
+//    regression in the shipped file fails this suite; no Host/network/profile.
+// ---------------------------------------------------------------------------
+
+const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
+const INDEX_SRC = readFileSync(join(PKG, 'index.js'), 'utf8')
+
+/** Extract the exact `const withRouting = cfg => { ... }` block from index.js. */
+function extractWithRouting(source) {
+  const start = source.indexOf('const withRouting = cfg => {')
+  assert.notEqual(start, -1, 'index.js must define withRouting')
+  let depth = 0
+  for (let i = source.indexOf('{', start); i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1
+    else if (source[i] === '}') {
+      depth -= 1
+      if (depth === 0) return source.slice(start, i + 1)
+    }
+  }
+  assert.fail('unbalanced withRouting block in index.js')
+}
+
+/** Run the shipped withRouting() with stubbed pure deps (no DSH packages). */
+function makeWithRouting({ positionOverrides = {} } = {}) {
+  const body = extractWithRouting(INDEX_SRC)
+  const cfg = { routing: undefined }
+  const unwrap = v => v
+  const factory = new Function(
+    'unwrap', 'normalizeRankingConfig', 'config', 'userPositionOverrides', 'DEFAULT_RANKING_CONFIG',
+    `${body}; return withRouting`,
+  )
+  return factory(unwrap, normalizeRankingConfig, cfg, positionOverrides, DEFAULT_RANKING_CONFIG)
+}
+
+test('withRouting keeps layer-1 routing enabled when user sets strategy plus position overrides', () => {
+  const withRouting = makeWithRouting()
+  const raw = {
+    strategy: 'cost-first',
+    routing: { positionOverrides: { 'alpha-route/chat-pro': ['reasoning'] } },
+  }
+  const out = withRouting(raw)
+
+  // Not just a boolean: the ACTUAL adapter gate (lib/adapter.js:278-280) must
+  // accept the merged config, and layer-1 selectTiers must run on it.
+  assert.equal(out.routing.enabled, true, 'layer-1 must stay enabled for a configured user')
+  assert.notEqual(out.routing, undefined)
+  assert.deepEqual(out.routing.positionOverrides, { 'alpha-route/chat-pro': ['reasoning'] })
+
+  // Prove the merged config drives a real tier decision, mirroring adapter.js
+  // #applyRouting + the selectTiers call site: routing.enabled === true is the
+  // gate, resolveRoutingPolicy + derivePosition + selectTiers are the path.
+  const policy = out.routing.enabled === true ? resolveRoutingPolicy(out.routing) : undefined
+  assert.ok(policy, 'adapter would have stayed legacy')
+  assert.deepEqual(Object.keys(policy.positionOverrides), ['alpha-route/chat-pro'])
+  const tags = derivePosition({ id: 'chat-pro' }, policy.positionOverrides['alpha-route/chat-pro']).tags
+  const positions = new Map([['alpha-route', { tags }]])
+  const { tiers } = capture(reasoningTask(), positions, ['alpha-route'], policy)
+  assert.deepEqual(tiers, [{ position: 'reasoning', routes: ['alpha-route'] }])
+})
+
+test('withRouting respects an explicit routing.enabled:false', () => {
+  const withRouting = makeWithRouting({ positionOverrides: { 'alpha-route/chat-pro': ['reasoning'] } })
+  const out = withRouting({
+    strategy: 'cost-first',
+    routing: { enabled: false, positionOverrides: { 'alpha-route/chat-pro': ['reasoning'] } },
+  })
+  assert.equal(out.routing.enabled, false, 'explicit opt-out must never be overridden')
+  // The adapter gate would stay legacy here — that is intentional.
+})
+
+test('withRouting keeps layer-1 enabled for an explicit enabled:true with overrides from the file', () => {
+  const withRouting = makeWithRouting({ positionOverrides: { 'alpha-route/chat-pro': ['reasoning'] } })
+  const out = withRouting({ strategy: 'balanced' })
+  assert.equal(out.routing.enabled, true)
+  assert.deepEqual(out.routing.positionOverrides, { 'alpha-route/chat-pro': ['reasoning'] })
 })

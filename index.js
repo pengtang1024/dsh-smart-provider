@@ -295,6 +295,13 @@ export function apply(ctx, config = Config({})) {
         positionOverrides: { ...userPositionOverrides, ...(out.routing?.positionOverrides ?? {}) },
       }
     }
+    // P0-2: two-layer routing is default-ON (the UI promises it). normalizeRankingConfig()
+    // drops `routing`, and the raw user block / override merge above can lack
+    // `enabled` — adapter.js:278 then silently sends a configured user to legacy.
+    // Restore enabled:true for every shape EXCEPT an explicit enabled:false.
+    if (userRouting?.enabled !== false) {
+      out.routing = { ...(out.routing ?? DEFAULT_RANKING_CONFIG.routing), enabled: true }
+    }
     return out
   }
   const ranking = withRouting(unwrap(config.ranking))
@@ -321,6 +328,9 @@ export function apply(ctx, config = Config({})) {
     ranking,
     locale: readUiLocale(),
     defaultEffort: unwrap(config.defaultEffort),
+    // P0-1: thread the user's per-attempt timeout through. timeoutMs is a
+    // volatile field, so unwrap its {get()} ref first (same as defaultEffort).
+    config: { timeoutMs: unwrap(config.timeoutMs) },
     // Lazy bridge: only the hop record (P0-3) needs sessions, so the adapter
     // keeps working when the profile has no sessions service.
     sessions: { get: id => getSessions()?.get?.(id) },
@@ -456,7 +466,7 @@ export function apply(ctx, config = Config({})) {
   // until a restart (task-6).
   const VOLATILE_KEYS = new Set([
     'chains', 'accounts', 'ranking', 'health', 'routing', 'defaultEffort',
-    'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs',
+    'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs', 'timeoutMs',
   ])
   const COST_KEYS = ['costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs']
   /** Normalize the loader payload into the set of volatile keys it mentions.
@@ -512,7 +522,7 @@ export function apply(ctx, config = Config({})) {
         try { void previous.close()?.catch?.(() => {}) } catch { /* already closed */ }
       }
       // health/routing/ranking/chains/accounts -> in-place reconfigure.
-      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort'].some(k => changed.has(k))) {
+      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort', 'timeoutMs'].some(k => changed.has(k))) {
         const nextRawChains = unwrap(config.chains)
         const nextMigratedChains = nextRawChains && typeof nextRawChains === 'object' && !Array.isArray(nextRawChains)
           && !Object.hasOwn(nextRawChains, 'meta') ? migrateChainKeys(nextRawChains) : undefined
@@ -528,6 +538,8 @@ export function apply(ctx, config = Config({})) {
           accounts: nextAccounts,
           ranking: withRouting(unwrap(config.ranking)),
           defaultEffort: unwrap(config.defaultEffort),
+          // P0-1: volatile timeout edits must reach the live adapter too.
+          config: { timeoutMs: unwrap(config.timeoutMs) },
         })
       }
       ctx.logger?.info?.('dsh-smart-provider: applied volatile config update (%s)', [...changed].join(', '))

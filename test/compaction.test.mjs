@@ -252,13 +252,16 @@ test('resolveModel on a legacy combined id returns real first-hop reasoning.effo
   assert.equal(info.context.contextWindow, 200000)
 })
 
-test('stream materializes mapped effort and forwards all other options untouched', async () => {
+test('stream materializes mapped effort, adds a timeout signal, and forwards all other options untouched', async () => {
   const { adapter, seen } = tierFixture()
   const chunks = []
   for await (const chunk of adapter.stream({ model: 'cost/high', sessionId: 's1', temperature: 0.3 })) chunks.push(chunk)
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.equal(seen.length, 1)
-  assert.deepEqual(seen[0], {
+  assert.ok(seen[0].signal instanceof AbortSignal, 'each attempt carries a timeout AbortSignal')
+  const forwarded = { ...seen[0] }
+  delete forwarded.signal
+  assert.deepEqual(forwarded, {
     model: 'm', provider: 'p', sessionId: 's1', temperature: 0.3, reasoningEffort: 'high',
   })
 })
