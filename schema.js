@@ -6,7 +6,7 @@
  * workspace bundle fails with ERR_MODULE_NOT_FOUND.
  */
 
-import { loadDshPackage } from './lib/dsh.js'
+import { loadDshPackageAsync } from './lib/dsh.js'
 
 /**
  * schemastery is resolved through the SAME manifest anchors as every other DSH
@@ -15,15 +15,18 @@ import { loadDshPackage } from './lib/dsh.js'
  * workspace bundle works in any profile — not only the one that happens to ship
  * the package as a direct dependency.
  */
-function loadSchemastery() {
-  const loaded = loadDshPackage('@deepseek-ai/schemastery')
+async function loadSchemastery() {
+  const loaded = await loadDshPackageAsync('@deepseek-ai/schemastery')
   for (const candidate of [loaded, loaded?.default]) {
     if (candidate && typeof candidate.object === 'function') return candidate
   }
   throw new Error('dsh-smart-provider: @deepseek-ai/schemastery resolved without a usable object() builder')
 }
 
-const z = loadSchemastery()
+// Top-level await: Config must be fully built before the Host evaluates this
+// module, otherwise plugin activation races ahead of the schema (Node 24
+// ERR_REQUIRE_ESM_RACE_CONDITION). Mirrors dsh-quick-phrases/index.js.
+const z = await loadSchemastery()
 
 export const Config = z.object({
   /** Switch chains; each key is an outer model id, each hop {provider, model}. */

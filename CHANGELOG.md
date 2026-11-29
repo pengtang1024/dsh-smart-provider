@@ -2,6 +2,25 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.11.0
+
+功能版本（2.10.3 → 2.11.0，2026-11-29）：智能虚拟模型在模型选择器中置顶、恢复设置页「Smart 智能路由」分区，修复两个 failover / 冷却误报问题与 Node 24 schemastery ESM 加载竞态；按语义 minor 递增（含 feat）。
+
+### 新增
+
+- **智能虚拟模型排在模型列表首位**：模型选择器按 `smart → balanced → cost → speed` 顺序展示，用户打开选择器第一项即为默认智能虚拟模型；`MODEL_TIERS` 契约不变，不影响既有配置与内部解析。
+
+### 修复
+
+- **半开名额耗尽导致的「全账号冷却」误报**：修正连接池半开名额耗尽时的状态判定，不再把所有账号误标为冷却，避免可用账号被错误跳过。
+- **同步抛错时 catch 引用 try 作用域变量导致 failover 失效**：修复 `catch` 块引用 `try` 作用域内变量引发的 `ReferenceError`，同步抛错场景下的 failover 链恢复正常工作。
+- **包名身份不匹配导致设置页「Smart 智能路由」分区消失**：`package.json` 的 `name` 统一为 `dsh-smart-provider`，patch / client 模块 id 与 gen 脚本正则同步，设置页分区重新注册并显示。
+- **Node 24 schemastery ESM 加载竞态**：新增 `loadDshPackageAsync()`（解析后顺序 `await import`，不走 `require()`），`schema.js` 改用该函数并以 top-level await 完成构建，消除宿主激活时 `ERR_REQUIRE_ESM_RACE_CONDITION`。
+
+### 验证
+
+- `node --check client.js` 退出码 0；`node scripts/run-tests.mjs --unit` 264 tests / 264 pass / 0 fail；全量门禁 `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs` 355 tests / 355 pass / 0 fail；`git diff --check` 退出码 0；版本四处一致 `2.11.0`（package.json / client.js / FX3-5 测试 / CHANGELOG）。
+
 ## 2.10.3
 
 发布版本（2.10.2 → 2.10.3，2026-11-28）：走 GitHub Actions 可信发布链路（OIDC provenance）发布当前代码；按语义 patch 递增。
