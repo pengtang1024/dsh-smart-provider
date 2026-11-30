@@ -2,6 +2,27 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.20.0
+
+功能版本（2.19.0 → 2.20.0，2026-11-30）：新增统一的账本证据时间窗 `ranking.evidenceWindowDays`，并修复可靠性/速度证据被 row-window=200 与历史风暴挤空的问题；按语义 minor 递增。
+
+### 新增
+
+- **统一证据时间窗 `ranking.evidenceWindowDays`**：默认 3 天，clamp [1,365]，非法 / 0 / 负数回落默认；统一覆盖账本派生的 outcome、速度 SLA、可靠性与速度证据（都用时间窗内全部行，`window:0`）；`observedTokenMix` 仍用全量聚合配比（口径差异有意为之）。写在 `ranking` 对象里，但它是**读取期配置**：账本证据在激活时一次性注入，改完需重启才生效；`normalizeRankingConfig` 不保留该键，`index.js` 从原始 config 读取。解析只建议用数字（数字字符串 `"7"`→7 可用；boolean/array 会被 `Number()` 强转，不建议依赖）。
+
+### 修复
+
+- **可靠性/速度证据被最后 200 行挤空**：两者原来用 row-window=200；真实账本最后 200 行被历史风暴占满，主路由 `hop:x-opencode-free/hy4-flash-free` 仅 16 样本 <20 门槛 → 两个证据实际失效（旧接线回放 reliability/speed 均 null、0 账号）。改为用「时间窗内全部行」（`window:0`）后恢复：3 天窗 55,487 行，reliability 6 账号、speed 1 账号；主路由 samples=54,775、failRate=0.000803、slowRate=0.0368、ttft 中位 4,484ms、tps 中位 48.04。同一时间窗的 SLA 标定为 4157/5631/8806。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：35 个测试文件 / tests 499 / pass 499 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-36 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：21 个测试文件 / tests 369 / pass 337 / fail 0 / skipped 32，退出码 0（2026-11-30 实测）。
+- 套件：`ranking` 43、`d1d2-wiring` 6、`fallback-intelligence` 28、`persistence` 20、`evidence-recency` 6、`speed-sla` 12、`config` 7。
+- 账本回放（116,243 行）：近 3 天 55,487 行；旧接线（全量 + window 200）reliability/speed 均 null（0 账号），新接线 reliability 6 账号、speed 1 账号；主路由 samples=54,775、failRate=0.000803、slowRate=0.0368、ttft 中位 4,484ms、tps 中位 48.04。
+- Electron wiring：1 天窗排除 2 天前行、默认 3 天保留；`window:0` 保住被 last-200 丢掉的主路由 20 行（`acc-main` samples=20）。
+
 ## 2.19.0
 
 功能版本（2.18.0 → 2.19.0，2026-11-30）：修复兜底预算截断被当成路由失败写进冷却/健康/排序证据的问题（截断是「没预算」不是「路由坏」）；按语义 minor 递增。

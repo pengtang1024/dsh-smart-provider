@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.18.0 已提交（d59b472，本地，未打 tag、未 push），含预算截断 + 证据 3 天窗口；本轮 2.19.0「截断超时去噪」已落地工作区并通过复验（GO：全量门禁 35 files / 497 tests / 497 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.19.0 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.19.0 已提交（3a434c6，本地，未打 tag、未 push），含截断超时去噪；本轮 2.20.0「证据时间窗可配 + reliability/speed 恢复」已落地工作区并通过复验（GO：全量门禁 35 files / 499 tests / 499 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.20.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -167,13 +167,26 @@
 
 复验结论（task-34，2026-11-30）：全量门禁 35 files / tests 497 / pass 497 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 21 files / tests 367 / pass 336 / fail 0 / skipped 31，退出码 0；`fallback-intelligence` 28、`ranking` 42、`persistence` 20、`health` 66、`health-snapshot` 16、`account-pool` 37、`evidence-recency` 6、`speed-sla` 12、`config` 7。结论：**GO**。
 
+## 本轮（2.20.0）落地：统一证据时间窗
+
+落地内容（工作区已改，2.20.0 待提交/未推送）：
+- **`ranking.evidenceWindowDays`**：默认 3 天、clamp [1,365]、非法回落默认；统一 outcome / 速度 SLA / reliability / speed 四类证据的时间窗，且都用窗内全部行（`window:0`）；tokenMix 仍全量聚合。**读取期配置**：激活时一次性注入，改完需重启；`normalizeRankingConfig` 不保留该键，`index.js` 从原始 config 读取；解析只用数字（数字字符串可用，boolean/array 会强转，不建议依赖）。
+- **修复 last-200 失效**：旧接线 reliability/speed 用 row-window=200，真实账本最后 200 行被历史风暴占满，主路由仅 16 样本 <20 门槛 → 两个证据回放均 null（0 账号）；改为窗内全部行后恢复。
+- **测试**：`ranking` 42→43、`d1d2-wiring` 5→6（1 天 vs 默认 3 天窗、`window:0` 保住被 last-200 丢掉的主路由 20 行）。
+
+真实账本回放（task-36，2026-11-30）：116,243 行中近 3 天 55,487 行；旧接线 reliability/speed 均 null（0 账号），新接线 reliability 6 账号、speed 1 账号；主路由 `hop:x-opencode-free/hy4-flash-free` samples=54,775、failRate=0.000803、slowRate=0.0368、ttft 中位 4,484ms、tps 中位 48.04；同一时间窗 SLA 4157/5631/8806（全量对照 4205/5855/9848）。
+
+已知轻微（P2-4，不阻塞发布）：3 天窗内仍有 4 个历史风暴残留账号（20 样本、failRate=1）获得可靠性惩罚；因 `reliabilityPenalty` 只在同一 hop/model 的账号域内生效，单账号域不改变排序、无跨路由误判；后续可评估排除 INVALID_REQUEST / PI_AI_ERROR / 422 这类请求级失败码。
+
+复验结论（task-36，2026-11-30）：全量门禁 35 files / tests 499 / pass 499 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 21 files / tests 369 / pass 337 / fail 0 / skipped 32，退出码 0；`ranking` 43、`d1d2-wiring` 6、`fallback-intelligence` 28、`persistence` 20、`evidence-recency` 6、`speed-sla` 12、`config` 7。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - **D3 缓存友好度**（保留）：cache read 占比折算进 effectiveCost，需样本门槛。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
-- **证据窗口长度调优**：当前 outcome 与 SLA 统一用 3 天（`filterRecentRows`）；可评估按负载 / 使用频率自适应窗口，或把窗口参数化为配置。
+- ✅ **证据窗口长度调优**：已完成（2.20.0：`ranking.evidenceWindowDays` 默认 3 天、clamp [1,365]，四类证据统一时间窗；读取期配置，见本轮落地）。
 - ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
-- **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是最近 3 天（`filterRecentRows`），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
+- **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是 `evidenceWindowDays` 时间窗（默认 3 天），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
 - **兜底预算与超时联动标定**：默认 60s 预算 / 30s 单次超时 ≈ 2 次挂起尝试；可评估按交互 / background 分档预算，以及与 `timeoutMs` 的联合调优。
 
 ## 明确不做（设计已否决 / 条件未满足）
@@ -185,7 +198,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 35 files / tests 497 / pass 497 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 367 / pass 336 / fail 0 / skipped 31，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 35 files / tests 499 / pass 499 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 369 / pass 337 / fail 0 / skipped 32，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪均已落地；v2.18.0 已提交（d59b472，本地，未打 tag、未 push），2.19.0 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.19.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、证据窗口长度调优或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗均已落地；v2.19.0 已提交（3a434c6，本地，未打 tag、未 push），2.20.0 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.20.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、SLA 标定窗口/样本门槛调优、storm 残留账号的请求级失败码排除，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
