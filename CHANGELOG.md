@@ -2,6 +2,27 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.1
+
+补丁版本（2.22.0 → 2.22.1，2026-11-30）：账本证据读取改为异步流式并加上界，插件退出时同步落盘队列；perf + fix，按语义 patch 递增。
+
+### 性能
+
+- **账本读取异步流式化**：`readLedgerRows` 改为 `createReadStream` + `readline` 逐行解析，把 70MB 账本的读+parse 从主线程同步执行（连续阻塞约 273–310ms）挪到异步 I/O；默认路径的事件循环最大间隔实测 4.4–6.1ms。`≤4MB` 小账本仍走同步快路径（实测约 19ms，低于 50ms 激活预算）；读取上界 `256MB`，超过时只读尾部并 warn（当前 70,099,107 bytes / 116,243 行不触发，语义不变）。`smallSyncBytes` 是测试注入 seam，上界夹到 4MB 同步预算（`1e9` 也只影响小账本快路径判定）。
+- **退出同步落盘**：插件 dispose 调用 `CostMeter.closeSync()`，把队列剩余记录（≤16 条 / 2s 一批）用 `appendFileSync` 落盘并清掉 flush timer，避免退出丢最后一批；之后 `record` 被忽略，重复调用不抛。
+
+### 修复
+
+- **激活路径被大账本同步阻塞**：旧 `readFileSync` + `split` 在 70MB 账本上会卡住宿主约 310ms；改为异步流式后主线程连续阻塞 <10ms，证据计数与 2.22.0 完全一致（reliability 6、speed 1、cacheShare 1、outcomes 309、mix.input 7.334404、SLA 4157/5631/8805）。上界实测：`smallSyncBytes:1e9` 读 70MB 仍走异步，timer 延迟 0.2ms（修复前 256ms）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：36 个测试文件 / tests 515 / pass 515 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-60 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：22 个测试文件 / tests 385 / pass 351 / fail 0 / skipped 34，退出码 0（2026-11-30 实测）。
+- 套件：`ledger-read` 10、`d1d2-wiring` 7、`fallback-intelligence` 30。
+- 真实账本（116,243 行 / 70,099,107 bytes / truncated=false）：默认异步读事件循环最大间隔 4.4–6.1ms（旧同步路径 310ms 级）；证据计数与 2.22.0 完全一致（见「修复」段）。
+
 ## 2.22.0
 
 功能版本（2.21.1 → 2.22.0，2026-11-30）：新增 `observedCacheShare` 与缓存占比折算进典型成本估算（D3）；按语义 minor 递增。
