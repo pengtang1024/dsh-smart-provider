@@ -12,6 +12,7 @@ import {
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
   resolveWeights, observedTokenMix, observedReliability, observedSpeed, measuredSpeedScore,
   DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays, dropRequestLevelFailures,
+  observedCacheShare,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -367,6 +368,76 @@ test('estimateTypicalCost: explicit cfg.tokenMix wins over effectiveMix', () => 
   const withObserved = estimateTypicalCost(a, model, cfg)
   const withoutObserved = estimateTypicalCost(a, model, normalizeRankingConfig({ enabled: true, strategy: 'balanced', tokenMix: explicit }))
   assert.deepEqual(withObserved, withoutObserved)
+})
+
+test('observedCacheShare aggregates the cache-read share per account', () => {
+  const row = (accountId, input, cacheRead, failure = null) => ({
+    account_id: accountId, failure_code: failure,
+    input_tokens: input, cache_read_tokens: cacheRead,
+  })
+  const rows = [
+    ...Array.from({ length: 20 }, () => row('acc-80', 20, 80)), // share 0.8
+    ...Array.from({ length: 19 }, () => row('acc-sparse', 10, 90)), // below threshold
+    ...Array.from({ length: 20 }, () => row('acc-fail', 0, 100, 'SERVER')), // failures skipped
+    ...Array.from({ length: 20 }, () => row('acc-zero', 0, 0)), // no usage at all
+    row('acc-invalid', -1, 50),
+    row('acc-invalid', 1, -50),
+  ]
+  const snapshot = JSON.parse(JSON.stringify(rows))
+  const out = observedCacheShare(rows)
+  assert.deepEqual(Object.keys(out), ['acc-80'])
+  assert.equal(out['acc-80'].samples, 20)
+  assert.ok(Math.abs(out['acc-80'].share - 0.8) < 1e-12)
+  assert.deepEqual(rows, snapshot, 'input rows are not mutated')
+  // Non-arrays are a safe empty result; the threshold is configurable.
+  assert.deepEqual(observedCacheShare(null), {})
+  assert.deepEqual(observedCacheShare('rows'), {})
+  assert.equal(observedCacheShare(rows, { minSamples: 19 })['acc-sparse'].samples, 19)
+})
+
+test('estimateTypicalCost folds an observed cache-read share into the prompt price', () => {
+  const prices = { input: 1e-6, output: 2e-6, cacheRead: 1e-7, cacheWrite: 1e-6 }
+  const a = account('cache', { priceOverrides: prices })
+  const mix = { input: 10, output: 0, cacheRead: 5, cacheWrite: 0, reasoning: 0, cacheOutput: 0 }
+  const cfgFor = extra => normalizeRankingConfig({ enabled: true, strategy: 'balanced', effectiveMix: mix, ...extra })
+  const without = estimateTypicalCost(a, 'm1', cfgFor({}))
+  // (10 * 1e-6 + 5 * 1e-7) / 15
+  assert.ok(Math.abs(without.usdPerTypicalToken - 7e-7) < 1e-18)
+
+  // share 0.8 -> prompt weight 15 split into 3 fresh + 12 cached.
+  const withShare = estimateTypicalCost(a, 'm1', cfgFor({ cacheShareEvidence: { cache: { share: 0.8, samples: 50 } } }))
+  assert.ok(Math.abs(withShare.usdPerTypicalToken - 2.8e-7) < 1e-18,
+    'cached prompt tokens are priced lower than fresh input')
+  assert.ok(withShare.usdPerTypicalToken < without.usdPerTypicalToken)
+  assert.deepEqual(withShare.breakdown, { input: 1e-6, cacheRead: 1e-7 },
+    'breakdown reflects the redistributed weights')
+
+  // share 0 -> everything is fresh input.
+  const zero = estimateTypicalCost(a, 'm1', cfgFor({ cacheShareEvidence: { cache: { share: 0 } } }))
+  assert.ok(Math.abs(zero.usdPerTypicalToken - 1e-6) < 1e-18)
+
+  // cacheRead priced like input (table fallback) -> mathematically a no-op.
+  const samePrices = account('cache', {
+    priceOverrides: { input: 1e-6, cacheRead: 1e-6, output: 2e-6 },
+  })
+  const sameWithout = estimateTypicalCost(samePrices, 'm1', cfgFor({}))
+  const sameWith = estimateTypicalCost(samePrices, 'm1', cfgFor({ cacheShareEvidence: { cache: { share: 0.8 } } }))
+  assert.ok(Math.abs(sameWith.usdPerTypicalToken - sameWithout.usdPerTypicalToken) < 1e-15)
+
+  // An EXPLICIT tokenMix is never reshaped by evidence.
+  const explicit = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced', tokenMix: mix,
+    cacheShareEvidence: { cache: { share: 0.8 } },
+  })
+  assert.ok(Math.abs(estimateTypicalCost(a, 'm1', explicit).usdPerTypicalToken
+    - without.usdPerTypicalToken) < 1e-18)
+
+  // Invalid shares are ignored, not coerced.
+  for (const share of [1.5, -0.1, '0.8', NaN, Infinity]) {
+    const bad = estimateTypicalCost(a, 'm1', cfgFor({ cacheShareEvidence: { cache: { share } } }))
+    assert.ok(Math.abs(bad.usdPerTypicalToken - without.usdPerTypicalToken) < 1e-18,
+      `invalid share ${String(share)} must be ignored`)
+  }
 })
 
 test('ledger mix feedback must never change resolved unit prices', () => {

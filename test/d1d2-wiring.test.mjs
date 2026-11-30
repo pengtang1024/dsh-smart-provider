@@ -383,3 +383,33 @@ test('evidence window: configurable days gate reliability/speed, and window=0 st
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('D3 cache-share evidence is injected per account from the ledger', electronOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'd3-cache-'))
+  try {
+    const now = Date.now()
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      timestamp: new Date(now - i * 1000).toISOString(),
+      account_id: 'acc-cache', failure_code: null,
+      input_tokens: 20, output_tokens: 5, cache_read_tokens: 60,
+      duration_ms: 500, ttft_ms: 300,
+    }))
+    writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+    const { ctx, reconfigureCalls, infos } = makeHarness()
+    apply(ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+    })
+    await flush(); await flush()
+
+    const ranking = reconfigureCalls.at(-1)?.ranking
+    assert.deepEqual(ranking?.cacheShareEvidence?.['acc-cache'], { share: 0.75, samples: 20 },
+      'cache-read share must reach the ranking config, per account')
+    assert.ok(infos.some(line => line.includes('cache-share accounts=1')),
+      'the injection log names the cache-share evidence count')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

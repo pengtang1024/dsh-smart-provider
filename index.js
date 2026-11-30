@@ -39,6 +39,7 @@ import {
   filterRecentRows, // configurable evidence window shared by all recency signals
   resolveEvidenceWindowDays, // clamp ranking.evidenceWindowDays to a sane day count
   dropRequestLevelFailures, // remove request-level failure rows before evidence re-read
+  observedCacheShare, // D3: per-account cache-read share of prompt tokens
 } from './lib/ranking.js'
 
 /**
@@ -459,7 +460,10 @@ export function apply(ctx, config = Config({})) {
     // Fallback outcome history is derived from the ledger and has no user
     // counterpart, so it is ALWAYS carried (a settings edit must not erase it).
     const carryOutcome = !!lateRanking?.outcomeEvidence
-    if (!carryMix && !carryReliability && !carrySpeed && !carrySpeedSla && !carryOutcome) {
+    // D3 cache-share evidence has no user counterpart either: always carried.
+    const carryCacheShare = !!lateRanking?.cacheShareEvidence
+    if (!carryMix && !carryReliability && !carrySpeed && !carrySpeedSla && !carryOutcome
+      && !carryCacheShare) {
       return freshRanking // user wins / nothing to carry
     }
 
@@ -474,6 +478,7 @@ export function apply(ctx, config = Config({})) {
     if (carrySpeed) next = { ...next, speedEvidence: lateRanking.speedEvidence }
     if (carrySpeedSla) next = { ...next, speedSlaEvidence: lateRanking.speedSlaEvidence }
     if (carryOutcome) next = { ...next, outcomeEvidence: lateRanking.outcomeEvidence }
+    if (carryCacheShare) next = { ...next, cacheShareEvidence: lateRanking.cacheShareEvidence }
     return next
   }
 
@@ -565,7 +570,11 @@ export function apply(ctx, config = Config({})) {
       // Fallback history: which discovered routes have succeeded RECENTLY. Only
       // orders the last-resort round; it never feeds the score.
       const outcomes = observedOutcomes(evidenceRows)
-      if (!mix && !rel && !speed && !sla && !outcomes) return () => {}
+      // D3: cache friendliness. Per-account cache-read share lets the typical-
+      // cost estimate price prompt tokens at the route's real hit rate.
+      const cacheShare = observedCacheShare(evidenceRows)
+      const cacheShareAccounts = Object.keys(cacheShare).length
+      if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0) return () => {}
       let next = lateRanking
       if (mix) {
         // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
@@ -578,16 +587,18 @@ export function apply(ctx, config = Config({})) {
       if (speed) next = { ...next, speedEvidence: speed }
       if (sla) next = { ...next, speedSlaEvidence: sla }
       if (outcomes) next = { ...next, outcomeEvidence: outcomes }
+      if (cacheShareAccounts > 0) next = { ...next, cacheShareEvidence: cacheShare }
       lateRanking = next
       commitLateState()
       const injected = [
         mix && 'token mix', rel && 'reliability evidence',
         speed && 'speed evidence', sla && 'speed SLA',
-        outcomes && 'outcome evidence',
+        outcomes && 'outcome evidence', cacheShareAccounts > 0 && 'cache-share evidence',
       ].filter(Boolean).join(' + ')
       ctx.logger?.info?.(
-        'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, request-level dropped=%d)',
-        injected, windowDays, recentRows.length, rows.length, recentRows.length - evidenceRows.length,
+        'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, request-level dropped=%d, cache-share accounts=%d)',
+        injected, windowDays, recentRows.length, rows.length,
+        recentRows.length - evidenceRows.length, cacheShareAccounts,
       )
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
