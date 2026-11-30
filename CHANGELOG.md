@@ -2,6 +2,27 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.3
+
+补丁版本（2.22.2 → 2.22.3，2026-11-30）：五项审计 P2 清理 + 早停签名测试补强；按语义 patch 递增。
+
+### 修复
+
+- **早停与请求级剔除统一签名**：新增 `failureSignature(code, sanitizedMessage)`（脱敏、300 字符 + `…[truncated]`、幂等、code 空 → UNKNOWN），adapter 早停与 `dropRequestLevelFailures` 共用；消除旧 160 字符前缀导致「早停触发但账本剔除 0 行」的缝隙，README 的「同一判定口径」现在成立。早停用例补强为 6 provider + `fallback stopped early` 信号 + 反例（前 160 字符相同、尾部不同不触发，6 行全保留）。
+- **兜底 provider 轮转分层**：轮转改为层内轮转（free → outcome → discovery），付费路由不再越过其它 provider 的免费路由；层内仍按 provider 交错，覆盖公平性不变。
+- **未来时间戳上界**：`filterRecentRows` 新增 `maxFutureMs`（默认 1 小时），未来时间戳行丢弃（时钟偏移不是「最近」证据），缺失 / 非法 `timestamp` 仍保留。
+- **`smart-status` 公开视图**：新增 `publicRankingView`，返回时剔除 `effectiveMix` / `tokenMixExplicit` / `*Evidence`，不再序列化内部证据。
+- **token 清洗**：cost-meter 的 `tokenCount` 对 NaN / Infinity / 非数字字符串 / 负数归 0（数字字符串会被强转，口径是「非有限数值归 0」），不再写出 null。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：36 个测试文件 / tests 526 / pass 526 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-71 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：22 个测试文件 / tests 396 / pass 359 / fail 0 / skipped 37，退出码 0（2026-11-30 实测）。
+- 套件：`fallback-intelligence` 32、`ranking` 52、`d1d2-wiring` 8、`ledger-read` 11、`evidence-recency` 6。
+- 真实账本回放：rows 116,243 / truncated=false / bytes 70,099,107；recent 55,231、dropped 0；reliability 6、speed 1、cacheShare 1、outcomes 309；SLA 4154/5626/8797。
+- 五项合成验证：早停 6 provider 4 跳停止且同签名账本行全剔、前缀反例不触发；免费层先于付费层；未来行丢弃；`smart-status` 不含内部证据键；token 非法值归 0。
+
 ## 2.22.2
 
 补丁版本（2.22.1 → 2.22.2，2026-11-30）：修复默认 `costDir` 下账本证据从未注入（P0），以及冷启动 L2 时间戳、outcome 键契约、ABORTED 证据口径三项（P1）；按语义 patch 递增。
