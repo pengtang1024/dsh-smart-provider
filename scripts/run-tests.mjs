@@ -58,6 +58,7 @@ const UNIT_TESTS = [
   'test/free-policy.test.mjs',
   'test/free-ui-chain.test.mjs',
   'test/stats-host.test.mjs',
+  'test/speed-sla.test.mjs',
   // Electron-only wiring suite: imports index.js (DSH app.asar). It is
   // registered here so --unit never silently misses it; under plain Node its
   // cases self-skip, and the full gate always runs them with the real runtime.

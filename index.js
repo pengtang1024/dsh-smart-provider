@@ -32,6 +32,9 @@ import {
   observedTokenMix, // P1: cold-start token mix from the real ledger
   observedReliability, // D1/D2: cold-start reliability evidence from the same ledger
   observedSpeed, // task-13: cold-start speed evidence from the same ledger
+  observedSpeedSla, // speed SLA calibrated from the same ledger's ttft quantiles
+  normalizeSpeedSla, // validate/merge a user or evidence SLA (band ordering)
+  hasSlaValues, // shared "does this SLA object carry a usable field" predicate
   observedOutcomes, // fallback ordering: per-route success/failure history
 } from './lib/ranking.js'
 
@@ -413,6 +416,22 @@ export function apply(ctx, config = Config({})) {
     // else keep the current accounts (do NOT regress to the startup snapshot)
     return lateAccounts
   }
+  /**
+   * Resolve the user's explicit speed SLA. Only a USABLE object counts as
+   * explicit: it must carry at least one positive field (hasSlaValues) AND
+   * survive normalizeSpeedSla's band-order validation. An object with no
+   * usable field at all ({} / null / all-invalid types) means "not configured"
+   * and stays silent; only a present-with-fields-but-invalid object warns.
+   * An invalid object must NOT suppress the ledger calibration — the old
+   * predicate did exactly that, so the user got neither their config nor the
+   * evidence.
+   */
+  const speedSlaConfig = () => {
+    const raw = unwrap(config.ranking)?.speedSla
+    if (!hasSlaValues(raw)) return { raw, present: false, explicit: false }
+    return { raw, present: true, explicit: normalizeSpeedSla(raw) !== undefined }
+  }
+  const hasExplicitSpeedSla = () => speedSlaConfig().explicit
   const reconcileRankingForVolatile = freshRanking => {
     const raw = unwrap(config.ranking)
     const rawMix = raw && typeof raw === 'object' ? raw.tokenMix : undefined
@@ -429,10 +448,15 @@ export function apply(ctx, config = Config({})) {
     const carryMix = !explicitMix && !!lateRanking?.effectiveMix
     const carryReliability = !explicitReliability && !!lateRanking?.reliabilityEvidence
     const carrySpeed = !explicitSpeed && !!lateRanking?.speedEvidence
+    // Speed SLA calibration is ledger-derived and never user-configurable; a
+    // settings edit must not erase it, and an explicit user SLA always wins.
+    const carrySpeedSla = !hasExplicitSpeedSla() && !!lateRanking?.speedSlaEvidence
     // Fallback outcome history is derived from the ledger and has no user
     // counterpart, so it is ALWAYS carried (a settings edit must not erase it).
     const carryOutcome = !!lateRanking?.outcomeEvidence
-    if (!carryMix && !carryReliability && !carrySpeed && !carryOutcome) return freshRanking // user wins / nothing to carry
+    if (!carryMix && !carryReliability && !carrySpeed && !carrySpeedSla && !carryOutcome) {
+      return freshRanking // user wins / nothing to carry
+    }
 
     let next = freshRanking
     if (carryMix) {
@@ -443,6 +467,7 @@ export function apply(ctx, config = Config({})) {
     }
     if (carryReliability) next = { ...next, reliabilityEvidence: lateRanking.reliabilityEvidence }
     if (carrySpeed) next = { ...next, speedEvidence: lateRanking.speedEvidence }
+    if (carrySpeedSla) next = { ...next, speedSlaEvidence: lateRanking.speedSlaEvidence }
     if (carryOutcome) next = { ...next, outcomeEvidence: lateRanking.outcomeEvidence }
     return next
   }
@@ -485,10 +510,24 @@ export function apply(ctx, config = Config({})) {
       // single account (hop:x-opencode-free/hy4-flash-free). This evidence is
       // an observation, NOT a global provider-speed capability claim.
       const speed = hasExplicitSpeed() ? null : observedSpeed(rows)
+      // Speed SLA: calibrate the ttft bands to THIS workload's quantiles. A
+      // VALID user-configured SLA always wins. An object with usable fields but
+      // invalid band ordering is reported and ignored so it can never silently
+      // suppress the calibration; an empty/all-invalid-type object is simply
+      // "not configured" and stays silent.
+      // LOAD-LEVEL evidence, not a provider capability claim (see ranking.js).
+      const userSla = speedSlaConfig()
+      if (userSla.present && !userSla.explicit) {
+        ctx.logger?.warn?.(
+          'dsh-smart-provider: ignoring invalid ranking.speedSla %o (need finite positive thresholds with fastMs < normalMs < extremeMs and fastTps > normalTps > 0); falling back to ledger-calibrated or default speed thresholds',
+          userSla.raw,
+        )
+      }
+      const sla = userSla.explicit ? null : observedSpeedSla(rows)
       // Fallback history: which discovered routes have EVER succeeded. Only
       // orders the last-resort round; it never feeds the score.
       const outcomes = observedOutcomes(rows)
-      if (!mix && !rel && !speed && !outcomes) return () => {}
+      if (!mix && !rel && !speed && !sla && !outcomes) return () => {}
       let next = lateRanking
       if (mix) {
         // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
@@ -499,12 +538,14 @@ export function apply(ctx, config = Config({})) {
       }
       if (rel) next = { ...next, reliabilityEvidence: rel }
       if (speed) next = { ...next, speedEvidence: speed }
+      if (sla) next = { ...next, speedSlaEvidence: sla }
       if (outcomes) next = { ...next, outcomeEvidence: outcomes }
       lateRanking = next
       commitLateState()
       const injected = [
         mix && 'token mix', rel && 'reliability evidence',
-        speed && 'speed evidence', outcomes && 'outcome evidence',
+        speed && 'speed evidence', sla && 'speed SLA',
+        outcomes && 'outcome evidence',
       ].filter(Boolean).join(' + ')
       ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived %s into ranking', injected)
     } catch (error) {

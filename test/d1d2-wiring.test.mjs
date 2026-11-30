@@ -22,7 +22,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { observedReliability, scoreAccounts, rankAccountsForHop } from '../lib/ranking.js'
+import { format } from 'node:util'
+import {
+  observedReliability, scoreAccounts, rankAccountsForHop,
+  normalizeRankingConfig, observedSpeedSla,
+} from '../lib/ranking.js'
 
 // `process.versions.electron` is the only reliable signal: ELECTRON_RUN_AS_NODE
 // is set globally in this shell even for plain Node, so it cannot distinguish.
@@ -42,6 +46,7 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     for (const fn of [...(handlers.get(event) ?? [])]) fn(payload)
   }
   const reconfigureCalls = []
+  const warnings = []
   const runtime = {
     registerAdapter(_names, adapter) {
       const original = adapter.reconfigure.bind(adapter)
@@ -62,9 +67,9 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     effect(fn) { fn(); return () => {} },
     get() { return undefined },
     reflect: { provide() {} },
-    logger: { info() {}, warn() {}, error() {} },
+    logger: { info() {}, warn: (...args) => warnings.push(format(...args)), error() {} },
   }
-  return { ctx, reconfigureCalls, emit }
+  return { ctx, reconfigureCalls, emit, warnings }
 }
 
 /**
@@ -216,6 +221,99 @@ test('default cold start: last reconfigure keeps tier chains + reliabilityEviden
       'all four derived tier chains must survive the final reconfigure')
     assert.deepEqual(last.ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
       'reliability evidence must also survive (no cross-effect overwrite)')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('speed SLA wiring: evidence injection, user precedence, invalid-config warn, volatile carry', electronOnly, async () => {
+  // 250 successful ttft samples: enough for observedSpeedSla (minSamples 200)
+  // without touching the real ledger.
+  const dir = mkdtempSync(join(tmpdir(), 'd1d2-sla-'))
+  try {
+    const rows = Array.from({ length: 250 }, (_, i) => ({
+      account_id: 'acc-sla', failure_code: null, ttft_ms: 1000 + i,
+    }))
+    writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const expected = observedSpeedSla(rows)
+    const { apply } = await import('../index.js')
+
+    // 1. No user SLA -> the ledger calibration is injected and normalizes into
+    //    the effective speedSla key.
+    const rankingHolder = { value: { strategy: 'balanced' } }
+    const noUser = makeHarness()
+    apply(noUser.ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+      ranking: { get: () => rankingHolder.value },
+    })
+    await flush(); await flush()
+    const injected = noUser.reconfigureCalls.at(-1)?.ranking
+    assert.deepEqual(injected?.speedSlaEvidence, expected,
+      'cold-start calibration must reach ranking.speedSlaEvidence')
+    assert.deepEqual(normalizeRankingConfig(injected).speedSla, expected,
+      'the evidence must normalize into the effective speedSla')
+
+    // 2. A volatile ranking edit keeps the calibration (reconcile carry).
+    rankingHolder.value = { strategy: 'speed-first' }
+    noUser.emit('loader/volatile-update', ['ranking'])
+    const carried = noUser.reconfigureCalls.at(-1)?.ranking
+    assert.equal(carried.strategy, 'speed-first')
+    assert.deepEqual(carried?.speedSlaEvidence, expected,
+      'a settings edit must not erase the ledger-calibrated SLA')
+
+    // 3. A VALID user SLA wins: no evidence injection, user values take effect.
+    const validUser = makeHarness()
+    apply(validUser.ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+      ranking: { strategy: 'balanced', speedSla: { fastMs: 5000, normalMs: 7000, extremeMs: 10000 } },
+    })
+    await flush(); await flush()
+    const userRanking = validUser.reconfigureCalls.at(-1)?.ranking
+    assert.equal(userRanking?.speedSlaEvidence, undefined,
+      'a valid explicit SLA suppresses the evidence injection')
+    assert.deepEqual(userRanking?.speedSla, {
+      fastMs: 5000, normalMs: 7000, extremeMs: 10000, fastTps: 40, normalTps: 12,
+    }, 'the user SLA is normalized and wins')
+
+    // 4. An INVALID user SLA ({fastMs:3000} breaks fastMs < default normalMs)
+    //    must NOT suppress the evidence: warn once, inject the calibration.
+    const invalidUser = makeHarness()
+    apply(invalidUser.ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+      ranking: { strategy: 'balanced', speedSla: { fastMs: 3000 } },
+    })
+    await flush(); await flush()
+    const fallbackRanking = invalidUser.reconfigureCalls.at(-1)?.ranking
+    assert.deepEqual(fallbackRanking?.speedSlaEvidence, expected,
+      'an invalid explicit SLA must not suppress the ledger calibration')
+    assert.deepEqual(normalizeRankingConfig(fallbackRanking).speedSla, expected,
+      'the calibration is the effective SLA after the invalid user config is ignored')
+    const invalidWarns = invalidUser.warnings.filter(w => w.includes('invalid ranking.speedSla'))
+    assert.equal(invalidWarns.length, 1,
+      'the ignored user SLA is reported exactly once (no log spam)')
+    assert.ok(invalidWarns[0].includes('falling back to ledger-calibrated or default speed thresholds'),
+      'the warning names both fallbacks (calibrated evidence or DEFAULT)')
+
+    // 5. An EMPTY object means "not configured": no warn, evidence still used.
+    const emptyUser = makeHarness()
+    apply(emptyUser.ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+      ranking: { strategy: 'balanced', speedSla: {} },
+    })
+    await flush(); await flush()
+    const emptyRanking = emptyUser.reconfigureCalls.at(-1)?.ranking
+    assert.deepEqual(emptyRanking?.speedSlaEvidence, expected,
+      'an empty user SLA must not suppress the ledger calibration')
+    assert.equal(emptyUser.warnings.filter(w => w.includes('invalid ranking.speedSla')).length, 0,
+      'an empty user SLA is "not configured" and must stay silent')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
