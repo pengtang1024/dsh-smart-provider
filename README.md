@@ -245,7 +245,11 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv` —— 已
 | `costModel` | 计费形态 | enum | `metered` / `subscription` / `free` | `metered` | —— | 订阅制用额度消耗代价代替价格 |
 | `quotaCost` | 额度消耗代价 | number | 0–1（`min: 0`，`max: 1`） | —— | `costModel = subscription` | —— |
 
-**速度因子的取值顺序（已落地）**：优先用本次会话账本里的真实延迟证据（`ctx.speedEvidence`，来自 `cost.jsonl` 的 `ttft_ms` / `tokens_per_second`，按 `account_id` 归集）；没有实测数据时回退到手填的 `speedTier`（fast/normal/slow）；两者都没有时取中性值 0.5。未启用 routing 或无任何证据时，评分结果与旧版逐字节一致（有回归测试锁定：`speed factor fallback chain: measured > speedTier > neutral`）。2.2.0 起这条取值顺序在账号池的 `plan()` 阶段同样生效：`lib/account-pool.js` / `lib/adapter.js` 把按 `account_id` 归集的实测证据注入 `speedEvidence`，由 `test/account-pool.test.mjs` 与 `test/latency.test.mjs` 锁定。
+**速度因子的取值顺序（已落地）**：四段取值——① 本次会话进程内实测 EWMA（`ctx.speedEvidence`）> ② 账本冷启动派生的速度证据（`ranking.speedEvidence`，由 `observedSpeed` 从 `cost.jsonl` 的 `ttft_ms` / `tokens_per_second` 按 `account_id` 聚合中位数）> ③ 手填 `speedTier`（fast/normal/slow）> ④ 中性值 0.5。显式 `speed` 配置优先于账本派生 `speedEvidence`，但两者都低于进程内 EWMA。未启用 routing 或无任何证据时，评分结果与旧版逐字节一致（回归测试锁定：`speed factor fallback chain: measured > speedTier > neutral`、`byte-equivalence: no reliability evidence keeps scoreAccounts/rankAccountsForHop identical`）。2.2.0 起这条取值顺序在账号池的 `plan()` 阶段同样生效：`lib/account-pool.js` / `lib/adapter.js` 把按 `account_id` 归集的实测证据注入 `speedEvidence`，由 `test/account-pool.test.mjs` 与 `test/latency.test.mjs` 锁定。
+
+**速度分档改为 ttft 主导（已落地）**：实测样本按 measured ttft 分档——≤800ms → fast(1.0)；≤2500ms → normal(0.6)；2500–8000ms 即便 tps≥40 也最多 normal(0.6)，不会判 fast；≥8000ms → slow(0.2)。只有 tps、没有 ttft 的样本保留旧的 tps 分档（≥40 → fast / ≥12 → normal / 否则 slow）；无有效测量返回 null。旧版用 ttft/tps 取 OR（任一达标即 fast），把约 55%「首字慢但吐字快」的样本洗成快档、分档虚高。阈值 800/2500/8000ms 与 40/12 tps 是启发式分档，非 A/B 标定。回归测试：`measuredSpeedScore bands real ttft/tps and returns null without data`、`measuredSpeedScore: high tps cannot whitewash a slow ttft`、`measuredSpeedScore: tps-only and no-data paths stay identical to before`（`test/latency.test.mjs`、`test/ranking.test.mjs`）。
+
+**速度证据的诚实边界（必须知道）**：当前生产账本约 111848 行里，有效速度样本约 99.98% 集中在单一账号 `hop:x-opencode-free/hy4-flash-free`；这是该账号的观测，不是全局 provider 能力声明。失败行（`failure_code` 非空）绝不进速度证据。派生证据的 `samples` 计的是该账号所有成功且带 `account_id` 的行（目标账号约 113062），真正带 ttft/tps 指标的约 89827 行——中位数基于有效指标值计算，`samples` 会偏高，别把它当「速度样本量」。回归测试：`observedSpeed aggregates the median ttft/tps of SUCCESS rows only`、`observedSpeed never lets a failed row into the speed evidence (red line)`（`test/ranking.test.mjs`）。
 
 **这些字段在设置页里直接可改。** 账号级字段（`tier` / `speedTier` / `priceTier` / `costModel` / `quotaCost` / `priceMultiplier` / `priceOverrides` / `priority` / `weight`）在「路由设置 → 账号池与择优」的账号行里编辑，取值来自 `lib/ranking.js` 的 `ACCOUNT_RANKING_FIELDS`（与 Host 同源，客户端不另写一份）。保存时按 Host 默认值补全、`quotaCost` 只在 `costModel=subscription` 时写入；整行按「展开原对象再覆盖」重建，所以用户手写的、模板里没有的字段会原样保留，不会被一次保存抹掉。
 
@@ -693,7 +697,7 @@ ELECTRON_RUN_AS_NODE=1 "$NODE" "$ASAR/lib/desktop-cli.js" --profile headless \
 - 成本估算是离线标价，未与 provider 真实账单对账；订阅与折扣未建模。
 - 健康层的判定逻辑有完整单元回归，但**尚未与真实多账号故障场景对账**：半开恢复、连击退避、拓扑自动升级的收益数字依赖用户自己的资源和流量，本文档不承诺具体收益。真实效果的观察口径是 `cost.jsonl` 里的 `failure_code` 分布与 `smart-health` 命令输出的账号状态。
 - P2 两层路由默认启用、中立等权；8 预设在真实多账号场景下的效果，依赖用户自己的配置与资源，本文档不承诺具体收益数字；可显式 `enabled=false` 关闭。
-- 自动测速已落地：`cost.jsonl` 每行带 `started_at` / `first_token_at` / `ttft_ms` / `duration_ms` / `tokens_per_second`（缺数据不写字段），ranking 的速度因子按「实测优先 → `speedTier` → 中性回退」取值。仍缺的是真实多账号场景下实测证据对选路效果的量化收益——那依赖用户自己的流量，本文档不承诺数字。
+- 自动测速已落地：`cost.jsonl` 每行带 `started_at` / `first_token_at` / `ttft_ms` / `duration_ms` / `tokens_per_second`（缺数据不写字段），ranking 的速度因子按四段顺序取值（进程内实测 EWMA > 账本派生速度证据 > `speedTier` > 中性 0.5），分档以 measured ttft 主导（详见上方「速度因子的取值顺序」）。仍缺的是真实多账号场景下实测证据对选路效果的量化收益——那依赖用户自己的流量，本文档不承诺数字。
 - HMR 的监听列表可能为空（日志 `watching []`）：此时**源码改动不会自动重载**，需要触发一次 profile 重组合（改配置 / 重装）或重启，宿主才会跑新代码。安装新组合包本身会立即触发重组合，不需要重启。
 - 最小 profile 里没有 `sessions` 服务，因此没有 `hop-selected` 会话记录；该记录依赖 `sessions`，属可选降级（账本中的 `account_id` 仍然完整）。
 - 配置页显示的 provider / model 数量随用户 DSH 实时注册表变化，文档不写死。

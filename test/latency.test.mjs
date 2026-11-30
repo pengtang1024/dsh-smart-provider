@@ -210,8 +210,9 @@ test('measuredSpeedScore bands real ttft/tps and returns null without data', () 
   assert.equal(measuredSpeedScore({ tokensPerSecond: 60 }), 1)
   assert.equal(measuredSpeedScore({ tokensPerSecond: 20 }), 0.6)
   assert.equal(measuredSpeedScore({ tokensPerSecond: 5 }), 0.2)
-  // ttft and tps can disagree; the better band wins (real fast start).
-  assert.equal(measuredSpeedScore({ ttftMs: 5000, tokensPerSecond: 60 }), 1)
+  // task-13 (efficiency): ttft dominates. A high tps can no longer whitewash a
+  // slow first token (the old OR banding inflated this sample to 1 / fast).
+  assert.equal(measuredSpeedScore({ ttftMs: 5000, tokensPerSecond: 60 }), 0.6)
   assert.equal(measuredSpeedScore(null), null)
   assert.equal(measuredSpeedScore({}), null)
   assert.equal(measuredSpeedScore({ ttftMs: 0 }), null, '0 is "no data", not fast')

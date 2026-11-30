@@ -31,6 +31,7 @@ import {
   ACCOUNT_RANKING_FIELDS, PRICE_FIELD_REGISTRY, PRICE_FALLBACKS, DEFAULT_TOKEN_MIX,
   observedTokenMix, // P1: cold-start token mix from the real ledger
   observedReliability, // D1/D2: cold-start reliability evidence from the same ledger
+  observedSpeed, // task-13: cold-start speed evidence from the same ledger
 } from './lib/ranking.js'
 
 /**
@@ -416,9 +417,14 @@ export function apply(ctx, config = Config({})) {
     // ledger-derived reliabilityEvidence (same precedence as normalizeRankingConfig).
     const explicitReliability = !!(raw && typeof raw === 'object' && raw.reliability
       && typeof raw.reliability === 'object')
+    // task-13: an explicitly configured speed map outranks the ledger-derived
+    // speedEvidence, same precedence as normalizeRankingConfig.
+    const explicitSpeed = !!(raw && typeof raw === 'object' && raw.speed
+      && typeof raw.speed === 'object')
     const carryMix = !explicitMix && !!lateRanking?.effectiveMix
     const carryReliability = !explicitReliability && !!lateRanking?.reliabilityEvidence
-    if (!carryMix && !carryReliability) return freshRanking // user wins / nothing to carry
+    const carrySpeed = !explicitSpeed && !!lateRanking?.speedEvidence
+    if (!carryMix && !carryReliability && !carrySpeed) return freshRanking // user wins / nothing to carry
 
     let next = freshRanking
     if (carryMix) {
@@ -428,6 +434,7 @@ export function apply(ctx, config = Config({})) {
       next = { ...rest, effectiveMix: lateRanking.effectiveMix }
     }
     if (carryReliability) next = { ...next, reliabilityEvidence: lateRanking.reliabilityEvidence }
+    if (carrySpeed) next = { ...next, speedEvidence: lateRanking.speedEvidence }
     return next
   }
 
@@ -439,6 +446,11 @@ export function apply(ctx, config = Config({})) {
     const raw = unwrap(config.ranking)?.tokenMix
     return !!raw && typeof raw === 'object'
       && PRICE_FIELD_REGISTRY.some(field => Number.isFinite(raw[field.key]) && raw[field.key] >= 0)
+  }
+  // task-13: explicit speed config wins over ledger-derived speedEvidence.
+  const hasExplicitSpeed = () => {
+    const raw = unwrap(config.ranking)
+    return !!(raw && typeof raw === 'object' && raw.speed && typeof raw.speed === 'object')
   }
   const readLedgerRows = () => {
     if (!dir) return []
@@ -454,13 +466,17 @@ export function apply(ctx, config = Config({})) {
     if (ledgerEvidenceInjected) return () => {}
     ledgerEvidenceInjected = true
     try {
-      // D1/D2: read the ledger ONCE and derive both signals in the same effect;
-      // mix and reliability are independent (an explicit tokenMix blocks only
-      // the mix injection, never the reliability evidence).
+      // D1/D2 + task-13: read the ledger ONCE and derive all signals from the
+      // SAME rows. Each signal is independent: an explicit user config for one
+      // (tokenMix / speed) blocks only that injection, never the others.
       const rows = readLedgerRows()
       const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
       const rel = observedReliability(rows)
-      if (!mix && !rel) return () => {}
+      // HONESTY: ~99.98% of the ledger's effective speed samples belong to a
+      // single account (hop:x-opencode-free/hy4-flash-free). This evidence is
+      // an observation, NOT a global provider-speed capability claim.
+      const speed = hasExplicitSpeed() ? null : observedSpeed(rows)
+      if (!mix && !rel && !speed) return () => {}
       let next = lateRanking
       if (mix) {
         // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
@@ -470,10 +486,12 @@ export function apply(ctx, config = Config({})) {
         next = { ...rankingWithoutTokenMix, effectiveMix: mix }
       }
       if (rel) next = { ...next, reliabilityEvidence: rel }
+      if (speed) next = { ...next, speedEvidence: speed }
       lateRanking = next
       commitLateState()
-      ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived %s into ranking',
-        mix && rel ? 'token mix + reliability evidence' : mix ? 'token mix' : 'reliability evidence')
+      const injected = [mix && 'token mix', rel && 'reliability evidence', speed && 'speed evidence']
+        .filter(Boolean).join(' + ')
+      ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived %s into ranking', injected)
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
     }

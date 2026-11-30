@@ -10,7 +10,7 @@ import {
   PRICE_FIELD_REGISTRY, DEFAULT_TOKEN_MIX, DEFAULT_RANKING_CONFIG,
   normalizeRankingConfig, normalizeAccountRanking, resolveEffectivePrice,
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
-  resolveWeights, observedTokenMix, observedReliability,
+  resolveWeights, observedTokenMix, observedReliability, observedSpeed, measuredSpeedScore,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -248,6 +248,62 @@ test('explainScore returns score/factors/contributions/why with Chinese sentence
   assert.ok(exp.why.some(s => /路由/.test(s)))
 })
 
+// task-13 P2 follow-up: explainScore must not show a hand-set tier that
+// contradicts the speed factor actually used for ranking. The measured
+// sample is shown with the SAME EWMA > ledger priority as speedScore().
+test('explainScore shows ledger-derived measured speed when the hand-set tier is stale', () => {
+  const a = account('a', { tier: 'premium', speedTier: 'slow' })
+  const cfg = enabled('balanced', {
+    speedEvidence: { a: { ttftMs: 200, tokensPerSecond: 50, samples: 20 } },
+  })
+  const exp = explainScore(a, 'm1', cfg, { domain: [a], usage: new Map() })
+  assert.equal(exp.factors.speed, 1, 'ttft 200ms must drive the speed factor to fast')
+  assert.ok(exp.why.some(s => /^实测速率 fast（ttft 200ms）$/.test(s)),
+    `why must explain the measured fast speed, got: ${JSON.stringify(exp.why)}`)
+  assert.ok(exp.why.some(s => /^速率 slow$/.test(s)), 'the manual tier line is still shown')
+})
+
+test('explainScore shows EWMA speed when it overrides ledger evidence', () => {
+  const a = account('a', { tier: 'premium', speedTier: 'slow' })
+  const cfg = enabled('balanced', {
+    speedEvidence: { a: { ttftMs: 200, tokensPerSecond: 50, samples: 20 } },
+  })
+  const exp = explainScore(a, 'm1', cfg, {
+    domain: [a], usage: new Map(),
+    // EWMA (ttft 3000, tps 50 -> normal) is fresher than ledger (200 -> fast).
+    speedEvidence: { a: { ttftMs: 3000, tokensPerSecond: 50 } },
+  })
+  assert.equal(exp.factors.speed, 0.6, 'EWMA must win and produce the normal band')
+  assert.ok(exp.why.some(s => /^实测速率 normal（ttft 3000ms）$/.test(s)),
+    `why must show the EWMA sample, not the ledger one: ${JSON.stringify(exp.why)}`)
+  assert.ok(!exp.why.some(s => /ttft 200ms/.test(s)), 'stale ledger value must not leak into why')
+})
+
+test('explainScore falls back to ledger when the EWMA sample is unmeasurable', () => {
+  const a = account('a', { tier: 'premium', speedTier: 'slow' })
+  const cfg = enabled('balanced', {
+    speedEvidence: { a: { ttftMs: 200, tokensPerSecond: 50, samples: 20 } },
+  })
+  const exp = explainScore(a, 'm1', cfg, {
+    domain: [a], usage: new Map(),
+    // An EWMA entry that exists but has no usable measurement must NOT shadow
+    // a valid ledger sample — same fallback rule as speedScore().
+    speedEvidence: { a: { ttftMs: 0, tokensPerSecond: 0 } },
+  })
+  assert.equal(exp.factors.speed, 1, 'unmeasurable EWMA falls back to the ledger fast sample')
+  assert.ok(exp.why.some(s => /^实测速率 fast（ttft 200ms）$/.test(s)),
+    `why must mirror the factor and use the ledger sample: ${JSON.stringify(exp.why)}`)
+})
+
+test('explainScore omits the measured-speed line on the no-evidence path', () => {
+  const a = account('a', { tier: 'premium', speedTier: 'slow' })
+  const exp = explainScore(a, 'm1', enabled('balanced'), { domain: [a], usage: new Map() })
+  assert.equal(exp.factors.speed, 0.2, 'manual slow tier is the only speed input')
+  assert.ok(!exp.why.some(s => /实测速率/.test(s)),
+    `no evidence means no new explanation line: ${JSON.stringify(exp.why)}`)
+  assert.ok(exp.why.some(s => /^速率 slow$/.test(s)), 'manual tier line remains unchanged')
+})
+
 // ---------------------------------------------------------------------------
 // P1-2 / C5: ledger-derived token mix (pure function)
 // ---------------------------------------------------------------------------
@@ -384,6 +440,159 @@ test('observedReliability honors the near-window bound (tail rows only)', () => 
   const all = observedReliability(rows, { window: 200 })
   assert.equal(all.acc.failRate, 0.5)
   assert.equal(all.acc.samples, 40)
+})
+
+// ---------------------------------------------------------------------------
+// task-13 (efficiency): observedSpeed — ledger-derived ttft/tps evidence
+// ---------------------------------------------------------------------------
+
+const SPEED_ROW = (accountId, failureCode, ttftMs, tps) => ({
+  account_id: accountId,
+  failure_code: failureCode,
+  ttft_ms: ttftMs,
+  tokens_per_second: tps,
+  input_tokens: 10,
+  output_tokens: 10,
+})
+
+test('observedSpeed aggregates the median ttft/tps of SUCCESS rows only', () => {
+  const rows = [100, 200, 300, 400, 500].map((ttft, i) =>
+    SPEED_ROW('acc-a', null, ttft, 10 + i * 10))
+  const result = observedSpeed(rows, { minSamples: 5 })
+  assert.deepEqual(Object.keys(result), ['acc-a'])
+  assert.equal(result['acc-a'].samples, 5)
+  assert.equal(result['acc-a'].ttftMs, 300, 'median ttft')
+  assert.equal(result['acc-a'].tokensPerSecond, 30, 'median tps')
+})
+
+test('observedSpeed never lets a failed row into the speed evidence (red line)', () => {
+  // Failures carry absurd ttft/tps; if counted, the median would be corrupted.
+  const rows = [
+    SPEED_ROW('acc', null, 200, 40),
+    SPEED_ROW('acc', null, 300, 50),
+    SPEED_ROW('acc', 'ETIMEDOUT', 9_999_999, 999),
+    SPEED_ROW('acc', 'EFAIL', 9_999_999, 999),
+    SPEED_ROW('acc', 'ECONNRESET', 9_999_999, 999),
+  ]
+  const result = observedSpeed(rows, { minSamples: 2 })
+  assert.equal(result.acc.samples, 2, 'only the two successes counted')
+  assert.equal(result.acc.ttftMs, 250)
+  assert.equal(result.acc.tokensPerSecond, 45)
+})
+
+test('observedSpeed skips under-sampled accounts and returns null when all sparse', () => {
+  const few = [100, 200, 300].map(ttft => SPEED_ROW('sparse', null, ttft, 20))
+  assert.equal(observedSpeed(few, { minSamples: 5 }), null)
+  const rows = [...few, ...[400, 500, 600, 700, 800].map(ttft => SPEED_ROW('rich', null, ttft, 30))]
+  const result = observedSpeed(rows, { minSamples: 5 })
+  assert.deepEqual(Object.keys(result), ['rich'])
+  assert.equal(result.rich.samples, 5)
+})
+
+test('observedSpeed honors the near-window bound (tail rows only)', () => {
+  const ancient = Array.from({ length: 4 }, () => SPEED_ROW('acc', null, 50, 100))
+  const recent = [100, 200, 300, 400, 500].map(ttft => SPEED_ROW('acc', null, ttft, 20))
+  const tail = observedSpeed([...ancient, ...recent], { minSamples: 5, window: 5 })
+  assert.equal(tail.acc.ttftMs, 300, 'only the tail window counted')
+  const all = observedSpeed([...ancient, ...recent], { minSamples: 5, window: 200 })
+  assert.equal(all.acc.ttftMs, 100, 'all nine rows: median of 50s and 100..500')
+})
+
+test('observedSpeed tolerates missing per-metric values and invalid numbers', () => {
+  const rows = [
+    SPEED_ROW('acc', null, 100, null),
+    SPEED_ROW('acc', null, 300, null),
+    SPEED_ROW('acc', null, Number.NaN, 30),
+    SPEED_ROW('acc', null, 0, 50),
+  ]
+  const result = observedSpeed(rows, { minSamples: 2 })
+  assert.equal(result.acc.ttftMs, 200, 'median of the two valid ttft values')
+  assert.equal(result.acc.tokensPerSecond, 40, 'median of the two valid tps values')
+  assert.equal(result.acc.samples, 4, 'all four successful rows counted')
+})
+
+// task-13 (efficiency): ttft-dominant speed banding. The old OR banding let a
+// high tps whitewash a slow first token (~55% of real samples), inflating the
+// "fast" band. A slow ttft now caps the score; tps alone still bands as before.
+test('measuredSpeedScore: high tps cannot whitewash a slow ttft', () => {
+  assert.equal(measuredSpeedScore({ ttftMs: 5000, tokensPerSecond: 60 }), 0.6,
+    'ttft>2500 with high tps is at most normal, never fast (the OR bug)')
+  assert.equal(measuredSpeedScore({ ttftMs: 9000, tokensPerSecond: 60 }), 0.2,
+    'extremely slow ttft stays slow even with high tps')
+  assert.equal(measuredSpeedScore({ ttftMs: 1200, tokensPerSecond: 60 }), 0.6,
+    'ttft in the normal band caps at normal even when tps is fast')
+  assert.equal(measuredSpeedScore({ ttftMs: 300, tokensPerSecond: 5 }), 1,
+    'ttft stays dominant: a fast first token is not demoted by low tps')
+})
+test('measuredSpeedScore: tps-only and no-data paths stay identical to before', () => {
+  assert.equal(measuredSpeedScore({ tokensPerSecond: 60 }), 1)
+  assert.equal(measuredSpeedScore({ tokensPerSecond: 20 }), 0.6)
+  assert.equal(measuredSpeedScore({ tokensPerSecond: 5 }), 0.2)
+  assert.equal(measuredSpeedScore({ ttftMs: 300 }), 1)
+  assert.equal(measuredSpeedScore({ ttftMs: 5000 }), 0.2)
+  assert.equal(measuredSpeedScore(null), null)
+  assert.equal(measuredSpeedScore({}), null)
+})
+
+// task-13 (efficiency): ledger-derived speed evidence in ranking config (C).
+// Mirror of the D1 reliability channel: explicit `speed` wins over the
+// ledger-derived `speedEvidence`; the in-process EWMA (ctx.speedEvidence)
+// always wins over both when present.
+test('ranking config: ledger speedEvidence normalizes and drives the speed factor as fallback', () => {
+  const A = account('A', { tier: 'premium', speedTier: 'slow', priceTier: 'high' })
+  const B = account('B', { tier: 'premium', speedTier: 'slow', priceTier: 'high' })
+  const ctx = { domain: [A, B], usage: new Map([['A', 0], ['B', 0]]) }
+  const cfg = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    speedEvidence: { A: { ttftMs: 200, tokensPerSecond: 50, samples: 20 } },
+  })
+  assert.deepEqual(cfg.speed, { A: { ttftMs: 200, tokensPerSecond: 50, samples: 20 } })
+  const scored = scoreAccounts([A, B], 'm1', cfg, ctx)
+  const scoreA = scored.find(x => x.account.id === 'A').score
+  const scoreB = scored.find(x => x.account.id === 'B').score
+  assert.equal(scored.find(x => x.account.id === 'A').factors.speed, 1, 'fast ledger ttft -> fast band')
+  assert.equal(scored.find(x => x.account.id === 'B').factors.speed, 0.2, 'no evidence -> manual slow tier')
+  // balanced speed weight 0.25; ledger 1.0 vs tier 0.2 => +0.2
+  assert.ok(Math.abs(scoreA - scoreB - 0.2) < 1e-9, `diff=${scoreA - scoreB}`)
+  assert.deepEqual(rankAccountsForHop([A, B], [A, B], 'm1', { provider: 'p' }, cfg, ctx).map(x => x.id), ['A', 'B'])
+})
+
+test('ranking config: in-process EWMA beats ledger evidence; explicit speed beats derived', () => {
+  const A = account('A', { tier: 'premium', speedTier: 'slow' })
+  const ctx = { domain: [A], usage: new Map() }
+  const derived = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    speedEvidence: { A: { ttftMs: 200, samples: 20 } },
+  })
+  // EWMA (slow) must win over the fast ledger value in config.
+  const withEwma = scoreAccounts([A], 'm1', derived, { ...ctx, speedEvidence: { A: { ttftMs: 5000 } } })[0]
+  assert.equal(withEwma.factors.speed, 0.2)
+  const explicitCfg = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    speed: { A: { ttftMs: 5000, samples: 3 } },
+    speedEvidence: { A: { ttftMs: 200, samples: 20 } },
+  })
+  assert.deepEqual(explicitCfg.speed, { A: { ttftMs: 5000, samples: 3 } }, 'explicit wins over derived')
+  assert.equal(scoreAccounts([A], 'm1', explicitCfg, ctx)[0].factors.speed, 0.2)
+  // EWMA wins over the explicit config too.
+  assert.equal(scoreAccounts([A], 'm1', explicitCfg, { ...ctx, speedEvidence: { A: { ttftMs: 200 } } })[0].factors.speed, 1)
+})
+
+test('ranking config: invalid speed entries are dropped; no evidence leaves the key absent', () => {
+  const none = normalizeRankingConfig({ enabled: true, strategy: 'balanced' })
+  assert.equal('speed' in none, false)
+  const empty = normalizeRankingConfig({ enabled: true, strategy: 'balanced', speedEvidence: {} })
+  assert.equal('speed' in empty, false)
+  const invalid = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    speedEvidence: { A: { ttftMs: -1, tokensPerSecond: 0 }, B: null, __meta: { ttftMs: 100 } },
+  })
+  assert.equal('speed' in invalid, false, 'all-invalid / private-key evidence must be dropped wholesale')
+  const mixed = normalizeRankingConfig({
+    enabled: true, strategy: 'balanced',
+    speedEvidence: { bad: { ttftMs: Number.NaN }, ok: { tokensPerSecond: 45, samples: 7 } },
+  })
+  assert.deepEqual(mixed.speed, { ok: { tokensPerSecond: 45, samples: 7 } })
 })
 
 test('byte-equivalence: no reliability evidence keeps scoreAccounts/rankAccountsForHop identical', () => {
