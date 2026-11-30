@@ -32,6 +32,7 @@ import {
   observedTokenMix, // P1: cold-start token mix from the real ledger
   observedReliability, // D1/D2: cold-start reliability evidence from the same ledger
   observedSpeed, // task-13: cold-start speed evidence from the same ledger
+  observedOutcomes, // fallback ordering: per-route success/failure history
 } from './lib/ranking.js'
 
 /**
@@ -335,7 +336,11 @@ export function apply(ctx, config = Config({})) {
     defaultEffort: unwrap(config.defaultEffort),
     // P0-1: thread the user's per-attempt timeout through. timeoutMs is a
     // volatile field, so unwrap its {get()} ref first (same as defaultEffort).
-    config: { timeoutMs: unwrap(config.timeoutMs) },
+    // fallbackMaxAttempts bounds the last-resort round the same way.
+    config: {
+      timeoutMs: unwrap(config.timeoutMs),
+      fallbackMaxAttempts: unwrap(config.fallbackMaxAttempts),
+    },
     // Lazy bridge: only the hop record (P0-3) needs sessions, so the adapter
     // keeps working when the profile has no sessions service.
     sessions: { get: id => getSessions()?.get?.(id) },
@@ -424,7 +429,10 @@ export function apply(ctx, config = Config({})) {
     const carryMix = !explicitMix && !!lateRanking?.effectiveMix
     const carryReliability = !explicitReliability && !!lateRanking?.reliabilityEvidence
     const carrySpeed = !explicitSpeed && !!lateRanking?.speedEvidence
-    if (!carryMix && !carryReliability && !carrySpeed) return freshRanking // user wins / nothing to carry
+    // Fallback outcome history is derived from the ledger and has no user
+    // counterpart, so it is ALWAYS carried (a settings edit must not erase it).
+    const carryOutcome = !!lateRanking?.outcomeEvidence
+    if (!carryMix && !carryReliability && !carrySpeed && !carryOutcome) return freshRanking // user wins / nothing to carry
 
     let next = freshRanking
     if (carryMix) {
@@ -435,6 +443,7 @@ export function apply(ctx, config = Config({})) {
     }
     if (carryReliability) next = { ...next, reliabilityEvidence: lateRanking.reliabilityEvidence }
     if (carrySpeed) next = { ...next, speedEvidence: lateRanking.speedEvidence }
+    if (carryOutcome) next = { ...next, outcomeEvidence: lateRanking.outcomeEvidence }
     return next
   }
 
@@ -476,7 +485,10 @@ export function apply(ctx, config = Config({})) {
       // single account (hop:x-opencode-free/hy4-flash-free). This evidence is
       // an observation, NOT a global provider-speed capability claim.
       const speed = hasExplicitSpeed() ? null : observedSpeed(rows)
-      if (!mix && !rel && !speed) return () => {}
+      // Fallback history: which discovered routes have EVER succeeded. Only
+      // orders the last-resort round; it never feeds the score.
+      const outcomes = observedOutcomes(rows)
+      if (!mix && !rel && !speed && !outcomes) return () => {}
       let next = lateRanking
       if (mix) {
         // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
@@ -487,10 +499,13 @@ export function apply(ctx, config = Config({})) {
       }
       if (rel) next = { ...next, reliabilityEvidence: rel }
       if (speed) next = { ...next, speedEvidence: speed }
+      if (outcomes) next = { ...next, outcomeEvidence: outcomes }
       lateRanking = next
       commitLateState()
-      const injected = [mix && 'token mix', rel && 'reliability evidence', speed && 'speed evidence']
-        .filter(Boolean).join(' + ')
+      const injected = [
+        mix && 'token mix', rel && 'reliability evidence',
+        speed && 'speed evidence', outcomes && 'outcome evidence',
+      ].filter(Boolean).join(' + ')
       ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived %s into ranking', injected)
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
@@ -605,6 +620,7 @@ export function apply(ctx, config = Config({})) {
   const VOLATILE_KEYS = new Set([
     'chains', 'accounts', 'ranking', 'health', 'routing', 'defaultEffort',
     'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs', 'timeoutMs',
+    'fallbackMaxAttempts',
   ])
   const COST_KEYS = ['costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs']
   /** Normalize the loader payload into the set of volatile keys it mentions.
@@ -660,7 +676,7 @@ export function apply(ctx, config = Config({})) {
         try { void previous.close()?.catch?.(() => {}) } catch { /* already closed */ }
       }
       // health/routing/ranking/chains/accounts -> in-place reconfigure.
-      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort', 'timeoutMs'].some(k => changed.has(k))) {
+      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort', 'timeoutMs', 'fallbackMaxAttempts'].some(k => changed.has(k))) {
         const nextRawChains = unwrap(config.chains)
         const nextMigratedChains = nextRawChains && typeof nextRawChains === 'object' && !Array.isArray(nextRawChains)
           && !Object.hasOwn(nextRawChains, 'meta') ? migrateChainKeys(nextRawChains) : undefined
@@ -679,7 +695,10 @@ export function apply(ctx, config = Config({})) {
         commitLateState({
           defaultEffort: unwrap(config.defaultEffort),
           // P0-1: volatile timeout edits must reach the live adapter too.
-          config: { timeoutMs: unwrap(config.timeoutMs) },
+          config: {
+            timeoutMs: unwrap(config.timeoutMs),
+            fallbackMaxAttempts: unwrap(config.fallbackMaxAttempts),
+          },
         })
       }
       ctx.logger?.info?.('dsh-smart-provider: applied volatile config update (%s)', [...changed].join(', '))

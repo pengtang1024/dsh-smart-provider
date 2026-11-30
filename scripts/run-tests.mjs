@@ -62,6 +62,11 @@ const UNIT_TESTS = [
   // registered here so --unit never silently misses it; under plain Node its
   // cases self-skip, and the full gate always runs them with the real runtime.
   'test/d1d2-wiring.test.mjs',
+  // Electron-only fallback-round suite: its two pure ledger/normalization
+  // cases run under any Node, while the 11 SmartAdapter cases need the DSH
+  // app.asar runtime and self-skip otherwise. Registered for the same reason:
+  // --unit must never silently miss it, and the full gate always runs all 13.
+  'test/fallback-intelligence.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

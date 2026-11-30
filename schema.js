@@ -93,4 +93,12 @@ export const Config = z.object({
    * value keeps the conservative default; see lib/adapter.js #timeoutFor.
    */
   timeoutMs: z.any().default(30_000).volatile(),
+  /**
+   * Last-resort fallback budget: how many discovered routes one request may
+   * try after the configured chain is exhausted. The real 2026-11-30 ledger
+   * shows two uncapped rounds walking 298/304 routes (~58s) for a single
+   * context-limit rejection; 32 keeps the useful breadth while bounding that
+   * wait. Volatile so the settings page can tune it without a restart.
+   */
+  fallbackMaxAttempts: z.number().default(32).volatile(),
 })

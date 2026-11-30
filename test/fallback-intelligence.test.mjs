@@ -1,0 +1,624 @@
+/**
+ * Fallback-round intelligence tests (task-1).
+ *
+ * Two layers, mirroring test/d1d2-wiring.test.mjs:
+ *  - pure ledger/normalization tests, runnable under any Node;
+ *  - SmartAdapter behaviour tests, which need the Electron runtime because
+ *    SmartAdapter extends the real LlmAdapter loaded from the DSH app.asar.
+ *    They self-skip under plain Node instead of failing to resolve
+ *    @deepseek-ai/*.
+ *
+ * Covered contract:
+ *  1. a configured fallback budget truncates the discovered round;
+ *  2. with no budget the full discovered round is unchanged (6 hops);
+ *  3. ledger outcome history orders the round (successes > no history > only
+ *     failures), free-first stays the primary key, no evidence = discovery order;
+ *  4. the same failure code on 4 distinct providers stops a fallback round;
+ *  5. alternating codes never trigger that stop;
+ *  6. the configured chain is never subject to the early stop;
+ *  7. ABORTED / already-emitted paths are unaffected;
+ *  8. normalizeRankingConfig keeps valid outcomeEvidence and drops garbage.
+ *
+ *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/fallback-intelligence.test.mjs
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { format } from 'node:util'
+
+import { observedOutcomes, normalizeRankingConfig } from '../lib/ranking.js'
+import { SmartAdapter } from '../lib/adapter.js'
+import { implicitAccountId } from '../lib/account-pool.js'
+
+// `process.versions.electron` is the only reliable signal: ELECTRON_RUN_AS_NODE
+// may be exported in a plain Node shell too, so it cannot distinguish.
+const hasDshRuntime = !!process.versions.electron
+const adapterOnly = hasDshRuntime ? {} : { skip: 'needs Electron runtime (DSH app.asar) to construct SmartAdapter' }
+
+/** A minimal fake runtime: stream routes to a per-(provider,model) script. */
+function fakeRuntime(scripts) {
+  const calls = []
+  return {
+    calls,
+    stream(options) {
+      calls.push(`${options.provider}/${options.model}`)
+      const script = scripts[`${options.provider}/${options.model}`]
+      const chunks = script ? [...script] : [
+        { type: 'text-delta', text: 'ok' },
+        { type: 'finish', reason: { kind: 'stop' } },
+      ]
+      return (async function* () {
+        for (const chunk of chunks) yield chunk
+      })()
+    },
+    resolveRetryPolicy(config) { return config },
+    resolveModelInfo(provider, model) { return Promise.resolve({ provider, id: model, name: model }) },
+    imageRequestPricing() { return undefined },
+  }
+}
+
+/** A fake meter that mirrors CostMeter's accountId -> account_id field mapping. */
+function fakeMeter() {
+  const rows = []
+  return {
+    rows,
+    record: ({ accountId, failureCode, ...row }) =>
+      rows.push({ ...row, account_id: accountId, failure_code: failureCode }),
+    close: async () => {},
+  }
+}
+
+function failureChunk(code, message = code) {
+  return { type: 'finish', reason: { kind: 'error', failure: { code, message } } }
+}
+
+async function collect(adapter) {
+  const chunks = []
+  for await (const chunk of adapter.stream({ model: 'auto', sessionId: 's1' })) chunks.push(chunk)
+  return chunks
+}
+
+const CONFIGURED_CHAIN = { smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }] }
+const CONFIGURED_HOP = 'x-opencode-free/hy4-flash-free'
+
+/**
+ * Build one adapter over CONFIGURED_CHAIN with the given discovered routes.
+ * Every route that is not overridden fails with `fallbackCodes[i % length]`
+ * (and `fallbackMessages[i % length]`, defaulting to the code) so a test can
+ * deliberately avoid (or provoke) the repeated-signature early stop.
+ * `scriptOverrides` lets a test replace a route's chunk list entirely (e.g. an
+ * empty array for the EMPTY_RESPONSE path).
+ */
+function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'model',
+  configuredCode = 'SERVER', configuredMessage, fallbackCodes = ['SERVER'],
+  fallbackMessages, scriptOverrides, config, ranking } = {}) {
+  const hops = Array.isArray(routes)
+    ? routes
+    : Array.from({ length: routeCount }, (_, i) => ({ provider: `${prefix}-${i}`, model: `${modelPrefix}-${i}` }))
+  const scripts = { [CONFIGURED_HOP]: [failureChunk(configuredCode, configuredMessage)] }
+  const discovered = hops.map((hop, i) => {
+    const code = fallbackCodes[i % fallbackCodes.length]
+    const message = fallbackMessages === undefined
+      ? code
+      : fallbackMessages[i % fallbackMessages.length]
+    scripts[`${hop.provider}/${hop.model}`] = [failureChunk(code, message)]
+    return { provider: hop.provider, models: [hop.model] }
+  })
+  Object.assign(scripts, scriptOverrides)
+  const warnings = []
+  const runtime = fakeRuntime(scripts)
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: CONFIGURED_CHAIN,
+    meter,
+    logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
+    ...(config === undefined ? {} : { config }),
+    ...(ranking === undefined ? {} : { ranking }),
+  })
+  adapter.routes = discovered
+  return { runtime, meter, adapter, warnings }
+}
+
+// ---------------------------------------------------------------------------
+// Pure ledger / normalization contract
+// ---------------------------------------------------------------------------
+
+test('observedOutcomes aggregates ok/fail per account and honors the window', () => {
+  const rows = [
+    { account_id: 'a', failure_code: null },
+    { account_id: 'a', failure_code: '' },
+    { account_id: 'a', failure_code: 'SERVER' },
+    { account_id: 'b', failure_code: 'PI_AI_ERROR' },
+    { account_id: '' },       // no account id -> not evidence
+    null,                     // corrupt row -> not evidence
+  ]
+  assert.deepEqual(observedOutcomes(rows), {
+    a: { ok: 2, fail: 1 },
+    b: { ok: 0, fail: 1 },
+  }, 'null/empty failure_code is success; any code is a failure')
+
+  const windowed = [
+    { account_id: 'a', failure_code: null },
+    { account_id: 'a', failure_code: null },
+    { account_id: 'b', failure_code: 'SERVER' },
+  ]
+  assert.deepEqual(observedOutcomes(windowed, { window: 1 }), { b: { ok: 0, fail: 1 } },
+    'window > 0 keeps only the last N rows')
+  assert.deepEqual(observedOutcomes(windowed, { window: 2 }), {
+    a: { ok: 1, fail: 0 }, b: { ok: 0, fail: 1 },
+  })
+  assert.deepEqual(observedOutcomes(windowed, { window: 0 }), {
+    a: { ok: 2, fail: 0 }, b: { ok: 0, fail: 1 },
+  }, 'window 0 aggregates the whole ledger')
+
+  assert.equal(observedOutcomes(null), null, 'non-array input is invalid')
+  assert.equal(observedOutcomes('rows'), null)
+  assert.equal(observedOutcomes([]), null, 'no valid rows -> null')
+  assert.equal(observedOutcomes([{ account_id: '' }]), null)
+  assert.equal(observedOutcomes(windowed, { window: -1 }), null, 'negative window is invalid')
+  assert.equal(observedOutcomes(windowed, { window: NaN }), null, 'non-finite window is invalid')
+})
+
+test('normalizeRankingConfig preserves valid outcomeEvidence and drops invalid entries', () => {
+  const normalized = normalizeRankingConfig({
+    enabled: true,
+    outcomeEvidence: {
+      'hop:p/m': { ok: 5, fail: 2 },
+      'hop:q/m': { ok: -1, fail: 2 },      // negative -> dropped
+      'hop:r/m': { ok: 1.5, fail: 0 },     // non-integer -> dropped
+      'hop:s/m': { ok: 0, fail: 3 },       // valid all-fail
+      '__private': { ok: 1, fail: 0 },     // private key -> dropped
+      'hop:t/m': { ok: 2 },                // half entry -> dropped
+    },
+  })
+  assert.deepEqual(normalized.outcomeEvidence, {
+    'hop:p/m': { ok: 5, fail: 2 },
+    'hop:s/m': { ok: 0, fail: 3 },
+  })
+  // Idempotent: a second normalization keeps the same evidence.
+  assert.deepEqual(normalizeRankingConfig(normalized).outcomeEvidence, normalized.outcomeEvidence)
+
+  assert.equal('outcomeEvidence' in normalizeRankingConfig({ enabled: true }), false,
+    'absent evidence keeps the key omitted (byte-identical no-evidence path)')
+  assert.equal('outcomeEvidence' in normalizeRankingConfig({ enabled: true, outcomeEvidence: 'nope' }), false,
+    'malformed evidence is dropped wholesale')
+  assert.equal('outcomeEvidence' in normalizeRankingConfig({ enabled: true, outcomeEvidence: {} }), false,
+    'empty evidence is dropped')
+})
+
+// ---------------------------------------------------------------------------
+// Fallback budget
+// ---------------------------------------------------------------------------
+
+test('fallback budget truncates the discovered round (32 routes, cap 5)', adapterOnly, async () => {
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 32,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT'],
+    config: { fallbackMaxAttempts: 5 },
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 6, 'one configured hop + exactly 5 fallback hops')
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3', 'prov-4/model-4',
+  ], 'the budget keeps the leading discovered hops and drops the rest')
+  assert.equal(meter.rows.length, 6, '1 + 5 metered attempts')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT',
+    'the final error is the last attempted hop failure')
+  assert.ok(warnings.some(w => w.includes('falling back to 5 of 32 discovered hop(s) (cap 5)')),
+    'the observability line reports attempted/total/cap')
+})
+
+test('default budget exceeds a 6-hop round, so all six discovered hops are tried', adapterOnly, async () => {
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'PI_AI_ERROR'],
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2',
+    'prov-3/model-3', 'prov-4/model-4', 'prov-5/model-5',
+  ], 'the default budget (32) is above 6, so the whole round is dispatched')
+  assert.equal(meter.rows.length, 7)
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR',
+    'the final error is the LAST failure (the whole round is kept)')
+  assert.ok(warnings.some(w => w.includes('falling back to 6 of 6 discovered hop(s) (cap 32)')),
+    'the observability line names the default cap, not "unlimited"')
+})
+
+test('reconfigure syncs the budget and invalid values keep the default', adapterOnly, async () => {
+  // A settings-page edit (reconfigure) must reach the live adapter.
+  const first = makeAdapter({ routeCount: 10, fallbackCodes: ['SERVER', 'RATE_LIMIT'] })
+  first.adapter.reconfigure({ chains: CONFIGURED_CHAIN, config: { fallbackMaxAttempts: 2 } })
+  const chunks = await collect(first.adapter)
+  assert.equal(first.runtime.calls.length, 3, 'reconfigured cap 2 -> configured hop + 2 fallbacks')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+
+  // 0 / negative are config errors, not "disable fallback": keep the default.
+  for (const value of [0, -5, NaN]) {
+    const { runtime, adapter } = makeAdapter({
+      routeCount: 4,
+      fallbackCodes: ['SERVER', 'RATE_LIMIT'],
+      config: { fallbackMaxAttempts: value },
+    })
+    await collect(adapter)
+    assert.equal(runtime.calls.length, 5, `fallbackMaxAttempts=${String(value)} must use the default cap`)
+  }
+
+  // A fractional value floors to a whole attempt count.
+  const fractional = makeAdapter({
+    routeCount: 10,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT'],
+    config: { fallbackMaxAttempts: 2.9 },
+  })
+  await collect(fractional.adapter)
+  assert.equal(fractional.runtime.calls.length, 3, 'floor(2.9) = 2 fallback attempts')
+})
+
+test('cap ceiling: a 10000 setting is clamped to 500 hops (600 discovered routes)', adapterOnly, async () => {
+  const fallbackMessages = Array.from({ length: 600 }, (_, i) => `msg-${i}`)
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 600,
+    fallbackMessages,
+    config: { fallbackMaxAttempts: 10000 },
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 501, 'configured hop + at most 500 fallback hops')
+  assert.equal(runtime.calls.at(-1), 'prov-499/model-499', 'the ceiling keeps the leading hops only')
+  assert.equal(meter.rows.length, 501)
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.ok(warnings.some(w => w.includes('falling back to 500 of 600 discovered hop(s) (cap 500)')),
+    'the warn line names the 500 ceiling')
+})
+
+test('default budget: 40 discovered routes without config -> 32 hops', adapterOnly, async () => {
+  const fallbackMessages = Array.from({ length: 40 }, (_, i) => `msg-${i}`)
+  const { runtime, adapter, warnings } = makeAdapter({ routeCount: 40, fallbackMessages })
+
+  await collect(adapter)
+
+  assert.equal(runtime.calls.length, 33, 'configured hop + the default 32 fallback hops')
+  assert.equal(runtime.calls.at(-1), 'prov-31/model-31')
+  assert.ok(warnings.some(w => w.includes('falling back to 32 of 40 discovered hop(s) (cap 32)')),
+    'the warn line names the default 32')
+})
+
+// ---------------------------------------------------------------------------
+// Outcome-history ordering
+// ---------------------------------------------------------------------------
+
+test('outcome history orders the fallback: successes > no history > only failures', adapterOnly, async () => {
+  // All five candidates are weak-free by name, so the PRIMARY free key ties and
+  // the outcome key decides. A paid route with a strong history must still
+  // stay behind every free one (free-first is unchanged).
+  const ranking = {
+    outcomeEvidence: {
+      'hop:p-good/m-free-good': { ok: 5, fail: 0 },
+      'hop:p-tie/m-free-tie': { ok: 2, fail: 0 },
+      'hop:p-late/m-free-late': { ok: 2, fail: 2 },
+      'hop:p-bad/m-free-bad': { ok: 0, fail: 7 },
+      'hop:p-paid-good/m-paid-good': { ok: 9, fail: 0 },
+    },
+  }
+  const { runtime, adapter, warnings } = makeAdapter({
+    configuredCode: 'SERVER',
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'QUOTA'],
+    ranking,
+    routes: [
+      { provider: 'p-none', model: 'm-free-none' },        // free, no history
+      { provider: 'p-bad', model: 'm-free-bad' },          // free, only failures
+      { provider: 'p-good', model: 'm-free-good' },        // free, ok 5
+      { provider: 'p-late', model: 'm-free-late' },        // free, ok 2 / fail 2
+      { provider: 'p-tie', model: 'm-free-tie' },          // free, ok 2 / fail 0
+      { provider: 'p-paid-good', model: 'm-paid-good' },   // paid, ok 9
+    ],
+  })
+
+  await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'p-good/m-free-good',   // ok 5, failure rate 0
+    'p-tie/m-free-tie',     // ok 2, failure rate 0
+    'p-late/m-free-late',   // ok 2, failure rate 0.5
+    'p-none/m-free-none',   // no history
+    'p-bad/m-free-bad',     // failures only
+    'p-paid-good/m-paid-good', // paid: free-first still wins over history
+  ])
+  assert.ok(warnings.some(w => w.includes('falling back to 6 of 6')), 'all six candidates were planned')
+})
+
+test('no outcome evidence keeps the exact discovery order (free-first, then index)', adapterOnly, async () => {
+  const { runtime, adapter } = makeAdapter({
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT', 'TRANSPORT'],
+    routes: [
+      { provider: 'p-paid-1', model: 'm-1' },      // paid, discovered first
+      { provider: 'p-free-a', model: 'm-free-a' }, // free
+      { provider: 'p-paid-2', model: 'm-2' },      // paid
+      { provider: 'p-free-b', model: 'm-free-b' }, // free
+    ],
+  })
+
+  await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'p-free-a/m-free-a', 'p-free-b/m-free-b', // free group keeps discovery order
+    'p-paid-1/m-1', 'p-paid-2/m-2',           // paid group keeps discovery order
+  ], 'without evidence the comparator is byte-identical to the pre-task-1 one')
+})
+
+// ---------------------------------------------------------------------------
+// Provider round-robin (P1-2)
+// The real ledger's x-opencode-free serves dozens of models, so the sorted list
+// put 31 of its routes in the first 32 hops: the capped round covered 2/14
+// providers and the early stop / cross-vendor fallback could never trigger.
+// ---------------------------------------------------------------------------
+
+test('provider rotation: every provider’s first route precedes any provider’s second route', adapterOnly, async () => {
+  const routes = []
+  for (const provider of ['p1', 'p2', 'p3', 'p4']) {
+    routes.push({ provider, model: 'a' }, { provider, model: 'b' })
+  }
+  const { runtime, adapter } = makeAdapter({
+    routes,
+    fallbackMessages: ['m-0', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7'],
+  })
+
+  await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'p1/a', 'p2/a', 'p3/a', 'p4/a',
+    'p1/b', 'p2/b', 'p3/b', 'p4/b',
+  ], 'round 1 = each provider’s best route; round 2 = each provider’s second route')
+})
+
+test('provider rotation under cap=32: 14 providers x 3 routes still covers all 14', adapterOnly, async () => {
+  const routes = []
+  for (let p = 0; p < 14; p++) {
+    for (const model of ['a', 'b', 'c']) routes.push({ provider: `p${p}`, model })
+  }
+  const fallbackMessages = Array.from({ length: 42 }, (_, i) => `m-${i}`)
+  const { runtime, adapter, warnings } = makeAdapter({
+    routes,
+    fallbackMessages,
+    config: { fallbackMaxAttempts: 32 },
+  })
+
+  await collect(adapter)
+
+  const fallbackCalls = runtime.calls.slice(1)
+  assert.equal(fallbackCalls.length, 32, 'cap 32 is filled entirely')
+  assert.equal(new Set(fallbackCalls.map(key => key.split('/')[0])).size, 14,
+    'the capped round covers all 14 providers instead of one multi-model provider')
+  assert.deepEqual(fallbackCalls.slice(0, 4).map(key => key.split('/')[0]), ['p0', 'p1', 'p2', 'p3'],
+    'the first four hops come from four different providers (early stop is reachable)')
+  assert.deepEqual(fallbackCalls.slice(0, 14), Array.from({ length: 14 }, (_, p) => `p${p}/a`),
+    'round 1 is every provider’s best route before any second route')
+  assert.ok(warnings.some(w => w.includes('falling back to 32 of 42 discovered hop(s) (cap 32)')))
+})
+
+// ---------------------------------------------------------------------------
+// Repeated-failure early stop (fallback rounds only)
+// ---------------------------------------------------------------------------
+
+test('same code with an empty message on 4 distinct providers stops the fallback round', adapterOnly, async () => {
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 5,
+    configuredCode: 'SERVER',
+    fallbackCodes: ['PI_AI_ERROR'],
+    fallbackMessages: [''], // the real ledger's request-level storm: same empty body
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3',
+  ], 'the 4th identical signature stops the round; the 5th hop is never dispatched')
+  assert.equal(meter.rows.length, 5, 'every attempted hop is still metered')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR',
+    'the early stop does not swallow the last hop failure')
+  assert.ok(warnings.some(w => w.includes('repeated on') && w.includes('PI_AI_ERROR')
+    && w.includes('4 distinct providers')), 'one observability line explains the stop')
+})
+
+test('same code with different messages does NOT stop the round', adapterOnly, async () => {
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 5,
+    fallbackCodes: ['RATE_LIMIT'],
+    fallbackMessages: ['free-tier exhausted', 'rate window 1', 'rate window 2', 'burst limit', 'slow down'],
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 6,
+    'five different messages are five different signatures: the 5th provider is still tried')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT')
+  assert.ok(!warnings.some(w => w.includes('repeated on')),
+    'a shared code alone is not a request-level signature')
+})
+
+test('same code and same message on 4 providers stops the round', adapterOnly, async () => {
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 5,
+    fallbackCodes: ['RATE_LIMIT'],
+    fallbackMessages: ['upstream overloaded'],
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3',
+  ], 'the 4th identical signature stops the round; the 5th hop is never dispatched')
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT')
+  assert.ok(warnings.some(w => w.includes('repeated on') && w.includes('RATE_LIMIT')
+    && w.includes('4 distinct providers')))
+})
+
+test('EMPTY_RESPONSE early stop: 6 empty streams stop after the 4th provider', adapterOnly, async () => {
+  // A stream that ends without a terminal finish is EMPTY_RESPONSE. The counter
+  // must run for EVERY empty hop: keeping it inside `if (!lastFailure)` capped
+  // the evidence at one provider per request and this stop could never fire.
+  const empty = { [CONFIGURED_HOP]: [] }
+  for (let i = 0; i < 6; i++) empty[`prov-${i}/model-${i}`] = []
+  const { runtime, adapter, warnings } = makeAdapter({ routeCount: 6, scriptOverrides: empty })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3',
+  ], 'the 4th empty provider stops the round; hops 5 and 6 are never dispatched')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'EMPTY_RESPONSE',
+    'the last failure stays EMPTY_RESPONSE')
+  assert.ok(warnings.some(w => w.includes('repeated on') && w.includes('EMPTY_RESPONSE')
+    && w.includes('4 distinct providers')), 'one observability line explains the stop')
+})
+
+test('alternating codes never trigger the early stop', adapterOnly, async () => {
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT'], // 3 providers each, below the threshold
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 7, 'all six discovered hops are still attempted')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT', 'last failure kept')
+  assert.ok(!warnings.some(w => w.includes('repeated on')), 'no early-stop warning fired')
+})
+
+test('configured-chain failures are never subject to the early stop', adapterOnly, async () => {
+  const chains = {
+    smart: [0, 1, 2, 3].map(i => ({ provider: `p${i}`, model: `m${i}` })),
+  }
+  const runtime = fakeRuntime({
+    'p0/m0': [failureChunk('PI_AI_ERROR', '')],
+    'p1/m1': [failureChunk('PI_AI_ERROR', '')],
+    'p2/m2': [failureChunk('PI_AI_ERROR', '')],
+    'p3/m3': [failureChunk('PI_AI_ERROR', '')],
+  })
+  const warnings = []
+  const adapter = new SmartAdapter({
+    runtime,
+    chains,
+    meter: fakeMeter(),
+    logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
+  })
+  adapter.routes = []
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, ['p0/m0', 'p1/m1', 'p2/m2', 'p3/m3'],
+    'the configured chain walks every hop even with the same code everywhere')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR')
+  assert.ok(!warnings.some(w => w.includes('repeated on')), 'configured-chain semantics unchanged')
+})
+
+// ---------------------------------------------------------------------------
+// Establishment boundaries are unaffected
+// ---------------------------------------------------------------------------
+
+test('ABORTED on a fallback hop is user cancellation: no further hop, no early stop', adapterOnly, async () => {
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 5,
+    fallbackCodes: ['PI_AI_ERROR'], // hops 2..5 would repeat the code
+  })
+  // First discovered hop cancels; the rest must never run.
+  const scripts = {
+    'prov-0/model-0': [{ type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'user cancelled' } } }],
+  }
+  const base = adapter.runtime
+  adapter.runtime = {
+    ...base,
+    stream(options) {
+      const key = `${options.provider}/${options.model}`
+      if (scripts[key]) {
+        base.calls.push(key)
+        return (async function* () { for (const chunk of scripts[key]) yield chunk })()
+      }
+      return base.stream(options)
+    },
+  }
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [CONFIGURED_HOP, 'prov-0/model-0'],
+    'a cancellation never falls back further')
+  assert.equal(chunks.at(-1).reason.kind, 'aborted')
+  assert.ok(!warnings.some(w => w.includes('repeated on')))
+})
+
+test('content already emitted on a fallback hop is committed, no early stop', adapterOnly, async () => {
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 5,
+    fallbackCodes: ['PI_AI_ERROR'],
+  })
+  const scripts = {
+    'prov-0/model-0': [
+      { type: 'text-delta', text: 'partial' },
+      failureChunk('PI_AI_ERROR', ''),
+    ],
+  }
+  const base = adapter.runtime
+  adapter.runtime = {
+    ...base,
+    stream(options) {
+      const key = `${options.provider}/${options.model}`
+      if (scripts[key]) {
+        base.calls.push(key)
+        return (async function* () { for (const chunk of scripts[key]) yield chunk })()
+      }
+      return base.stream(options)
+    },
+  }
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, [CONFIGURED_HOP, 'prov-0/model-0'],
+    'the establishment boundary stops any retry after visible content')
+  assert.equal(chunks[0].type, 'text-delta')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR')
+  assert.ok(!warnings.some(w => w.includes('repeated on')))
+})
+
+test('zero-dispatchable-account fallback also obeys the budget and the early stop', adapterOnly, async () => {
+  // The configured account is cooling down, so planning returns [] and the
+  // zero-attempt path spends the fallback round instead of returning early.
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['PI_AI_ERROR'],
+  })
+  adapter.cooldowns.set(implicitAccountId('x-opencode-free', 'hy4-flash-free'), {
+    until: Date.now() + 60_000,
+    reason: 'QUOTA',
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 4,
+    'zero-attempt path is a fallback round too: 4 same-code providers stop it')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR')
+  assert.ok(warnings.some(w => w.includes('no dispatchable account') && w.includes('falling back to')),
+    'the zero-attempt observability line is preserved')
+  assert.ok(warnings.some(w => w.includes('repeated on')))
+})
