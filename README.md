@@ -130,6 +130,7 @@ dsh-smart-provider/
 │   ├── compaction.test.mjs   虚拟模型 contextWindow / 压缩预检回归测试（task-5，需 DSH runtime；全量门禁）
 │   ├── config.test.mjs       配置 schema 声明回归测试（E1A，2 条纯逻辑，--unit 白名单）
 │   ├── cooldown-consistency.test.mjs 双冷却权威一致性契约回归测试（14 条纯逻辑，--unit 白名单）
+│   ├── cost-stats-cache.test.mjs 成本统计结果缓存回归测试（6 条纯逻辑，--unit 白名单）
 │   ├── custom-routes.test.mjs 自建路由生成 / 校验回归测试（需 DSH runtime；全量门禁）
 │   ├── evidence-recency.test.mjs 证据 3 天窗口回归测试（6 条纯逻辑，--unit 白名单）
 │   ├── fallback-intelligence.test.mjs 兜底轮次排序 / provider 轮转 / 轮次上限 / 墙钟预算 / 截断去噪 / 早停回归测试（纯逻辑 2 + adapter 30，--unit 白名单）
@@ -149,7 +150,7 @@ dsh-smart-provider/
 │   ├── remote-surface.test.mjs @Remote 路由面契约回归测试（9 条纯逻辑，--unit 白名单）
 │   ├── routing-tier.test.mjs tier 选择 / relax 诊断 / 手填标签回归测试（task-7，14 条纯逻辑，--unit 白名单）
 │   └── speed-sla.test.mjs    速度 SLA 配置与账本标定回归测试（12 条纯逻辑，--unit 白名单）
-│                             共 36 个测试文件 / 529 条断言（全量，2026-11-30 实测）；--unit 白名单 22 个测试文件 / 398 条（360 通过 / 38 跳过，2026-11-30 实测）
+│                             共 37 个测试文件 / 535 条断言（全量，2026-11-30 实测）；--unit 白名单 23 个测试文件 / 404 条（366 通过 / 38 跳过，2026-11-30 实测）
 ├── locale/{en,zh}.json       插件显示元数据
 ├── docs/DETAIL.md            插件管理器详情页
 ├── icon.svg                  原创图标
@@ -580,6 +581,8 @@ latency (per route):
 
 ---
 
+**成本统计缓存（2.22.6）**：`readCostStats` / `readCostDetail` 使用模块级结果缓存（不是行缓存，避免内存翻倍）：键含 `source|mtimeMs|size` 与查询参数（stats 的 `since`、detail 的 `offset`/`limit`）；每次 `statSync` 取 mtime/size，命中且未过 TTL 返回同一对象；TTL 默认 30s（测试可注入 `ttlMs`），最多 8 条、命中刷新、淘汰最旧；写入 / 创建文件自动换键失效，缺文件用 `missing` 键且零统计不变。`smart-cost` 改走同一读取器，输出字段不变。实测 70MB 账本：stats 首次 310.3ms → 命中 0.080ms，detail 首次 379.4ms → 命中 0.091ms；命中返回同一对象，append 后 records 1→2 且自动失效。取舍：detail 翻页到新 offset 仍会整读一次账本（≤200 行/页、8 条上限），相比改动前「每次都整读」无回归。
+
 ## 九、配置说明
 
 默认链在 `lib/chains.js`，内置表刻意为空；未配置时由 `discoverAutoChain()` 从实时 DSH 注册表生成中立 `smart` 链（旧 `chains.auto` 迁移为 `chains.smart`）。插件配置的 `chains` / `accounts` / `ranking.routing` 都是 volatile（配置页改完即时生效，无需重启）。
@@ -664,16 +667,16 @@ FAIL: 1 file(s) under test/ are never executed by the full gate:
 Rename it to <name>.test.mjs (or move it out of test/) so it actually runs.
 ```
 
-`--unit` 是一个**白名单子集**（当前 22 个测试文件：`health` / `ranking` / `query-cost` / `routing-tier` / `chain-tier` / `tier-ids` / `persistence` / `hydration-billing` / `health-snapshot` / `remote-surface` / `probe` / `health-taxonomy` / `cooldown-consistency` / `note-failure-override` / `free-policy` / `free-ui-chain` / `stats-host` / `speed-sla` / `evidence-recency` / `ledger-read` / `d1d2-wiring` / `fallback-intelligence`）；其中 Electron-only 套件（`d1d2-wiring` / `fallback-intelligence`）的 adapter 用例在纯 Node 下自跳过，其余需要 DSH runtime 的测试文件会被明确打印成「不在 --unit 覆盖内」，不会被静默跳过；白名单里写了但文件不存在的条目会打 WARN —— 否则子集悄悄缩小又是一次假绿。
+`--unit` 是一个**白名单子集**（当前 23 个测试文件：`health` / `ranking` / `query-cost` / `cost-stats-cache` / `routing-tier` / `chain-tier` / `tier-ids` / `persistence` / `hydration-billing` / `health-snapshot` / `remote-surface` / `probe` / `health-taxonomy` / `cooldown-consistency` / `note-failure-override` / `free-policy` / `free-ui-chain` / `stats-host` / `speed-sla` / `evidence-recency` / `ledger-read` / `d1d2-wiring` / `fallback-intelligence`）；其中 Electron-only 套件（`d1d2-wiring` / `fallback-intelligence`）的 adapter 用例在纯 Node 下自跳过，其余需要 DSH runtime 的测试文件会被明确打印成「不在 --unit 覆盖内」，不会被静默跳过；白名单里写了但文件不存在的条目会打 WARN —— 否则子集悄悄缩小又是一次假绿。
 
 ```bash
 # 1) 一条命令跑完整验证门槛（语法检查 + 全部自动发现的测试，自动选运行时）
 npm test
-# => 发现 36 个测试文件；语法检查逐文件 ok；tests 529 / pass 529 / fail 0 / skipped 0（2026-11-30 实测，退出码 0）
+# => 发现 37 个测试文件；语法检查逐文件 ok；tests 535 / pass 535 / fail 0 / skipped 0（2026-11-30 实测，退出码 0）
 
-# 2) 只跑白名单子集（22 个测试文件，任何 Node 都行，无需 DSH；会打印未覆盖的文件）
+# 2) 只跑白名单子集（23 个测试文件，任何 Node 都行，无需 DSH；会打印未覆盖的文件）
 npm run test:unit
-# => 22 个测试文件，tests 398 / pass 360 / fail 0 / skipped 38（2026-11-30 实测，退出码 0）
+# => 23 个测试文件，tests 404 / pass 366 / fail 0 / skipped 38（2026-11-30 实测，退出码 0）
 
 # 3) 不带 npm 时等价写法（全量就是发现出来的那批文件）
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.test.mjs
@@ -691,11 +694,11 @@ node -e 'const p=require("./lib/pricing.json"); if(p._rows!==p.entries.length)th
 ```bash
 # 纯逻辑子集：任何 Node 都行，不需要 DSH runtime
 env -u DSH_NODE_EXECUTABLE node scripts/run-tests.mjs --unit
-# => 22 个测试文件 / tests 398 / pass 360 / fail 0 / skipped 38，退出码 0
+# => 23 个测试文件 / tests 404 / pass 366 / fail 0 / skipped 38，退出码 0
 
 # 全量：必须用 Electron 的 Node（@deepseek-ai/* 在 app.asar 内部）
 DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs
-# => 36 个测试文件 / tests 529 / pass 529 / fail 0 / skipped 0，退出码 0
+# => 37 个测试文件 / tests 535 / pass 535 / fail 0 / skipped 0，退出码 0
 ```
 
 （2.4.0 历史记录）FX3-5 是 `test/free-ui-chain.test.mjs` 的三处版本一致性门禁（package.json / `client.js` 的 `PLUGIN_VERSION` / CHANGELOG 标题），不是功能回归；收口文档落盘前红、落盘后绿，两轮均已实测。相对 2.3.x，本次新增注册了 `free-ui-chain` 与 `stats-host` 两套纯逻辑测试，另有 `free-signal-tuple` / `free-exact-price` 等套件随全量发现执行；准确清单以运行时输出为准。
@@ -759,7 +762,7 @@ ELECTRON_RUN_AS_NODE=1 "$NODE" "$ASAR/lib/desktop-cli.js" --profile headless \
 
 ## English summary (secondary)
 
-`smart` is a DSH meta-provider that fails over across your already-configured provider routes with an offline cost meter. It is a **general intelligent router** (goals: cost / speed / capability / composite), neutral by default in code — saving-first is an opt-in user config. The 2026-11-27 spec reversal defines **4 virtual models** (Balanced `balanced` / Economy `cost` / Efficient `speed` / Smart `smart`, default Smart) and **6 thinking efforts** (`auto` + off/low/medium/high/max, default `auto`); the catalog lists only the 4 single-segment models and effort is configured via `defaultEffort`, while `auto` is a per-model + per-task dynamic bias rather than a fixed mapping, manual efforts fully override it, and all names are localized in 7 languages via `virtualModel.*` / `virtualEffort.*` keys (the 24 `<model>/<effort>` combinations remain for internal parsing and legacy compatibility only). In this project's development environment it is **installed and enabled**; new installers should check their own profile. Inside the plugin the default virtual model is Smart (`smart`) with `auto` effort, while the host-session default has now landed on the Smart virtual model: the profile `agent-default-model` is `provider: smart` / `model: smart` (single-segment catalog id), effort is set by the `defaultEffort` setting (default `auto`), and `smart/auto` is only an internal combined id, not the value filled into the profile. Verified capabilities include: `smart/auto` in real sessions (old-id-era verification), the `x-opencode-free` free first hop (cost=0, 213+ real ledger rows) with 402→paid fallback, a three-tab settings page (overview / routing / cost & health) with real pi-ai resources plus a read-only model-positioning view (the static four-rule task-recognition note promoted out of the collapsed advanced area, and a per-model real positioning table read through the new `@Remote modelPositions()` Host projection that shows each model's tags and source `auto`/`user`/`mixed`, shows an unconfirmed empty state when the per-model data cannot be read, and adds no manual-entry UI — overrides still go through `ranking.routing.positionOverrides` / `registry/position-overrides.user.yaml`), visible save buttons with an unsaved-changes marker, a switch-tab guard, two-step deletes, honest loading/empty/error states, collapsed diagnostics, and an `@Remote` real-ledger cost tab whose detail table carries ttft and tok/s columns and whose degraded payload matches the strict codec field-for-field, P1 resource adaptation (dynamic neutral chains, neutral .25 default, backward-compatible migration), P2 default-on, neutral-equal-weight two-layer routing (explicit `ranking.routing.enabled=false` returns byte-for-byte legacy, 8 presets; tier selection explains every relax with the missing tag, each candidate's real tags, a copy-pasteable positionOverrides snippet in either documented shape, and never blocks the request), and cold-start health hydration that replays cost.jsonl / probe-cache.jsonl into the same L1/L2 registries (read-only, bounded to a 4 MiB / 5000-line tail window, tolerant of missing, corrupt and half-written rows, never overwriting newer live evidence, and now distinguishing declared zero prices from the no-price-table placeholder so an estimated 0 never turns into a free claim), so a reload no longer erases proven health. The test gate auto-discovers every test/*.test.mjs (no registration) and fails when a file under test/ would never run (529 full-suite assertions across 36 suites; 398 whitelist assertions across 22 suites — 360 pass, 38 skipped — measured 2026-11-30, exit 0), and a settings-page "account health / cooldown" panel that renders the live runtime registry over `@Remote` `smartProvider.accountHealth()` (zero samples read "no data yet" in a neutral colour — never "unavailable", never a fabricated green; a disabled health layer says so instead of pretending; cooling and degraded states use the warning colour, never red; refresh is a snapshot timestamp plus a manual button, deliberately not a setInterval). Account-level ranking also defines `costModel` (`metered` / `subscription` / `free`, default `metered`; subscription uses quota cost instead of price) and `quotaCost` (a number in 0–1, shown only when `costModel` is `subscription`). See `docs/DETAIL.md` for the plugin detail page and the design docs under `docs/` for the full design rationale.
+`smart` is a DSH meta-provider that fails over across your already-configured provider routes with an offline cost meter. It is a **general intelligent router** (goals: cost / speed / capability / composite), neutral by default in code — saving-first is an opt-in user config. The 2026-11-27 spec reversal defines **4 virtual models** (Balanced `balanced` / Economy `cost` / Efficient `speed` / Smart `smart`, default Smart) and **6 thinking efforts** (`auto` + off/low/medium/high/max, default `auto`); the catalog lists only the 4 single-segment models and effort is configured via `defaultEffort`, while `auto` is a per-model + per-task dynamic bias rather than a fixed mapping, manual efforts fully override it, and all names are localized in 7 languages via `virtualModel.*` / `virtualEffort.*` keys (the 24 `<model>/<effort>` combinations remain for internal parsing and legacy compatibility only). In this project's development environment it is **installed and enabled**; new installers should check their own profile. Inside the plugin the default virtual model is Smart (`smart`) with `auto` effort, while the host-session default has now landed on the Smart virtual model: the profile `agent-default-model` is `provider: smart` / `model: smart` (single-segment catalog id), effort is set by the `defaultEffort` setting (default `auto`), and `smart/auto` is only an internal combined id, not the value filled into the profile. Verified capabilities include: `smart/auto` in real sessions (old-id-era verification), the `x-opencode-free` free first hop (cost=0, 213+ real ledger rows) with 402→paid fallback, a three-tab settings page (overview / routing / cost & health) with real pi-ai resources plus a read-only model-positioning view (the static four-rule task-recognition note promoted out of the collapsed advanced area, and a per-model real positioning table read through the new `@Remote modelPositions()` Host projection that shows each model's tags and source `auto`/`user`/`mixed`, shows an unconfirmed empty state when the per-model data cannot be read, and adds no manual-entry UI — overrides still go through `ranking.routing.positionOverrides` / `registry/position-overrides.user.yaml`), visible save buttons with an unsaved-changes marker, a switch-tab guard, two-step deletes, honest loading/empty/error states, collapsed diagnostics, and an `@Remote` real-ledger cost tab whose detail table carries ttft and tok/s columns and whose degraded payload matches the strict codec field-for-field, P1 resource adaptation (dynamic neutral chains, neutral .25 default, backward-compatible migration), P2 default-on, neutral-equal-weight two-layer routing (explicit `ranking.routing.enabled=false` returns byte-for-byte legacy, 8 presets; tier selection explains every relax with the missing tag, each candidate's real tags, a copy-pasteable positionOverrides snippet in either documented shape, and never blocks the request), and cold-start health hydration that replays cost.jsonl / probe-cache.jsonl into the same L1/L2 registries (read-only, bounded to a 4 MiB / 5000-line tail window, tolerant of missing, corrupt and half-written rows, never overwriting newer live evidence, and now distinguishing declared zero prices from the no-price-table placeholder so an estimated 0 never turns into a free claim), so a reload no longer erases proven health. The test gate auto-discovers every test/*.test.mjs (no registration) and fails when a file under test/ would never run (535 full-suite assertions across 37 suites; 404 whitelist assertions across 23 suites — 366 pass, 38 skipped — measured 2026-11-30, exit 0), and a settings-page "account health / cooldown" panel that renders the live runtime registry over `@Remote` `smartProvider.accountHealth()` (zero samples read "no data yet" in a neutral colour — never "unavailable", never a fabricated green; a disabled health layer says so instead of pretending; cooling and degraded states use the warning colour, never red; refresh is a snapshot timestamp plus a manual button, deliberately not a setInterval). Account-level ranking also defines `costModel` (`metered` / `subscription` / `free`, default `metered`; subscription uses quota cost instead of price) and `quotaCost` (a number in 0–1, shown only when `costModel` is `subscription`). See `docs/DETAIL.md` for the plugin detail page and the design docs under `docs/` for the full design rationale.
 
 ---
 

@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.6
+
+补丁版本（2.22.5 → 2.22.6，2026-11-30）：成本统计结果缓存（30s，写入自动失效）；perf，按语义 patch 递增。
+
+### 性能
+
+- **`readCostStats` / `readCostDetail` 结果缓存**：模块级结果缓存（不是行缓存，避免内存翻倍）；键含 `source|mtimeMs|size` 与查询参数（stats 的 `since`、detail 的 `offset`/`limit`）；每次 `statSync` 取 mtime/size，命中且未过 TTL 返回同一对象；TTL 默认 30s（`opts.ttlMs` 可注入）；最多 8 条、命中刷新、淘汰最旧；写入 / 创建文件自动换键失效；缺文件用 `missing` 身份键，零统计行为不变。
+- **`smart-cost` 改用 `readCostStats(meter.dir)`**：输出字段与旧实现逐项一致；remote / settings 自动共享缓存。
+- 实测（真实 70MB 账本）：`readCostStats` 首次 310.3ms → 命中 0.080ms；`readCostDetail` 首次 379.4ms → 命中 0.091ms；命中返回同一对象；append 后 records 1→2、自动失效。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 535 / pass 535 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-81 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 404 / pass 366 / fail 0 / skipped 38，退出码 0（2026-11-30 实测）。
+- 套件：`query-cost` 11、`cost-stats-cache` 6。
+- 缓存契约：同一对象、mtime 失效、TTL 过期、参数独立键、8 条上限、缺失 / 空账本零统计不变。
+
 ## 2.22.5
 
 补丁版本（2.22.4 → 2.22.5，2026-11-30）：健康层请求级去噪（实时 + 冷启动回放）+ pricing 测试基建去 home 依赖；按语义 patch 递增。
