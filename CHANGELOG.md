@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.23.1
+
+补丁版本（2.23.0 → 2.23.1，2026-12-01）：高级参数 `costDir` 清空回退、cost pill notice 自动清除、locale 镜像同步；按语义 patch 递增。
+
+### 修复
+
+- **`costDir` 清空回退默认**：高级参数里 `costDir` trim 为空时现在写 `''`（schema 默认即默认目录），「留空使用默认目录」对已设置过自定义目录的情况也成立；非空写 trim 后字符串；仍走白名单 + 唯一 mutate。
+- **cost pill notice 自动清除**：`manualRefresh` 先清旧 notice；手动刷新提示 4 秒后自动清除（定时器替换 + 卸载清理，无泄漏），不再常驻。
+- **`locale/*.json` 镜像同步**：7 个文件各 38→41 个扁平键（新增 `costPill.noChannel` / `refreshed` / `refreshing`），7 文件键集合一致；覆盖命名空间（nav / costPill / virtualModel / virtualEffort）的值与内联一致；JSON 独有 meta / setting 保留。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 545 / pass 545 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；task-105 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 414 / pass 376 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`free-ui-chain` 22、`health-ui` 3、`stats-host` 7、`remote-surface` 16。
+- locale 键数：7 文件均 41 leaves、键集合一致。
+
 ## 2.23.0
 
 功能版本（2.22.9 → 2.23.0，2026-12-01）：设置页新增「高级参数」区块，暴露 5 个 volatile 键控件；按语义 minor 递增。
