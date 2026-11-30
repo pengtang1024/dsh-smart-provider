@@ -161,13 +161,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.22.8 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.22.9 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.22.8')
-  assert.match(client, /const PLUGIN_VERSION = '2\.22\.8'/)
+  assert.equal(pkg.version, '2.22.9')
+  assert.match(client, /const PLUGIN_VERSION = '2\.22\.9'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.22\.8$/m)
-  assert.ok(changelog.indexOf('## 2.22.8') < changelog.indexOf('## 2.22.7'))
+  assert.match(changelog, /^## 2\.22\.9$/m)
+  assert.ok(changelog.indexOf('## 2.22.9') < changelog.indexOf('## 2.22.8'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -460,4 +460,68 @@ test('P2-2: ru virtualModel.smart aligned and measured metered evidence reaches 
   assert.match(panel, /const freeForAccount = row => accountHealthTag\(availProjection, row\)/)
   assert.match(panel, /const freeForRoute = row => routeHealthTag\(availProjection, row\)/)
   assert.match(panel, /freeTagText\(t,\s*freeForRoute\(row\)\)/)
+})
+
+test('I18N-5: strategy/preset/model labels render through t(), never hardcoded Chinese', () => {
+  const sliceFrom = (startAnchor, endAnchor) => {
+    const at = client.indexOf(startAnchor)
+    assert.notEqual(at, -1, 'missing source anchor: ' + startAnchor)
+    const end = client.indexOf(endAnchor, at)
+    assert.notEqual(end, -1, 'missing end anchor: ' + endAnchor)
+    return client.slice(at, end + endAnchor.length)
+  }
+  const dataRegions = [
+    sliceFrom('const STATIC_STRATEGIES = [', '\n    ]'),
+    sliceFrom('const ROUTING_PRESETS = [', '\n    ]'),
+    sliceFrom('const MODEL_LABELS = {', '\n    }'),
+  ]
+  for (const src of dataRegions) {
+    assert.doesNotMatch(src, /[\u4e00-\u9fff]/,
+      'display labels must be i18n keys or neutral brand names, not hardcoded Chinese')
+  }
+  assert.match(dataRegions[0], /labelKey: 'strategy\./, 'strategies carry i18n label keys')
+  assert.match(dataRegions[1], /labelKey: 'routingPreset\./, 'routing presets carry i18n label keys')
+
+  const declared = [...client.matchAll(/(?:labelKey|descKey):\s*'([^']+)'/g)].map(m => m[1])
+  assert.ok(declared.length >= 28, 'strategy+preset label/desc keys must all be declared')
+  for (const key of declared) {
+    for (const loc of LOCALES) {
+      assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' dictionary must define ' + key)
+    }
+  }
+
+  // Render paths go through t(); no Chinese strategy map remains.
+  const strategyLine = client.slice(client.indexOf('const strategyName = '),
+    client.indexOf('\n', client.indexOf('const strategyName = ')))
+  assert.match(strategyLine, /STRATEGY_LABEL_KEYS\[strategy\] \? t\(/)
+  assert.match(client, /t\(preset\.labelKey\)/, 'the preset-applied notice uses t()')
+  assert.doesNotMatch(client, /\{ balanced: '均衡'/, 'the hardcoded Chinese strategy map is gone')
+})
+
+test('P2-7: cost pill has an explicit unavailable state and refresh feedback', () => {
+  const pillStart = client.indexOf('function CostPill(')
+  const pill = client.slice(pillStart, client.indexOf('function SmartSettingsSection('))
+  assert.match(pill, /if \(!costService\?\.statsSince\) \{[\s\S]{0,160}?setState\('unavailable'\)/,
+    'a missing statsSince channel must set an explicit unavailable state')
+  assert.match(pill, /t\('costPill\.noChannel'\)/, 'the unavailable state has its own copy')
+  assert.match(pill, /t\('costPill\.refreshed'\)/, 'manual refresh reports success')
+  assert.match(pill, /t\('costPill\.refreshing'\)/)
+  assert.match(pill, /disabled: state === 'loading'/, 'the refresh button is disabled while loading')
+  for (const key of ['costPill.noChannel', 'costPill.refreshed', 'costPill.refreshing']) {
+    for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
+  }
+})
+
+test('P2-9/P2-6: injected() probes once and the dead constants are gone', () => {
+  const injectedSrc = client.slice(client.indexOf('const injected = () => {'),
+    client.indexOf('ctx.slots.inject(', client.indexOf('const injected = () => {')))
+  assert.equal((injectedSrc.match(/ctx\.get\?\.\('remote\.smartProvider'\)/g) ?? []).length, 1,
+    'the service must be resolved once, not twice')
+  assert.match(injectedSrc, /smartProvider,\n\s*costService: smartProvider,/)
+  for (const dead of ['VIRTUAL_MODEL_IDS', 'DEFAULT_VIRTUAL_MODEL', 'jsonParse', 'FREE_MODEL_STATUS', 'hasSnapCost', 'snapCost']) {
+    assert.doesNotMatch(client, new RegExp('\\b' + dead + '\\b'), dead + ' must be removed (zero runtime references)')
+  }
+  assert.doesNotMatch(client, /cfg\.cost\b/, 'the schema-less cfg.cost fallback must be removed')
+  // Generated candidate lists stay: the generator/validator marker block owns them.
+  assert.match(client, /CUSTOM_PROVIDERS/, 'CUSTOM_PROVIDERS is generator-managed, keep it')
 })

@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.22.8'
+    const PLUGIN_VERSION = '2.22.9'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -613,14 +613,18 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // These are ranking/routing STYLE ids (mirrored from lib/ranking.js), not
     // virtual model tiers: they never enumerate the 4 models or the 6 efforts
     // and must not be read as the retired 3-tier / 9-combination model scheme.
+    // Labels/descriptions are i18n KEYS rendered through t(); a literal Chinese
+    // label here would leak into every non-Chinese UI (audit P2-4).
     const STATIC_STRATEGIES = [
-      { id: 'legacy', label: '兼容模式', description: '完全保持旧行为：route 优先 + 最少使用', weights: null },
-      { id: 'balanced', label: '均衡（推荐）', description: '各项均衡，不偏向省钱或速度', weights: { cost: 0.25, speed: 0.25, tier: 0.25, load: 0.25 } },
-      { id: 'cost-first', label: '成本优先', description: '长任务、批量、后台跑', weights: { cost: 0.7, speed: 0.05, tier: 0.1, load: 0.15 } },
-      { id: 'speed-first', label: '速度优先', description: '交互、低延迟需求', weights: { cost: 0.1, speed: 0.65, tier: 0.1, load: 0.15 } },
-      { id: 'tier-first', label: '等级优先', description: '先用高等级；配 low 方向先耗备份', weights: { cost: 0.1, speed: 0.1, tier: 0.65, load: 0.15 } },
-      { id: 'custom', label: '自定义', description: '自定义权重', weights: null },
+      { id: 'legacy', labelKey: 'strategy.legacy.label', descKey: 'strategy.legacy.desc', weights: null },
+      { id: 'balanced', labelKey: 'strategy.balanced.label', descKey: 'strategy.balanced.desc', weights: { cost: 0.25, speed: 0.25, tier: 0.25, load: 0.25 } },
+      { id: 'cost-first', labelKey: 'strategy.costFirst.label', descKey: 'strategy.costFirst.desc', weights: { cost: 0.7, speed: 0.05, tier: 0.1, load: 0.15 } },
+      { id: 'speed-first', labelKey: 'strategy.speedFirst.label', descKey: 'strategy.speedFirst.desc', weights: { cost: 0.1, speed: 0.65, tier: 0.1, load: 0.15 } },
+      { id: 'tier-first', labelKey: 'strategy.tierFirst.label', descKey: 'strategy.tierFirst.desc', weights: { cost: 0.1, speed: 0.1, tier: 0.65, load: 0.15 } },
+      { id: 'custom', labelKey: 'strategy.custom.label', descKey: 'strategy.custom.desc', weights: null },
     ]
+    // Overview shows the saved strategy id as a human label; unknown ids stay raw.
+    const STRATEGY_LABEL_KEYS = Object.fromEntries(STATIC_STRATEGIES.map(item => [item.id, item.labelKey]))
     // Must mirror lib/ranking.js BALANCED_WEIGHTS exactly: balanced is neutral
     // (0.25 × 4), never cost-biased. A drifted client copy would silently
     // rewrite a user's weights the moment they click a preset.
@@ -628,14 +632,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // P2 两层路由的 8 个预设：大白话中文名 + 一句说明，不暴露 tierPolicy 原始字段。
     // id 与 lib/routing.js resolveRoutingPolicy 的预设一一对应。
     const ROUTING_PRESETS = [
-      { id: 'balanced', label: '均衡（推荐）', desc: '按任务自动挑合适的模型档位' },
-      { id: 'cost-first', label: '更省钱', desc: '优先便宜模型，适合长任务/批量' },
-      { id: 'speed-first', label: '更快', desc: '优先响应快的模型，适合日常对话' },
-      { id: 'reasoning-first', label: '深度思考优先', desc: '推理类任务优先用擅长思考的模型' },
-      { id: 'longctx-first', label: '长文本优先', desc: '超长内容优先用大窗口模型' },
-      { id: 'vision-first', label: '看图优先', desc: '带图片的任务优先用多模态模型' },
-      { id: 'legacy', label: '兼容旧行为', desc: '完全按旧方式：route 优先 + 最少使用' },
-      { id: 'custom', label: '自定义', desc: '自己设定档位规则（高级）' },
+      { id: 'balanced', labelKey: 'routingPreset.balanced.label', descKey: 'routingPreset.balanced.desc' },
+      { id: 'cost-first', labelKey: 'routingPreset.costFirst.label', descKey: 'routingPreset.costFirst.desc' },
+      { id: 'speed-first', labelKey: 'routingPreset.speedFirst.label', descKey: 'routingPreset.speedFirst.desc' },
+      { id: 'reasoning-first', labelKey: 'routingPreset.reasoningFirst.label', descKey: 'routingPreset.reasoningFirst.desc' },
+      { id: 'longctx-first', labelKey: 'routingPreset.longctxFirst.label', descKey: 'routingPreset.longctxFirst.desc' },
+      { id: 'vision-first', labelKey: 'routingPreset.visionFirst.label', descKey: 'routingPreset.visionFirst.desc' },
+      { id: 'legacy', labelKey: 'routingPreset.legacy.label', descKey: 'routingPreset.legacy.desc' },
+      { id: 'custom', labelKey: 'routingPreset.custom.label', descKey: 'routingPreset.custom.desc' },
     ]
     // 任务识别规则（只读说明，来自 P2 classifyTask 的语义，不含原始字段名）。
     // 文案走 7 语字典；字面 key 便于 i18n 守卫静态扫描，四条说明置顶展示。
@@ -675,13 +679,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
     // Human-friendly model names for the beginner view. Unknown models fall
     // back to their raw id, so nothing breaks when new models are added.
+    // Proper-noun brand labels only: descriptive Chinese parentheticals used to
+    // render in English/German/etc. Unknown ids fall back to the raw id.
     const MODEL_LABELS = {
-      'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash（快、便宜）',
-      'deepseek-v4-flash': 'DeepSeek V4 Flash（快）',
-      'deepseek-v4-pro': 'DeepSeek V4 Pro（更强）',
-      'glm-5.3-flash': 'GLM 5.3 Flash（便宜）',
+      'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash',
+      'deepseek-v4-flash': 'DeepSeek V4 Flash',
+      'deepseek-v4-pro': 'DeepSeek V4 Pro',
+      'glm-5.3-flash': 'GLM 5.3 Flash',
       'glm-5.3': 'GLM 5.3',
-      'mimo-v2.6-flash': '小米 MiMo V2.6 Flash（便宜）',
+      'mimo-v2.6-flash': 'MiMo V2.6 Flash',
     }
     // SPEC §2: 4 single-segment virtual models (balanced/cost/speed/smart,
     // default smart) and 6 efforts (auto + off/low/medium/high/max). Names are
@@ -698,9 +704,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       auto: 'virtualEffort.auto', off: 'virtualEffort.off', low: 'virtualEffort.low',
       medium: 'virtualEffort.medium', high: 'virtualEffort.high', max: 'virtualEffort.max',
     }
-    const VIRTUAL_MODEL_IDS = Object.keys(TIER_LABELS)
     const VIRTUAL_EFFORT_IDS = Object.keys(EFFORT_LABELS)
-    const DEFAULT_VIRTUAL_MODEL = 'smart'
     const DEFAULT_VIRTUAL_EFFORT = 'auto'
     const DEFAULT_EFFORT_KEY = 'defaultEffort' // schema.js config key (SPEC §7)
     const tierIdLabel = (id, t) => {
@@ -719,9 +723,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     const arr = v => (Array.isArray(v) ? v : [])
     const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
     const str = v => (typeof v === 'string' ? v : '')
-    const jsonParse = (text, fallback) => {
-      try { return JSON.parse(text) } catch { return fallback }
-    }
     const clone = v => {
       try { return JSON.parse(JSON.stringify(v ?? null)) } catch { return v }
     }
@@ -816,8 +817,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         amount: { fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--ds-font-family-code, monospace)', color: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)', fontWeight: 600 },
         muted: { color: 'var(--dsw-alias-label-tertiary)' },
         err: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11 },
-        btn: (active, danger) => ({
-          cursor: 'pointer', fontFamily: 'inherit', fontSize: 12,
+        btn: (active, danger, disabled) => ({
+          cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.6 : 1,
+          fontFamily: 'inherit', fontSize: 12,
           color: danger ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-primary)',
           background: active ? 'var(--dsw-alias-interactive-bg-hover)' : 'var(--dsw-alias-bg-layer-2)',
           border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)', padding: '2px 7px',
@@ -946,7 +948,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const hasRanking = Object.keys(rankingCfg).length > 0
       const rankingOn = hasRanking && rankingCfg.enabled === true
       const strategy = hasRanking ? (str(rankingCfg.strategy) || 'balanced') : ''
-      const strategyName = ({ balanced: '均衡', 'cost-first': '省钱优先', 'speed-first': '速度优先', 'tier-first': '高等级优先', legacy: '兼容', custom: '自定义' })[strategy] || strategy
+      const strategyName = STRATEGY_LABEL_KEYS[strategy] ? t(STRATEGY_LABEL_KEYS[strategy]) : strategy
       // pi-ai 真实资源（只读，防空）。
       const providerCount = arr(pi?.providers).length
       const modelCount = arr(pi?.models).length
@@ -981,19 +983,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           : health.enabled === false
             ? t('overview.healthDisabled')
             : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
-      // 历史登记 seed（task-105 起已不参与准入过滤、也不参与状态判定）。
-      // 真值 100% 来自运行时 pi.models + 双源投影 availProjection；零样本条目
-      // 一律 UNKNOWN/资费未确认 —— 静态表绝不冒充"不可用"或"可用"。
-      // 保留本表仅为历史记录/兼容（未来删表不影响展示）。
-      const FREE_MODEL_STATUS = {
-        'hy4-flash-free': 'available',      // seed: 历史账本 x-opencode-free 成功
-        'hy4flash-free': 'available',       // seed: 历史日志 workbuddy 成功
-        'hy4-flash-free-trial-202611': 'unavailable', // seed: 未复核
-        'web-search-free': 'unavailable',   // seed: 未复核
-        'cat-jam-free': 'unavailable',      // seed: 未复核
-        'longcat-2.5-preview-free': 'unavailable', // seed: 未复核
-        'step-5-preview-free': 'unavailable',      // seed: 未复核
-      }
       // 真值判定：有足够真实成功样本 -> HEALTHY(显示可用)；否则 UNKNOWN。
       // 静态 unavailable 永不作为最终结论 —— "双源零成功"已被证伪。
       const statusOf = id => {
@@ -1033,8 +1022,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // (drop). Reuse VIRTUAL_PROVIDERS (defined below at module scope; this is
       // a function body so it runs after all module consts are initialized).
       // Smart Gateway itself stays visible above via pi.smartTag — visible ≠ listed.
-      // task-105: 去掉静态白名单过滤门槛。旧实现用 FREE_MODEL_STATUS（硬编码
-      // 7 条 seed）当准入，用户在 DSH 新加的 provider/model 不在表里就被永久
+      // task-105: 去掉静态白名单过滤门槛。旧实现的硬编码 7 条 seed 白名单曾是
+      // 准入条件，用户在 DSH 新加的 provider/model 不在表里就被永久
       // 滤掉——与"能发现"产品定调冲突。改为运行时数据驱动：pi.models 里所有
       // 非虚拟模型都列出（虚拟 smart 副本仍过滤），可用性由双源投影如实标注。
       // 无样本的新模型显示"资费未确认（未复核）"，不声称它免费/不可用。
@@ -1561,10 +1550,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               })
             },
             style: { ...S.input, ...S.select },
-          }, strategies.map(s => h('option', { key: str(s.id), value: str(s.id) }, `${str(s.id)} · ${str(s.label) || ''}`))),
+          }, strategies.map(s => h('option', { key: str(s.id), value: str(s.id) }, `${str(s.id)} · ${t(s.labelKey)}`))),
         ),
         h('div', { style: { ...S.muted, marginLeft: 96, minHeight: 18 } },
-          selected ? str(selected.description || '') : '',
+          selected ? t(selected.descKey) : '',
         ),
         ['cost', 'speed', 'tier', 'load'].map(key =>
           h(Field, { key, label: t(`ranking.w.${key}`) },
@@ -1636,10 +1625,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             value: strategy,
             onChange: e => set('strategy', e.target.value),
             style: { ...S.input, ...S.select },
-          }, ROUTING_PRESETS.map(p => h('option', { key: p.id, value: p.id }, p.label))),
+          }, ROUTING_PRESETS.map(p => h('option', { key: p.id, value: p.id }, t(p.labelKey)))),
         ),
         h('div', { style: { ...S.muted, marginLeft: 96, minHeight: 18 } },
-          selected ? str(selected.desc) : ''),
+          selected ? t(selected.descKey) : ''),
       )
     }
 
@@ -2718,10 +2707,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         return () => { alive = false }
       }, [costService, page, reloadKey])
       const refresh = () => { setReloadKey(k => k + 1) }
-      // Fallback: a snapshot-provided cost (if any) only when the remote failed.
-      const snapCost = obj(cfg.cost)
-      const hasSnapCost = Object.keys(snapCost).length > 0
-      const cost = costState.status === 'ok' ? obj(costState.value) : (hasSnapCost ? snapCost : null)
+      // No snapshot cost fallback: the config schema has no `cost` field, so
+      // that branch was always empty and unreachable.
+      const cost = costState.status === 'ok' ? obj(costState.value) : null
       const records = Number(cost?.records ?? 0)
       const totalUsd = Number(cost?.estimatedCostUsd ?? 0)
       const savingsModels = arr(obj(detailState.detail?.savings).models)
@@ -2736,9 +2724,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         detailState.status === 'error' ? `costDetail: ${str(detailState.reason)}` : '',
         `healthDiag: ${str(healthDiag) || '—'}`,
       ]
-      const overview = costState.status === 'loading' && !hasSnapCost
+      const overview = costState.status === 'loading'
         ? h('div', { style: S.muted }, t('cost.loading'))
-        : costState.status === 'error' && !hasSnapCost
+        : costState.status === 'error'
           ? h('div', null,
             h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-state-error-primary)' } },
               fmt(t, 'cost.loadFailed', { reason: str(costState.reason) || '?' })),
@@ -2853,18 +2841,32 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         return () => { alive = false; try { off?.() } catch {} }
       }, [form, readConfig])
       const refresh = useCallback(async signal => {
-        if (!costService?.statsSince) return
+        // Missing statsSince used to return silently: the pill showed a dash and
+        // the refresh button did nothing. Surface an explicit state instead.
+        if (!costService?.statsSince) {
+          setSummary(null)
+          setState('unavailable')
+          return false
+        }
         setState('loading')
         try {
           // Host reads the stats-state.json marker when since is absent.
           const res = await costService.statsSince({}, signal)
-          if (signal?.aborted) return
-          if (res && res.ok) { setSummary(obj(res.value)); setState('ok') }
-          else { setSummary(null); setState('error') }
+          if (signal?.aborted) return false
+          if (res && res.ok) { setSummary(obj(res.value)); setState('ok'); return true }
+          setSummary(null)
+          setState('error')
+          return false
         } catch (error) {
           if (!signal?.aborted) { setSummary(null); setState('error') }
+          return false
         }
       }, [costService])
+      const manualRefresh = useCallback(async () => {
+        if (state === 'loading') return
+        const ok = await refresh()
+        setNotice(ok ? t('costPill.refreshed') : t('costPill.error'))
+      }, [refresh, state, t])
       // Single setTimeout recursion + visibilitychange pause + AbortController:
       // stale in-flight responses are ignored; unmount and config changes do a
       // triple cleanup (alive flag, clearTimeout, listener removal).
@@ -2949,13 +2951,19 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h('span', { style: S.costPill.amount, title: sinceText },
           state === 'loading' ? '…' : amountText, ' USD'),
         h('span', { style: S.costPill.muted }, sinceText),
-        h('button', { type: 'button', style: S.costPill.btn(false, false), onClick: () => { void refresh() } }, t('costPill.refreshNow')),
+        h('button', {
+          type: 'button',
+          style: S.costPill.btn(false, false, state === 'loading'),
+          disabled: state === 'loading',
+          onClick: () => { void manualRefresh() },
+        }, state === 'loading' ? t('costPill.refreshing') : t('costPill.refreshNow')),
         h('button', {
           type: 'button', style: S.costPill.btn(confirmClear, true), title: t('costPill.clearNote'),
           onClick: () => { if (confirmClear) void doClear(); else armClear() },
         }, confirmClear ? t('costPill.clearConfirm') : t('costPill.clear')),
         confirmClear ? h('span', { style: S.costPill.err }, t('costPill.clearNote')) : null,
         state === 'error' ? h('span', { style: S.costPill.err }, t('costPill.error')) : null,
+        state === 'unavailable' ? h('span', { style: S.costPill.err }, t('costPill.noChannel')) : null,
         notice ? h('span', { style: S.costPill.muted }, notice) : null,
       )
     }
@@ -3335,7 +3343,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         const r = await mutate([{ op: 'set', path: ['ranking'], value: next }], revision)
         setWorking(false)
         const ok = r?.ok === true
-        setPresetNotice({ ok, msg: ok ? fmt(t, 'preset.applied', { name: str(preset.label) || id }) : `${t('error.saveFailed')}${r?.detail ? '（' + r.detail + '）' : ''}` })
+        setPresetNotice({ ok, msg: ok ? fmt(t, 'preset.applied', { name: t(preset.labelKey) }) : `${t('error.saveFailed')}${r?.detail ? '（' + r.detail + '）' : ''}` })
       }, [config, revision, mutate, t])
 
       return h('div', { className: 'dsh-smart-wrap', style: S.wrap },
@@ -3470,6 +3478,22 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'preset.applied': '已切换为「{name}」，立即生效',
       'virtualModel.balanced': '均衡', 'virtualModel.cost': '省钱',
       'virtualModel.speed': '效率', 'virtualModel.smart': '智能',
+      'strategy.legacy.label': '兼容模式', 'strategy.legacy.desc': '完全保持旧行为：route 优先 + 最少使用',
+      'strategy.balanced.label': '均衡（推荐）', 'strategy.balanced.desc': '各项均衡，不偏向省钱或速度',
+      'strategy.costFirst.label': '成本优先', 'strategy.costFirst.desc': '长任务、批量、后台跑',
+      'strategy.speedFirst.label': '速度优先', 'strategy.speedFirst.desc': '交互、低延迟需求',
+      'strategy.tierFirst.label': '等级优先', 'strategy.tierFirst.desc': '先用高等级；配 low 方向先耗备份',
+      'strategy.custom.label': '自定义', 'strategy.custom.desc': '自定义权重',
+      'routingPreset.balanced.label': '均衡（推荐）', 'routingPreset.balanced.desc': '按任务自动挑合适的模型档位',
+      'routingPreset.costFirst.label': '更省钱', 'routingPreset.costFirst.desc': '优先便宜模型，适合长任务/批量',
+      'routingPreset.speedFirst.label': '更快', 'routingPreset.speedFirst.desc': '优先响应快的模型，适合日常对话',
+      'routingPreset.reasoningFirst.label': '深度思考优先', 'routingPreset.reasoningFirst.desc': '推理类任务优先用擅长思考的模型',
+      'routingPreset.longctxFirst.label': '长文本优先', 'routingPreset.longctxFirst.desc': '超长内容优先用大窗口模型',
+      'routingPreset.visionFirst.label': '看图优先', 'routingPreset.visionFirst.desc': '带图片的任务优先用多模态模型',
+      'routingPreset.legacy.label': '兼容旧行为', 'routingPreset.legacy.desc': '完全按旧方式：route 优先 + 最少使用',
+      'routingPreset.custom.label': '自定义', 'routingPreset.custom.desc': '自己设定档位规则（高级）',
+      'costPill.noChannel': '统计通道不可用（statsSince 未挂载），插件可能未完全加载。',
+      'costPill.refreshed': '已刷新', 'costPill.refreshing': '刷新中…',
       'virtualEffort.auto': '自动', 'virtualEffort.off': '关闭', 'virtualEffort.low': '低',
       'virtualEffort.medium': '中', 'virtualEffort.high': '高', 'virtualEffort.max': '极高',
       'defaultEffort.title': '虚拟模型思考强度', 'defaultEffort.label': '默认强度',
@@ -3677,6 +3701,22 @@ const en = {
       'preset.applied': 'Switched to "{name}" — live now',
       'virtualModel.balanced': 'Balanced', 'virtualModel.cost': 'Economy',
       'virtualModel.speed': 'Efficient', 'virtualModel.smart': 'Smart',
+      'strategy.legacy.label': 'Compat mode', 'strategy.legacy.desc': 'Keeps the old behaviour verbatim: route first + least used.',
+      'strategy.balanced.label': 'Balanced (recommended)', 'strategy.balanced.desc': 'Even on every factor, no bias toward cheap or fast.',
+      'strategy.costFirst.label': 'Cost first', 'strategy.costFirst.desc': 'Long jobs, batches, background runs.',
+      'strategy.speedFirst.label': 'Speed first', 'strategy.speedFirst.desc': 'Interactive, low-latency requests.',
+      'strategy.tierFirst.label': 'Tier first', 'strategy.tierFirst.desc': 'Try the high tier first; with direction low, burn backups first.',
+      'strategy.custom.label': 'Custom', 'strategy.custom.desc': 'Custom weights.',
+      'routingPreset.balanced.label': 'Balanced (recommended)', 'routingPreset.balanced.desc': 'Pick a suitable model tier per task automatically.',
+      'routingPreset.costFirst.label': 'Cheaper', 'routingPreset.costFirst.desc': 'Prefer cheap models for long or batch work.',
+      'routingPreset.speedFirst.label': 'Faster', 'routingPreset.speedFirst.desc': 'Prefer fast models for everyday chat.',
+      'routingPreset.reasoningFirst.label': 'Reasoning first', 'routingPreset.reasoningFirst.desc': 'Prefer models that reason well for reasoning tasks.',
+      'routingPreset.longctxFirst.label': 'Long context first', 'routingPreset.longctxFirst.desc': 'Prefer large-window models for very long inputs.',
+      'routingPreset.visionFirst.label': 'Vision first', 'routingPreset.visionFirst.desc': 'Prefer multimodal models when images are attached.',
+      'routingPreset.legacy.label': 'Legacy behaviour', 'routingPreset.legacy.desc': 'Old order: route first + least used.',
+      'routingPreset.custom.label': 'Custom', 'routingPreset.custom.desc': 'Define tier rules yourself (advanced).',
+      'costPill.noChannel': 'Stats channel unavailable (statsSince is not mounted) — the plugin may not be fully loaded.',
+      'costPill.refreshed': 'Refreshed', 'costPill.refreshing': 'Refreshing…',
       'virtualEffort.auto': 'Auto', 'virtualEffort.off': 'Off', 'virtualEffort.low': 'Low',
       'virtualEffort.medium': 'Medium', 'virtualEffort.high': 'High', 'virtualEffort.max': 'Max',
       'defaultEffort.title': 'Virtual model reasoning effort', 'defaultEffort.label': 'Default effort',
@@ -3922,6 +3962,22 @@ const de = {
       'preset.applied': 'Auf „{name}“ umgestellt – sofort aktiv',
       'virtualModel.balanced': 'Ausgewogen', 'virtualModel.cost': 'Sparsam',
       'virtualModel.speed': 'Effizient', 'virtualModel.smart': 'Intelligent',
+      'strategy.legacy.label': 'Kompatibilitätsmodus', 'strategy.legacy.desc': 'Exakt altes Verhalten: Route zuerst + am seltensten genutzt.',
+      'strategy.balanced.label': 'Ausgewogen (empfohlen)', 'strategy.balanced.desc': 'Alle Faktoren gleich, weder günstig noch schnell bevorzugt.',
+      'strategy.costFirst.label': 'Kosten zuerst', 'strategy.costFirst.desc': 'Lange Jobs, Stapel, Hintergrundläufe.',
+      'strategy.speedFirst.label': 'Tempo zuerst', 'strategy.speedFirst.desc': 'Interaktive Anfragen mit niedriger Latenz.',
+      'strategy.tierFirst.label': 'Stufe zuerst', 'strategy.tierFirst.desc': 'Zuerst die hohe Stufe; bei Richtung low zuerst Backups verbrauchen.',
+      'strategy.custom.label': 'Benutzerdefiniert', 'strategy.custom.desc': 'Eigene Gewichte.',
+      'routingPreset.balanced.label': 'Ausgewogen (empfohlen)', 'routingPreset.balanced.desc': 'Wählt pro Aufgabe automatisch eine passende Modellstufe.',
+      'routingPreset.costFirst.label': 'Günstiger', 'routingPreset.costFirst.desc': 'Bevorzugt günstige Modelle für lange oder Stapel-Aufgaben.',
+      'routingPreset.speedFirst.label': 'Schneller', 'routingPreset.speedFirst.desc': 'Bevorzugt schnelle Modelle für den Alltagschat.',
+      'routingPreset.reasoningFirst.label': 'Denken zuerst', 'routingPreset.reasoningFirst.desc': 'Bevorzugt Modelle mit gutem Schlussfolgern.',
+      'routingPreset.longctxFirst.label': 'Langkontext zuerst', 'routingPreset.longctxFirst.desc': 'Bevorzugt große Kontextfenster für sehr lange Eingaben.',
+      'routingPreset.visionFirst.label': 'Bild zuerst', 'routingPreset.visionFirst.desc': 'Bevorzugt multimodale Modelle bei Bildern.',
+      'routingPreset.legacy.label': 'Altes Verhalten', 'routingPreset.legacy.desc': 'Alte Reihenfolge: Route zuerst + am seltensten genutzt.',
+      'routingPreset.custom.label': 'Benutzerdefiniert', 'routingPreset.custom.desc': 'Stufenregeln selbst festlegen (fortgeschritten).',
+      'costPill.noChannel': 'Statistik-Kanal nicht verfügbar (statsSince nicht eingebunden) – das Plugin ist evtl. nicht vollständig geladen.',
+      'costPill.refreshed': 'Aktualisiert', 'costPill.refreshing': 'Aktualisiere…',
       'virtualEffort.auto': 'Automatisch', 'virtualEffort.off': 'Aus', 'virtualEffort.low': 'Niedrig',
       'virtualEffort.medium': 'Mittel', 'virtualEffort.high': 'Hoch', 'virtualEffort.max': 'Maximal',
       'defaultEffort.title': 'Denkaufwand des virtuellen Modells', 'defaultEffort.label': 'Standardaufwand',
@@ -4214,6 +4270,22 @@ const es = {
       'preset.applied': 'Cambiado a «{name}»: activo ahora',
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Económico',
       'virtualModel.speed': 'Eficiente', 'virtualModel.smart': 'Inteligente',
+      'strategy.legacy.label': 'Modo compatible', 'strategy.legacy.desc': 'Mantiene el comportamiento anterior: ruta primero + menos usado.',
+      'strategy.balanced.label': 'Equilibrado (recomendado)', 'strategy.balanced.desc': 'Equilibrio en todos los factores, sin sesgo a barato o rápido.',
+      'strategy.costFirst.label': 'Coste primero', 'strategy.costFirst.desc': 'Tareas largas, lotes, segundo plano.',
+      'strategy.speedFirst.label': 'Velocidad primero', 'strategy.speedFirst.desc': 'Peticiones interactivas de baja latencia.',
+      'strategy.tierFirst.label': 'Nivel primero', 'strategy.tierFirst.desc': 'Primero el nivel alto; con dirección low, gastar respaldos antes.',
+      'strategy.custom.label': 'Personalizado', 'strategy.custom.desc': 'Pesos propios.',
+      'routingPreset.balanced.label': 'Equilibrado (recomendado)', 'routingPreset.balanced.desc': 'Elige el nivel de modelo adecuado por tarea.',
+      'routingPreset.costFirst.label': 'Más económico', 'routingPreset.costFirst.desc': 'Prefiere modelos baratos para tareas largas o por lotes.',
+      'routingPreset.speedFirst.label': 'Más rápido', 'routingPreset.speedFirst.desc': 'Prefiere modelos rápidos para el chat diario.',
+      'routingPreset.reasoningFirst.label': 'Razonamiento primero', 'routingPreset.reasoningFirst.desc': 'Prefiere modelos que razonan bien.',
+      'routingPreset.longctxFirst.label': 'Contexto largo primero', 'routingPreset.longctxFirst.desc': 'Prefiere ventanas grandes para entradas muy largas.',
+      'routingPreset.visionFirst.label': 'Visión primero', 'routingPreset.visionFirst.desc': 'Prefiere modelos multimodales cuando hay imágenes.',
+      'routingPreset.legacy.label': 'Comportamiento anterior', 'routingPreset.legacy.desc': 'Orden antiguo: ruta primero + menos usado.',
+      'routingPreset.custom.label': 'Personalizado', 'routingPreset.custom.desc': 'Define tú las reglas de nivel (avanzado).',
+      'costPill.noChannel': 'Canal de estadísticas no disponible (statsSince no montado): el plugin puede no estar cargado del todo.',
+      'costPill.refreshed': 'Actualizado', 'costPill.refreshing': 'Actualizando…',
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desactivado', 'virtualEffort.low': 'Bajo',
       'virtualEffort.medium': 'Medio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
       'defaultEffort.title': 'Nivel de razonamiento del modelo virtual', 'defaultEffort.label': 'Nivel predeterminado',
@@ -4468,6 +4540,22 @@ const es = {
       'preset.applied': 'Passé à « {name} » — actif immédiatement',
       'virtualModel.balanced': 'Équilibré', 'virtualModel.cost': 'Économique',
       'virtualModel.speed': 'Efficace', 'virtualModel.smart': 'Intelligent',
+      'strategy.legacy.label': 'Mode compatible', 'strategy.legacy.desc': "Conserve l'ancien comportement : route d'abord + le moins utilisé.",
+      'strategy.balanced.label': 'Équilibré (recommandé)', 'strategy.balanced.desc': 'Équilibre tous les facteurs, sans biais coût ou rapidité.',
+      'strategy.costFirst.label': "Coût d'abord", 'strategy.costFirst.desc': 'Tâches longues, lots, arrière-plan.',
+      'strategy.speedFirst.label': "Vitesse d'abord", 'strategy.speedFirst.desc': 'Requêtes interactives à faible latence.',
+      'strategy.tierFirst.label': "Niveau d'abord", 'strategy.tierFirst.desc': 'Niveau haut d’abord ; avec la direction low, épuiser les secours.',
+      'strategy.custom.label': 'Personnalisé', 'strategy.custom.desc': 'Poids personnalisés.',
+      'routingPreset.balanced.label': 'Équilibré (recommandé)', 'routingPreset.balanced.desc': 'Choisit automatiquement un niveau de modèle adapté.',
+      'routingPreset.costFirst.label': 'Plus économique', 'routingPreset.costFirst.desc': 'Privilégie les modèles bon marché pour les tâches longues.',
+      'routingPreset.speedFirst.label': 'Plus rapide', 'routingPreset.speedFirst.desc': 'Privilégie les modèles rapides pour le chat quotidien.',
+      'routingPreset.reasoningFirst.label': "Raisonnement d'abord", 'routingPreset.reasoningFirst.desc': 'Privilégie les modèles qui raisonnent bien.',
+      'routingPreset.longctxFirst.label': "Contexte long d'abord", 'routingPreset.longctxFirst.desc': 'Privilégie les grandes fenêtres de contexte.',
+      'routingPreset.visionFirst.label': "Vision d'abord", 'routingPreset.visionFirst.desc': 'Privilégie les modèles multimodaux avec des images.',
+      'routingPreset.legacy.label': 'Ancien comportement', 'routingPreset.legacy.desc': "Ancien ordre : route d'abord + le moins utilisé.",
+      'routingPreset.custom.label': 'Personnalisé', 'routingPreset.custom.desc': 'Définissez vos règles de niveau (avancé).',
+      'costPill.noChannel': 'Canal de statistiques indisponible (statsSince non monté) — le plugin n’est peut-être pas entièrement chargé.',
+      'costPill.refreshed': 'Actualisé', 'costPill.refreshing': 'Actualisation…',
       'virtualEffort.auto': 'Automatique', 'virtualEffort.off': 'Désactivé', 'virtualEffort.low': 'Faible',
       'virtualEffort.medium': 'Moyen', 'virtualEffort.high': 'Élevé', 'virtualEffort.max': 'Maximal',
       'defaultEffort.title': 'Niveau de raisonnement du modèle virtuel', 'defaultEffort.label': 'Niveau par défaut',
@@ -4675,6 +4763,22 @@ const es = {
       'preset.applied': 'Alterado para "{name}" — ativo imediatamente',
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Econômico',
       'virtualModel.speed': 'Eficiente', 'virtualModel.smart': 'Inteligente',
+      'strategy.legacy.label': 'Modo compatível', 'strategy.legacy.desc': 'Mantém o comportamento antigo: rota primeiro + menos usado.',
+      'strategy.balanced.label': 'Equilibrado (recomendado)', 'strategy.balanced.desc': 'Equilíbrio em todos os fatores, sem viés para barato ou rápido.',
+      'strategy.costFirst.label': 'Custo primeiro', 'strategy.costFirst.desc': 'Tarefas longas, lotes, segundo plano.',
+      'strategy.speedFirst.label': 'Velocidade primeiro', 'strategy.speedFirst.desc': 'Pedidos interativos de baixa latência.',
+      'strategy.tierFirst.label': 'Nível primeiro', 'strategy.tierFirst.desc': 'Nível alto primeiro; com direção low, gastar backups antes.',
+      'strategy.custom.label': 'Personalizado', 'strategy.custom.desc': 'Pesos próprios.',
+      'routingPreset.balanced.label': 'Equilibrado (recomendado)', 'routingPreset.balanced.desc': 'Escolhe o nível de modelo adequado por tarefa.',
+      'routingPreset.costFirst.label': 'Mais barato', 'routingPreset.costFirst.desc': 'Prefere modelos baratos para tarefas longas ou em lote.',
+      'routingPreset.speedFirst.label': 'Mais rápido', 'routingPreset.speedFirst.desc': 'Prefere modelos rápidos para o dia a dia.',
+      'routingPreset.reasoningFirst.label': 'Raciocínio primeiro', 'routingPreset.reasoningFirst.desc': 'Prefere modelos que raciocinam bem.',
+      'routingPreset.longctxFirst.label': 'Contexto longo primeiro', 'routingPreset.longctxFirst.desc': 'Prefere janelas grandes para entradas muito longas.',
+      'routingPreset.visionFirst.label': 'Visão primeiro', 'routingPreset.visionFirst.desc': 'Prefere modelos multimodais quando há imagens.',
+      'routingPreset.legacy.label': 'Comportamento antigo', 'routingPreset.legacy.desc': 'Ordem antiga: rota primeiro + menos usado.',
+      'routingPreset.custom.label': 'Personalizado', 'routingPreset.custom.desc': 'Defina as regras de nível você mesmo (avançado).',
+      'costPill.noChannel': 'Canal de estatísticas indisponível (statsSince não montado) — o plugin pode não estar totalmente carregado.',
+      'costPill.refreshed': 'Atualizado', 'costPill.refreshing': 'A atualizar…',
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desativado', 'virtualEffort.low': 'Baixo',
       'virtualEffort.medium': 'Médio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
       'defaultEffort.title': 'Nível de raciocínio do modelo virtual', 'defaultEffort.label': 'Nível padrão',
@@ -4920,6 +5024,22 @@ const ru = {
       'preset.applied': 'Переключено на «{name}» — применяется сразу',
       'virtualModel.balanced': 'Сбалансированный', 'virtualModel.cost': 'Экономичный',
       'virtualModel.speed': 'Эффективный', 'virtualModel.smart': 'Интеллектуальный',
+      'strategy.legacy.label': 'Режим совместимости', 'strategy.legacy.desc': 'Сохраняет прежнее поведение: маршрут первым + реже всего.',
+      'strategy.balanced.label': 'Сбалансированный (рекомендуется)', 'strategy.balanced.desc': 'Равновесие всех факторов, без уклона в дешевизну или скорость.',
+      'strategy.costFirst.label': 'Сначала стоимость', 'strategy.costFirst.desc': 'Долгие задачи, пакеты, фон.',
+      'strategy.speedFirst.label': 'Сначала скорость', 'strategy.speedFirst.desc': 'Интерактивные запросы с низкой задержкой.',
+      'strategy.tierFirst.label': 'Сначала уровень', 'strategy.tierFirst.desc': 'Сначала высокий уровень; при направлении low сначала резервы.',
+      'strategy.custom.label': 'Свой', 'strategy.custom.desc': 'Свои веса.',
+      'routingPreset.balanced.label': 'Сбалансированный (рекомендуется)', 'routingPreset.balanced.desc': 'Автоматически выбирает подходящий уровень модели.',
+      'routingPreset.costFirst.label': 'Экономнее', 'routingPreset.costFirst.desc': 'Предпочитает дешёвые модели для долгих задач.',
+      'routingPreset.speedFirst.label': 'Быстрее', 'routingPreset.speedFirst.desc': 'Предпочитает быстрые модели для повседневного чата.',
+      'routingPreset.reasoningFirst.label': 'Сначала рассуждение', 'routingPreset.reasoningFirst.desc': 'Предпочитает модели, хорошо рассуждающие.',
+      'routingPreset.longctxFirst.label': 'Сначала длинный контекст', 'routingPreset.longctxFirst.desc': 'Предпочитает большие окна для очень длинных входов.',
+      'routingPreset.visionFirst.label': 'Сначала изображения', 'routingPreset.visionFirst.desc': 'Предпочитает мультимодальные модели при картинках.',
+      'routingPreset.legacy.label': 'Прежнее поведение', 'routingPreset.legacy.desc': 'Старый порядок: маршрут первым + реже всего.',
+      'routingPreset.custom.label': 'Свой', 'routingPreset.custom.desc': 'Самостоятельно задать правила уровней (продвинутое).',
+      'costPill.noChannel': 'Канал статистики недоступен (statsSince не подключён) — возможно, плагин загружен не полностью.',
+      'costPill.refreshed': 'Обновлено', 'costPill.refreshing': 'Обновление…',
       'virtualEffort.auto': 'Авто', 'virtualEffort.off': 'Выключено', 'virtualEffort.low': 'Низкий',
       'virtualEffort.medium': 'Средний', 'virtualEffort.high': 'Высокий', 'virtualEffort.max': 'Максимальный',
       'defaultEffort.title': 'Уровень рассуждений виртуальной модели', 'defaultEffort.label': 'Уровень по умолчанию',
@@ -5140,6 +5260,12 @@ const ru = {
         const injected = () => {
           let form
           try { form = ctx.configForms.get(ENTRY) } catch { form = undefined }
+          // 软探测本模块 $mount 产出的 namespace：绝不能进 inject（死锁），
+          // 只在每次 inject() 调用时同步查找已挂载的服务，拿不到就是 undefined。
+          // ONE lookup shared by smartProvider/costService: the two call sites used
+          // to duplicate the probe with a subtly different fallback chain.
+          let smartProvider
+          try { smartProvider = ctx.get?.('remote.smartProvider') ?? ctx.smartProvider ?? ctx.remote?.smartProvider } catch { smartProvider = undefined }
           // 显式透传子服务：即便 slot 框架只把 inject() 返回值交给组件，
           // llm/session 也一定在手（真机上一版只靠 ctx.remote 传递拿不到）。
           return {
@@ -5148,14 +5274,8 @@ const ru = {
             llm: ctx.remote?.llm,
             session: ctx.remote?.session,
             settings: ctx.remote?.settings,
-            // 软探测本模块 $mount 产出的 namespace：绝不能进 inject（死锁），
-            // 只在每次 inject() 调用时同步查找已挂载的服务，拿不到就是 undefined。
-            smartProvider: (() => {
-              try { return ctx.get?.('remote.smartProvider') ?? ctx.smartProvider ?? ctx.remote?.smartProvider } catch { return undefined }
-            })(),
-            costService: (() => {
-              try { return ctx.get?.('remote.smartProvider') ?? ctx.remote?.smartProvider } catch { return undefined }
-            })(),
+            smartProvider,
+            costService: smartProvider,
             mountDiag,
             t,
           }
