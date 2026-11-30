@@ -38,6 +38,7 @@ import {
   observedOutcomes, // fallback ordering: per-route success/failure history
   filterRecentRows, // configurable evidence window shared by all recency signals
   resolveEvidenceWindowDays, // clamp ranking.evidenceWindowDays to a sane day count
+  dropRequestLevelFailures, // remove request-level failure rows before evidence re-read
 } from './lib/ranking.js'
 
 /**
@@ -515,15 +516,20 @@ export function apply(ctx, config = Config({})) {
       // an aggregate over the full ledger.
       const windowDays = resolveEvidenceWindowDays(unwrap(config.ranking)?.evidenceWindowDays)
       const recentRows = filterRecentRows(rows, { maxAgeMs: windowDays * 86_400_000 })
+      // Request-level failures (the same signature on >=4 providers inside ONE
+      // request) are not per-route evidence: drop them before reliability /
+      // outcome aggregation. Historical rows have unique request ids, so this
+      // is a no-op on old ledgers.
+      const evidenceRows = dropRequestLevelFailures(recentRows)
       const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
       // window: 0 -> every recent row. The old per-call last-200 slice could be
       // filled by one historical storm (185 one-row accounts), leaving the main
       // route below minSamples and silently nulling this evidence.
-      const rel = observedReliability(recentRows, { window: 0 })
+      const rel = observedReliability(evidenceRows, { window: 0 })
       // HONESTY: ~99.98% of the ledger's effective speed samples belong to a
       // single account (hop:x-opencode-free/hy4-flash-free). This evidence is
       // an observation, NOT a global provider-speed capability claim.
-      const speed = hasExplicitSpeed() ? null : observedSpeed(recentRows, { window: 0 })
+      const speed = hasExplicitSpeed() ? null : observedSpeed(evidenceRows, { window: 0 })
       // Speed SLA: calibrate the ttft bands to THIS workload's quantiles. A
       // VALID user-configured SLA always wins. An object with usable fields but
       // invalid band ordering is reported and ignored so it can never silently
@@ -537,7 +543,7 @@ export function apply(ctx, config = Config({})) {
           userSla.raw,
         )
       }
-      const sla = userSla.explicit ? null : observedSpeedSla(recentRows)
+      const sla = userSla.explicit ? null : observedSpeedSla(evidenceRows)
       // Diagnostics only (never routing/scoring): tell "no ledger yet" (normal,
       // silent) apart from "the recent window has too few usable ttft samples",
       // which is why the SLA silently stays at the default bands.
@@ -558,7 +564,7 @@ export function apply(ctx, config = Config({})) {
       }
       // Fallback history: which discovered routes have succeeded RECENTLY. Only
       // orders the last-resort round; it never feeds the score.
-      const outcomes = observedOutcomes(recentRows)
+      const outcomes = observedOutcomes(evidenceRows)
       if (!mix && !rel && !speed && !sla && !outcomes) return () => {}
       let next = lateRanking
       if (mix) {
@@ -580,8 +586,8 @@ export function apply(ctx, config = Config({})) {
         outcomes && 'outcome evidence',
       ].filter(Boolean).join(' + ')
       ctx.logger?.info?.(
-        'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows)',
-        injected, windowDays, recentRows.length, rows.length,
+        'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, request-level dropped=%d)',
+        injected, windowDays, recentRows.length, rows.length, recentRows.length - evidenceRows.length,
       )
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)

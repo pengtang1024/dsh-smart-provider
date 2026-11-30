@@ -24,9 +24,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { format } from 'node:util'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { observedOutcomes, normalizeRankingConfig } from '../lib/ranking.js'
 import { SmartAdapter } from '../lib/adapter.js'
+import { CostMeter } from '../lib/cost-meter.js'
 import { implicitAccountId } from '../lib/account-pool.js'
 
 // `process.versions.electron` is the only reliable signal: ELECTRON_RUN_AS_NODE
@@ -178,6 +182,66 @@ function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'm
 // ---------------------------------------------------------------------------
 // Pure ledger / normalization contract
 // ---------------------------------------------------------------------------
+
+test('CostMeter.record shares an explicit requestId and defaults to a fresh UUID', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reqid-meter-'))
+  try {
+    const meter = new CostMeter({ dir, batchSize: 16 })
+    const base = {
+      outerModel: 'auto', actualProvider: 'p', actualModel: 'm',
+      accountId: 'a', usage: {}, hopIndex: 0,
+    }
+    meter.record({ ...base, requestId: 'req-1' })
+    meter.record({ ...base, requestId: 'req-1' })
+    meter.record({ ...base, requestId: '' }) // empty -> fall back to a UUID
+    meter.record({ ...base })                 // omitted -> fresh UUID
+    await meter.close()
+    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map(line => JSON.parse(line))
+    assert.equal(rows.length, 4)
+    assert.equal(rows[0].request_id, 'req-1')
+    assert.equal(rows[1].request_id, 'req-1')
+    assert.match(rows[2].request_id,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      'an empty requestId falls back to a real UUID')
+    assert.notEqual(rows[2].request_id, rows[3].request_id,
+      'omitted request ids stay unique (legacy one-row-one-uuid behaviour)')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('one request stamps every attempt row with the same request_id', adapterOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reqid-e2e-'))
+  try {
+    const scripts = {
+      [CONFIGURED_HOP]: [failureChunk('SERVER')],
+      'r1/m1': [failureChunk('RATE_LIMIT')],
+      'r2/m2': [failureChunk('TIMEOUT')],
+    }
+    const meter = new CostMeter({ dir, batchSize: 16 })
+    const adapter = new SmartAdapter({
+      runtime: fakeRuntime(scripts),
+      chains: CONFIGURED_CHAIN,
+      meter,
+      logger: { warn() {}, error() {} },
+    })
+    adapter.routes = [
+      { provider: 'r1', models: ['m1'] },
+      { provider: 'r2', models: ['m2'] },
+    ]
+    await collect(adapter)
+    await meter.close()
+    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map(line => JSON.parse(line))
+    assert.equal(rows.length, 3, 'configured hop + 2 fallback hops are metered')
+    const ids = new Set(rows.map(row => row.request_id))
+    assert.equal(ids.size, 1, 'all attempts of ONE request share one request_id')
+    assert.equal(typeof [...ids][0], 'string')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 test('observedOutcomes aggregates ok/fail per account and honors the window', () => {
   const rows = [

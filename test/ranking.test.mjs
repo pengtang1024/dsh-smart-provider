@@ -11,7 +11,7 @@ import {
   normalizeRankingConfig, normalizeAccountRanking, resolveEffectivePrice,
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
   resolveWeights, observedTokenMix, observedReliability, observedSpeed, measuredSpeedScore,
-  DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays,
+  DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays, dropRequestLevelFailures,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -410,6 +410,58 @@ test('resolveEvidenceWindowDays clamps configured days and defaults anything unu
   assert.equal(resolveEvidenceWindowDays(365), 365)
   assert.equal(resolveEvidenceWindowDays(366), 365)
   assert.equal(resolveEvidenceWindowDays(10_000), 365)
+})
+
+test('dropRequestLevelFailures drops only request-level failure rows', () => {
+  const fail = (requestId, provider, code = 'SERVER', message = 'same') => ({
+    request_id: requestId, actual_provider: provider,
+    failure_code: code, failure_message: message,
+  })
+  // 4 distinct providers + the same signature inside ONE request -> the
+  // request-level failure rows go; the request's success row stays.
+  const storm = ['p1', 'p2', 'p3', 'p4'].map(p => fail('req-storm', p))
+  const stormSuccess = { request_id: 'req-storm', actual_provider: 'p1', failure_code: null }
+  // 3 providers is below the threshold (per-route evidence is plausible).
+  const three = ['p1', 'p2', 'p3'].map(p => fail('req-three', p))
+  // Two signatures x 2 providers: neither signature is request-level.
+  const mixed = [
+    fail('req-mixed', 'p1', 'SERVER', 'a'),
+    fail('req-mixed', 'p2', 'SERVER', 'b'),
+    fail('req-mixed', 'p3', 'SERVER', 'a'),
+    fail('req-mixed', 'p4', 'SERVER', 'b'),
+  ]
+  // The SAME provider repeated counts once.
+  const repeated = ['p1', 'p1', 'p2', 'p3'].map(p => fail('req-dup', p))
+  // Historical rows: no id (kept) or a unique id each (grouped alone).
+  const legacy = [
+    { actual_provider: 'p1', failure_code: 'SERVER', failure_message: 'same' },
+    fail('req-unique-1', 'p1'),
+    fail('req-unique-2', 'p2'),
+  ]
+  const legacySnapshot = JSON.parse(JSON.stringify(legacy))
+  const rows = [...storm, stormSuccess, ...three, ...mixed, ...repeated, ...legacy]
+
+  const out = dropRequestLevelFailures(rows)
+  assert.notEqual(out, rows, 'a new array is returned')
+  assert.equal(out.length, rows.length - 4, 'only the 4 storm failure rows are dropped')
+  assert.equal(out.filter(row => row.request_id === 'req-storm').length, 1,
+    'the success row of the request survives')
+  assert.equal(out.find(row => row.request_id === 'req-storm').failure_code, null)
+  assert.equal(out.filter(row => row.request_id === 'req-three').length, 3, '3 providers stay')
+  assert.equal(out.filter(row => row.request_id === 'req-mixed').length, 4,
+    'different signatures never reach the threshold')
+  assert.equal(out.filter(row => row.request_id === 'req-dup').length, 4,
+    'the same provider repeated counts as ONE provider')
+  assert.equal(out.filter(row => row.request_id == null).length, 1, 'id-less legacy rows stay')
+  assert.deepEqual(legacy, legacySnapshot, 'input rows are not mutated')
+
+  assert.deepEqual(dropRequestLevelFailures(null), [])
+  assert.deepEqual(dropRequestLevelFailures(undefined), [])
+  const untouched = [null, 'x', 3, { request_id: '', failure_code: 'SERVER' }]
+  assert.deepEqual(dropRequestLevelFailures(untouched), untouched,
+    'rows without a non-empty request_id pass through untouched')
+  assert.equal(dropRequestLevelFailures([fail('req-two', 'p1'), fail('req-two', 'p2')],
+    { minProviders: 2 }).length, 0, 'minProviders is honored')
 })
 
 test('observedReliability aggregates failRate over successes and slowRate over successes only', () => {
