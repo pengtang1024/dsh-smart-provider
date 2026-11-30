@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.17.0 已提交（0ea4355，本地，未打 tag、未 push），含兜底墙钟预算；本轮 2.18.0「预算截断超时 + 证据 3 天窗口」已落地工作区并通过复验（GO：全量门禁 35 files / 494 tests / 494 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.18.0 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.18.0 已提交（d59b472，本地，未打 tag、未 push），含预算截断 + 证据 3 天窗口；本轮 2.19.0「截断超时去噪」已落地工作区并通过复验（GO：全量门禁 35 files / 497 tests / 497 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.19.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -153,11 +153,25 @@
 
 复验结论（task-28，2026-11-30）：全量门禁 35 files / tests 494 / pass 494 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 21 files / tests 364 / pass 334 / fail 0 / skipped 30，退出码 0；`fallback-intelligence` 27、`evidence-recency` 6、`speed-sla` 12、`d1d2-wiring` 5、`config` 7。结论：**GO**。
 
+## 本轮（2.19.0）落地：截断超时去噪
+
+落地内容（工作区已改，2.19.0 待提交/未推送）：
+- **标记**：账本行新增可选 `timeout_truncated: true`（仅预算截断时写，旧行/普通行键不存在）；截断轮最终错误仍 SERVER、保留 lastFailure，文案追加 ` (fallback budget)`（普通 per-attempt 超时无后缀）。
+- **证据去噪**：截断失败不再写账号冷却、L1/L2 健康、outcome 证据与 reliability 证据，也不计入同类失败早停签名；`observedOutcomes` / `observedReliability` 跳过标记行（可靠性里不进任何分母）。
+- **冷启动回放**：`hydrateHealthEvidence` 入口过滤标记行，日志 `budget-skipped=N`；1 成功 + 5 标记 SERVER → L1 HEALTHY / L2 ACTIVE、fails=0，对照 5 无标记 → DEGRADED / COOLING、fails=5。
+- **测试**：`fallback-intelligence` 27→28、`ranking` 41→42、`persistence` 19→20 条。
+
+口径差异（P2-2）：`cost-stats` / `query-cost` 的失败笔数仍包含截断行（成本视角：这次尝试确实没产出），只有健康/排序证据去掉它。
+
+维护提示（P2-1，不阻塞发布）：过滤目前在 `hydrateHealthEvidence` 入口；未来若新增直接调用 `hydrateRouteEvidence` / `hydrateAccountEvidence` 的调用方，必须先自行过滤标记行。
+
+复验结论（task-34，2026-11-30）：全量门禁 35 files / tests 497 / pass 497 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 21 files / tests 367 / pass 336 / fail 0 / skipped 31，退出码 0；`fallback-intelligence` 28、`ranking` 42、`persistence` 20、`health` 66、`health-snapshot` 16、`account-pool` 37、`evidence-recency` 6、`speed-sla` 12、`config` 7。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - **D3 缓存友好度**（保留）：cache read 占比折算进 effectiveCost，需样本门槛。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
 - **证据窗口长度调优**：当前 outcome 与 SLA 统一用 3 天（`filterRecentRows`）；可评估按负载 / 使用频率自适应窗口，或把窗口参数化为配置。
-- **截断超时的健康信号去噪**：截断超时按 SERVER 写冷却/健康证据，属自伤信号；可评估专用失败码或对预算截断跳过冷却。
+- ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是最近 3 天（`filterRecentRows`），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
 - **兜底预算与超时联动标定**：默认 60s 预算 / 30s 单次超时 ≈ 2 次挂起尝试；可评估按交互 / background 分档预算，以及与 `timeoutMs` 的联合调优。
@@ -171,7 +185,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 35 files / tests 494 / pass 494 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 364 / pass 334 / fail 0 / skipped 30，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 35 files / tests 497 / pass 497 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 367 / pass 336 / fail 0 / skipped 31，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口均已落地；v2.17.0 已提交（0ea4355，本地，未打 tag、未 push），2.18.0 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.18.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、证据窗口长度调优、截断超时健康信号去噪或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪均已落地；v2.18.0 已提交（d59b472，本地，未打 tag、未 push），2.19.0 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.19.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、证据窗口长度调优或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。

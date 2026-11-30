@@ -2,6 +2,29 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.19.0
+
+功能版本（2.18.0 → 2.19.0，2026-11-30）：修复兜底预算截断被当成路由失败写进冷却/健康/排序证据的问题（截断是「没预算」不是「路由坏」）；按语义 minor 递增。
+
+### 新增
+
+- **截断超时去噪（`timeout_truncated` 标记）**：兜底预算截断（我们自己的 deadline）不再写账号冷却、模型健康（L1/L2）、outcome 证据与可靠性证据；账本行新增可选 `timeout_truncated: true`，仅截断时写，旧行/普通行该键不存在。`observedOutcomes` 与 `observedReliability` 跳过标记行（可靠性里不进任何分母），截断失败也不计入同类失败早停签名；最终错误仍是 SERVER 并保留 lastFailure，截断轮的最终错误文案追加 ` (fallback budget)`（普通 per-attempt 超时无后缀）。
+- **冷启动健康回放同样跳过标记行**：`hydrateHealthEvidence` 在入口过滤 `timeout_truncated` 行，日志打 `budget-skipped=N`。实测 1 成功 + 5 条标记 SERVER → L1 HEALTHY / L2 ACTIVE、fails=0；对照 5 条无标记 → DEGRADED / COOLING、fails=5。
+- **测试**：`fallback-intelligence` 27→28、`ranking` 41→42、`persistence` 19→20 条。
+
+### 修复
+
+- **截断是「没预算」不是「路由坏」**：2.18.0 起预算到点会截断单次尝试超时并按 SERVER 归类；若沿用普通失败路径，会给健康路由写冷却/健康降权（自伤）。现在截断失败只保留「最终错误」语义，不进入冷却、健康、outcome/reliability 证据与早停签名；普通 per-attempt 超时仍走原路径。
+- **口径差异（有意为之）**：`cost-stats` / `query-cost` 的失败笔数仍包含截断行（成本视角：这次尝试确实失败/没产出），只有健康/排序证据去掉它。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：35 个测试文件 / tests 497 / pass 497 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-34 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：21 个测试文件 / tests 367 / pass 336 / fail 0 / skipped 31，退出码 0（2026-11-30 实测）。
+- 套件：`fallback-intelligence` 28、`ranking` 42、`persistence` 20、`health` 66、`health-snapshot` 16、`account-pool` 37、`evidence-recency` 6、`speed-sla` 12、`config` 7。
+- 截断场景实测：截断末跳无冷却、无 L1/L2 健康失败、账本行带 `timeout_truncated: true`；普通 100ms per-attempt 超时仍写冷却/健康且不带标记；冷启动 1 成功 + 5 标记 → HEALTHY/ACTIVE/fails=0，对照 5 无标记 → DEGRADED/COOLING/fails=5；`observedReliability` 20 成功 + 10 真实失败 + 10 标记失败 → samples=30、failRate=10/30、slowRate=0。
+
 ## 2.18.0
 
 功能版本（2.17.0 → 2.18.0，2026-11-30）：兜底预算升级为真正墙钟上限（每次兜底尝试的 deadline 被剩余预算截断），账本派生证据加 3 天时效窗口；按语义 minor 递增。
