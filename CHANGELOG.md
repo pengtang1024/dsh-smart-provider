@@ -2,6 +2,23 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.21.1
+
+补丁版本（2.21.0 → 2.21.1，2026-11-30）：请求级失败剔除改为按签名精确剔除，`resolveEvidenceWindowDays` 显式拒绝 boolean/array；按语义 patch 递增。
+
+### 修复
+
+- **请求级剔除按签名精确化**：`dropRequestLevelFailures` 不再「某请求有任意签名达到阈值就剔该请求全部失败行」，改为对同 `request_id` 内每个失败签名（`failure_code` + 完整脱敏 `failure_message`）分别统计 distinct provider，只剔除「该签名覆盖 ≥4 个不同 provider」的行；同请求其它签名（如单 provider 的 QUOTA）保留，成功行保留，历史唯一 id no-op。避免把同请求里的账号级失败（QUOTA）误剔。
+- **`resolveEvidenceWindowDays` 显式拒绝 boolean/array**：`true` / `false` / `[]` / `[7]` 一律回落默认 3 天，不再被 `Number()` 强转成 1 / 0 / 7；数字与数字字符串行为不变（`"7"`→7、`"3.9"`→3，数字 clamp [1,365]）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：35 个测试文件 / tests 502 / pass 502 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-44 独立跑 3 次一致，条数未变）。
+- `node scripts/run-tests.mjs --unit`：21 个测试文件 / tests 372 / pass 339 / fail 0 / skipped 33，退出码 0（2026-11-30 实测）。
+- 套件（未变）：`ranking` 44、`fallback-intelligence` 30、`d1d2-wiring` 6。
+- 回放：历史 116,243 行剔除 0；近 3 天 55,477 行剔除 0；合成「storm(4 provider) + QUOTA + 成功」6 行 → 保留 2（QUOTA + 成功）、只剔 storm 4 行；端到端 41 行 → evidenceRows 21 行、dropped=20，QUOTA 证据保留。
+
 ## 2.21.0
 
 功能版本（2.20.0 → 2.21.0，2026-11-30）：新增「每请求一个 request_id」与请求级失败剔除 `dropRequestLevelFailures`，请求级失败（如 422 风暴）不再污染可靠性 / outcome 证据；按语义 minor 递增。
