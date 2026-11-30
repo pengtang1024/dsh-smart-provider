@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.22.7'
+    const PLUGIN_VERSION = '2.22.8'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -972,11 +972,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         const state = str(a?.state).toUpperCase()
         return state === 'COOLING' || state === 'HALF_OPEN'
       }).length
+      // enabled:false means the health layer is OFF, not "0 healthy accounts":
+      // a zero-count line would read as "everything is fine / nothing here".
       const healthText = health === null
         ? t('overview.healthLoading')
         : health === false
           ? t('overview.healthNoChannel')
-          : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
+          : health.enabled === false
+            ? t('overview.healthDisabled')
+            : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
       // 历史登记 seed（task-105 起已不参与准入过滤、也不参与状态判定）。
       // 真值 100% 来自运行时 pi.models + 双源投影 availProjection；零样本条目
       // 一律 UNKNOWN/资费未确认 —— 静态表绝不冒充"不可用"或"可用"。
@@ -1741,7 +1745,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         try {
           const res = await costService?.accountHealth?.()
           next = res && res.ok
-            ? { status: 'ok', count: Array.isArray(res.value?.accounts) ? res.value.accounts.length : 0 }
+            ? {
+              status: 'ok',
+              enabled: res.value?.enabled !== false,
+              count: Array.isArray(res.value?.accounts) ? res.value.accounts.length : 0,
+            }
             : { status: 'error', reason: String(res?.error?.code ?? res?.error?.message ?? 'no-channel') }
         } catch (error) {
           next = { status: 'error', reason: String(error?.message ?? error) }
@@ -1764,7 +1772,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // The six ranking knobs live INSIDE account.ranking (Host reads only
       // that block). Reading prefers nested; a legacy flat value is shown and
       // migrated on the next save, so old configs do not silently reset.
-      const RANKING_ACCOUNT_FIELDS = ['tier', 'speedTier', 'priceTier', 'costModel', 'quotaCost', 'priority']
+      // Legacy flat aliases the Host does NOT read: the six knobs plus the old
+      // flat priceMultiplier/weight/priceOverrides. They are deleted on save so
+      // the persisted account keeps exactly one real shape (account.ranking).
+      const RANKING_ACCOUNT_FIELDS = [
+        'tier', 'speedTier', 'priceTier', 'costModel', 'quotaCost', 'priority',
+        'priceMultiplier', 'weight', 'priceOverrides',
+      ]
       const rowsFromConfig = cfgAccounts => arr(cfgAccounts).map(a => {
         const raw = obj(a)
         const nested = obj(raw.ranking)
@@ -1787,8 +1801,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           quotaCost: quota,
           priority: Number.isFinite(Number(pick('priority'))) ? Math.trunc(Number(pick('priority'))) : 0,
           // priceMultiplier is nested too; keep the block so weight/overrides survive.
+          // Nested wins; a legacy flat multiplier is still shown so it is not
+          // silently lost, and the next save migrates it into ranking.
           priceMultiplier: Number.isFinite(nested.priceMultiplier)
-            ? nested.priceMultiplier : undefined,
+            ? nested.priceMultiplier
+            : (Number.isFinite(raw.priceMultiplier) ? raw.priceMultiplier : undefined),
         }
       })
       // 模型多选的搜索 / 只看免费状态（按账号行索引；不进 config）。
@@ -1966,11 +1983,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           ? h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-state-error-primary)' } },
             fmt(t, 'accounts.countError', { reason: accountState.reason }),
             h('button', { type: 'button', style: { ...S.btn, marginLeft: 8 }, onClick: () => { void loadAccounts() } }, t('action.retry')))
-          : accountState.count === 0
+          : accountState.enabled === false
             ? h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-label-tertiary)' } },
-              t('accounts.countEmpty'), ' ', t('accounts.addGuide'))
-            : h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-label-tertiary)' } },
-              fmt(t, 'accounts.plainCount', { n: accountState.count }))
+              t('accounts.healthDisabled'))
+            : accountState.count === 0
+              ? h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-label-tertiary)' } },
+                t('accounts.countEmpty'), ' ', t('accounts.addGuide'))
+              : h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-label-tertiary)' } },
+                fmt(t, 'accounts.plainCount', { n: accountState.count }))
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
         h('div', { style: S.hero },
           h('div', { style: S.heroTitle }, t('accounts.plainTitle')),
@@ -2338,7 +2358,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       ledger: 'health.freeMeasuredLedger',
     }
     const freeTagText = (t, tag) => {
-      if (!tag || tag.free !== true) return t('health.freeNone')
+      if (!tag || tag.free !== true) {
+        // level 'none' + a real source is measured PAID evidence (the Host's
+        // free-policy returns {free:false, level:'none', source}). Saying
+        // "no data" here contradicted the pricing column; only a missing
+        // source is genuinely unknown.
+        const source = tag ? str(tag.source) : ''
+        if (tag && str(tag.level) === 'none' && source && source !== 'none') return t('health.paidMeasured')
+        return t('health.freeNone')
+      }
       if (str(tag.level) === 'measured') {
         return t(FREE_MEASURED_SOURCE_KEY[str(tag.source)] || 'health.freeMeasured')
       }
@@ -2354,19 +2382,42 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // from an x-opencode-free zero-price row). Old Profiles without a `providers`
     // map still read the legacy top-level tag through tupleScope's no-map branch.
     const FREE_LEVEL_RANK = { measured: 3, declared: 2, weak: 1 }
-    const strongestFreeTag = (projection, tuples) => {
+    // Evidence rank for ANY tag, free or not. A measured/declared/weak FREE tag
+    // outranks the rest; a measured PAID tag (level 'none' + a real source) is
+    // still real evidence and must reach freeTagText(); the Host's unknown-row
+    // sentinel {free:false, level:'none', source:'none'} carries no evidence.
+    const tagEvidenceRank = tag => {
+      if (!tag) return 0
+      if (tag.free === true) return FREE_LEVEL_RANK[str(tag.level)] ?? 1
+      if (str(tag.level) === 'none') {
+        const source = str(tag.source)
+        return source && source !== 'none' ? 1 : 0
+      }
+      return 0
+    }
+    // Strongest evidence-bearing tag across tuples, free OR measured-paid.
+    const bestTag = (projection, tuples) => {
       let best = null
+      let bestRank = 0
       for (const tuple of tuples) {
         if (!tuple) continue
         const provider = str(tuple.provider)
         const modelId = str(tuple.modelId)
         if (!modelId) continue
         const tag = freeTagOf(obj(tupleScope(projection, modelId, provider))[modelId])
-        if (!tag || tag.free !== true) continue
-        if (!best || (FREE_LEVEL_RANK[str(tag.level)] ?? 0) > (FREE_LEVEL_RANK[str(best.level)] ?? 0)) best = tag
+        const rank = tagEvidenceRank(tag)
+        if (rank > bestRank) { best = tag; bestRank = rank }
       }
       return best
     }
+    // Call-site helpers (pure, module-level so the contract is testable): the
+    // health tables must feed freeTagText() with the best tag, not only a free
+    // one — otherwise a measured-paid route is shown as "no data".
+    const accountHealthTag = (projection, row) => bestTag(projection,
+      arr(row?.models).map(modelId => ({ provider: str(row?.provider), modelId: str(modelId) })))
+    const routeHealthTag = (projection, row) => bestTag(projection, [{
+      provider: str(row?.provider), modelId: str(row?.modelId),
+    }])
     // 零样本 = 暂无数据：字段缺失或 success+failure 全为 0 都算零样本，绝不写「0 / 0」。
     const samplesInfo = samples => {
       const s = obj(samples)
@@ -2410,16 +2461,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // 健康快照本身只带健康/冷却，不带任何资费字段。
       // Account rows own one provider + several models: rank the exact tag of
       // each (account.provider, model) tuple, never the bare model aggregate.
-      const freeForAccount = row => {
-        const provider = str(row?.provider)
-        return strongestFreeTag(availProjection, arr(row?.models).map(modelId => ({ provider, modelId: str(modelId) })))
-      }
+      const freeForAccount = row => accountHealthTag(availProjection, row)
       // Route rows own one (provider, modelId) tuple. Passing the bare modelId
       // here was the residual bug: tupleScope saw an empty provider and read the
       // strongest tag across all providers (x-opencode-free measured → workbuddy).
-      const freeForRoute = row => strongestFreeTag(availProjection, [{
-        provider: str(row?.provider), modelId: str(row?.modelId),
-      }])
+      const freeForRoute = row => routeHealthTag(availProjection, row)
       // 倒计时用组件内单一 setTimeout 每秒 tick 重绘（不用 setInterval）。
       // tab 隐藏时暂停；卸载时 alive=false + clearTimeout + 摘监听，三重清理防泄漏。
       const [, setTick] = useState(0)
@@ -2883,7 +2929,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }, [costService, refresh, t])
       // t may be the raw-key fallback when the slot locale seat is absent;
       // fmt() already degrades to the key so no component throws.
-      const wide = cfg.position === 'input.dock'
+      // Real slot id is conversation.input.dock (COST_PILL_SLOTS / schema);
+      // the bare legacy 'input.dock' is still accepted for old saved configs.
+      const wide = cfg.position === 'conversation.input.dock' || cfg.position === 'input.dock'
       const amount = Number(summary?.estimatedCostUsd)
       const amountText = Number.isFinite(amount) ? amount.toFixed(2) : '—'
       const sinceText = str(summary?.since)
@@ -3395,6 +3443,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'pi.diagnostics': '诊断信息（自检与探测反馈）',
       'overview.healthLoading': '正在读取账号健康…',
       'overview.healthNoChannel': '读不到账号健康（没有数据通道）—— 点这里去「花费与健康」看诊断',
+      'overview.healthDisabled': '健康层未启用——账号健康数据不参与路由；可在「花费与健康」里开启。',
       'overview.healthLine': '账号 {accounts} 个 · 冷却中 {cooling} 个 —— 点这里查看账号健康',
       'overview.factLine': '链路 {chains} · 账号 {accounts} · {strategy}',
       'status.builtinDefault': '内置均衡默认', 'status.autoDiscovery': '自动发现',
@@ -3436,6 +3485,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'accounts.plainCount': '当前有 {n} 个账号（DSH 已配置的路由 + 路由链自动派生）。',
       'accounts.countLoading': '正在读取账号池…',
       'accounts.countEmpty': '尚未在 DSH 中配置任何 API Key，请先在 DSH 设置里添加。',
+      'accounts.healthDisabled': '健康层未启用——这里不显示账号健康，也不影响已配置的账号。',
       'chains.errNoModel': '第 {n} 组还没选模型，保存已取消。',
       'chains.errNoHop': '第 {n} 组还没有任何一步（服务商 / 模型），保存已取消。',
       'chains.errEmptyHop': '第 {n} 组第 {step} 步还没选全服务商 / 模型，保存已取消。',
@@ -3548,7 +3598,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'cost.col.tps': '每秒令牌',
       'cost.col.cost': '成本',
       'cost.col.status': '状态',
-      'health.freeMeasured': '实测免费',
+      'health.freeMeasured': '实测免费', 'health.paidMeasured': '实测计费（按量）',
       'health.freeMeasuredPrice': '实测免费（价格表）',
       'health.freeMeasuredProbe': '实测免费（探测）',
       'health.freeMeasuredBilling': '实测免费（账单）',
@@ -3600,6 +3650,7 @@ const en = {
       'pi.diagnostics': 'Diagnostics (self-check and probe feedback)',
       'overview.healthLoading': 'Reading account health…',
       'overview.healthNoChannel': 'Account health unavailable (no data channel) — open Cost & health for diagnostics',
+      'overview.healthDisabled': 'Health layer is off — account health is not used for routing; enable it in Cost & health.',
       'overview.healthLine': '{accounts} accounts · {cooling} cooling down — open account health',
       'overview.factLine': '{chains} chains · {accounts} accounts · {strategy}',
       'status.builtinDefault': 'built-in balanced default', 'status.autoDiscovery': 'auto-discovery',
@@ -3641,6 +3692,7 @@ const en = {
       'accounts.plainCount': '{n} account(s) in the live pool (DSH-configured routes + chain-derived accounts).',
       'accounts.countLoading': 'Reading the account pool…',
       'accounts.countEmpty': 'No API keys configured in DSH yet — add one in DSH settings first.',
+      'accounts.healthDisabled': 'Health layer is off — no account health is shown here; configured accounts are unaffected.',
       'chains.errNoModel': 'Model #{n} has no model selected — save cancelled.',
       'chains.errNoHop': 'Model #{n} has no step (provider / model) yet — save cancelled.',
       'chains.errEmptyHop': 'Model #{n} step {step} is missing a provider or model — save cancelled.',
@@ -3753,7 +3805,7 @@ const en = {
       'cost.col.tps': 'TPS',
       'cost.col.cost': 'Cost',
       'cost.col.status': 'Status',
-      'health.freeMeasured': 'Measured free',
+      'health.freeMeasured': 'Measured free', 'health.paidMeasured': 'Measured metered',
       'health.freeMeasuredPrice': 'Measured free (price list)',
       'health.freeMeasuredProbe': 'Measured free (probe)',
       'health.freeMeasuredBilling': 'Measured free (billing)',
@@ -3837,6 +3889,7 @@ const de = {
       'pi.diagnostics': 'Diagnose (Selbstprüfung und Proben-Feedback)',
       'overview.healthLoading': 'Kontozustand wird gelesen…',
       'overview.healthNoChannel': 'Kontozustand nicht verfügbar (kein Datenkanal) – öffnen Sie „Kosten & Zustand“ für Diagnose',
+      'overview.healthDisabled': 'Gesundheitsebene ist aus – Kontozustand wird nicht fürs Routing genutzt; in „Kosten & Zustand“ aktivierbar.',
       'overview.healthLine': '{accounts} Konten · {cooling} in Abkühlung – Kontozustand öffnen',
       'overview.factLine': '{chains} Ketten · {accounts} Konten · {strategy}',
       'status.builtinDefault': 'integrierter Ausgleichsstandard', 'status.autoDiscovery': 'automatische Erkennung',
@@ -3884,6 +3937,7 @@ const de = {
       'accounts.plainCount': '{n} Konto(s) im aktiven Pool (in DSH konfigurierte Routen + aus Ketten abgeleitete Konten).',
       'accounts.countLoading': 'Kontopool wird gelesen…',
       'accounts.countEmpty': 'Noch keine API-Keys in DSH konfiguriert – fügen Sie zuerst einen in den DSH-Einstellungen hinzu.',
+      'accounts.healthDisabled': 'Gesundheitsebene ist aus – hier wird kein Kontozustand angezeigt; konfigurierte Konten sind nicht betroffen.',
       'chains.errNoModel': 'Modell #{n} hat kein Modell ausgewählt – Speichern abgebrochen.',
       'chains.errNoHop': 'Modell #{n} hat noch keinen Schritt (Anbieter / Modell) – Speichern abgebrochen.',
       'chains.errEmptyHop': 'Schritt {step} von Modell #{n} fehlen Anbieter oder Modell – Speichern abgebrochen.',
@@ -4043,7 +4097,7 @@ const de = {
       'cost.col.tps': 'TPS',
       'cost.col.cost': 'Kosten',
       'cost.col.status': 'Status',
-      'health.freeMeasured': 'Gemessen kostenlos',
+      'health.freeMeasured': 'Gemessen kostenlos', 'health.paidMeasured': 'Gemessen: abgerechnet',
       'health.freeMeasuredPrice': 'Gemessen kostenlos (Preisliste)',
       'health.freeMeasuredProbe': 'Gemessen kostenlos (Sonde)',
       'health.freeMeasuredBilling': 'Gemessen kostenlos (Abrechnung)',
@@ -4127,6 +4181,7 @@ const es = {
       'pi.diagnostics': 'Diagnóstico (autocomprobación y resultados de sondeo)',
       'overview.healthLoading': 'Leyendo el estado de las cuentas…',
       'overview.healthNoChannel': 'Estado de cuentas no disponible (sin canal de datos): abre «Coste y estado» para diagnosticar',
+      'overview.healthDisabled': 'La capa de salud está desactivada: no se usa para el enrutado; actívala en «Coste y estado».',
       'overview.healthLine': '{accounts} cuentas · {cooling} en enfriamiento: abrir estado de cuentas',
       'overview.factLine': '{chains} cadenas · {accounts} cuentas · {strategy}',
       'status.builtinDefault': 'equilibrado integrado', 'status.autoDiscovery': 'detección automática',
@@ -4174,6 +4229,7 @@ const es = {
       'accounts.plainCount': '{n} cuenta(s) en el grupo activo (rutas configuradas en DSH + cuentas derivadas de cadenas).',
       'accounts.countLoading': 'Leyendo el grupo de cuentas…',
       'accounts.countEmpty': 'Aún no hay claves API en DSH: añade una primero en los ajustes de DSH.',
+      'accounts.healthDisabled': 'La capa de salud está desactivada: aquí no se muestra el estado; las cuentas configuradas no se ven afectadas.',
       'chains.errNoModel': 'El modelo n.º {n} no tiene modelo seleccionado: no se guardó.',
       'chains.errNoHop': 'El modelo n.º {n} aún no tiene ningún paso (proveedor / modelo): no se guardó.',
       'chains.errEmptyHop': 'Al modelo n.º {n} le falta proveedor o modelo en el paso {step}: no se guardó.',
@@ -4333,7 +4389,7 @@ const es = {
       'cost.col.tps': 'TPS',
       'cost.col.cost': 'Costo',
       'cost.col.status': 'Estado',
-      'health.freeMeasured': 'Gratis medido',
+      'health.freeMeasured': 'Gratis medido', 'health.paidMeasured': 'Medido: por uso',
       'health.freeMeasuredPrice': 'Gratis medido (lista de precios)',
       'health.freeMeasuredProbe': 'Gratis medido (sonda)',
       'health.freeMeasuredBilling': 'Gratis medido (facturación)',
@@ -4385,6 +4441,7 @@ const es = {
       'pi.diagnostics': 'Diagnostics (auto-vérification et retours des sondes)',
       'overview.healthLoading': 'Lecture de l’état des comptes…',
       'overview.healthNoChannel': 'État des comptes indisponible (aucun canal de données) — ouvrez « Coûts et santé » pour le diagnostic',
+      'overview.healthDisabled': 'La couche santé est désactivée — elle n’est pas utilisée pour le routage ; activez-la dans « Coûts et santé ».',
       'overview.healthLine': '{accounts} comptes · {cooling} en refroidissement — ouvrir l’état des comptes',
       'overview.factLine': '{chains} chaînes · {accounts} comptes · {strategy}',
       'status.builtinDefault': 'option équilibrée intégrée', 'status.autoDiscovery': 'détection automatique',
@@ -4426,6 +4483,7 @@ const es = {
       'accounts.plainCount': '{n} compte(s) dans le pool actif (routes configurées dans DSH + comptes dérivés des chaînes).',
       'accounts.countLoading': 'Lecture du pool de comptes…',
       'accounts.countEmpty': 'Aucune clé API configurée dans DSH — ajoutez-en d’abord une dans les paramètres DSH.',
+      'accounts.healthDisabled': 'La couche santé est désactivée — aucun état de compte affiché ici ; les comptes configurés ne sont pas affectés.',
       'chains.errNoModel': 'Le modèle n°{n} n’a pas de modèle sélectionné — enregistrement annulé.',
       'chains.errNoHop': 'Le modèle n°{n} n’a pas encore d’étape (fournisseur / modèle) — enregistrement annulé.',
       'chains.errEmptyHop': 'L’étape {step} du modèle n°{n} est incomplète (fournisseur ou modèle manquant) — enregistrement annulé.',
@@ -4538,7 +4596,7 @@ const es = {
       'cost.col.tps': 'TPS',
       'cost.col.cost': 'Coût',
       'cost.col.status': 'Statut',
-      'health.freeMeasured': 'Gratuit mesuré',
+      'health.freeMeasured': 'Gratuit mesuré', 'health.paidMeasured': 'Mesuré : facturé',
       'health.freeMeasuredPrice': 'Gratuit mesuré (tarif)',
       'health.freeMeasuredProbe': 'Gratuit mesuré (sonde)',
       'health.freeMeasuredBilling': 'Gratuit mesuré (facturation)',
@@ -4590,6 +4648,7 @@ const es = {
       'pi.diagnostics': 'Diagnóstico (autoverificação e retornos das sondas)',
       'overview.healthLoading': 'Lendo o estado das contas…',
       'overview.healthNoChannel': 'Estado das contas indisponível (sem canal de dados) — abra Custos e saúde para diagnosticar',
+      'overview.healthDisabled': 'A camada de saúde está desativada — não é usada no encaminhamento; ative-a em Custos e saúde.',
       'overview.healthLine': '{accounts} contas · {cooling} em resfriamento — abrir estado das contas',
       'overview.factLine': '{chains} cadeias · {accounts} contas · {strategy}',
       'status.builtinDefault': 'padrão equilibrado integrado', 'status.autoDiscovery': 'detecção automática',
@@ -4631,6 +4690,7 @@ const es = {
       'accounts.plainCount': '{n} conta(s) no pool ativo (rotas configuradas no DSH + contas derivadas das cadeias).',
       'accounts.countLoading': 'Lendo o pool de contas…',
       'accounts.countEmpty': 'Nenhuma chave de API configurada no DSH — adicione uma primeiro nas configurações do DSH.',
+      'accounts.healthDisabled': 'A camada de saúde está desativada — nenhum estado de conta é exibido aqui; as contas configuradas não são afetadas.',
       'chains.errNoModel': 'Modelo #{n} não tem modelo selecionado — salvamento cancelado.',
       'chains.errNoHop': 'Modelo #{n} ainda não tem etapa (provedor / modelo) — salvamento cancelado.',
       'chains.errEmptyHop': 'Etapa {step} do modelo #{n} está incompleta (falta provedor ou modelo) — salvamento cancelado.',
@@ -4743,7 +4803,7 @@ const es = {
       'cost.col.tps': 'TPS',
       'cost.col.cost': 'Custo',
       'cost.col.status': 'Status',
-      'health.freeMeasured': 'Gratuito medido',
+      'health.freeMeasured': 'Gratuito medido', 'health.paidMeasured': 'Medido: cobrado',
       'health.freeMeasuredPrice': 'Gratuito medido (tabela de preços)',
       'health.freeMeasuredProbe': 'Gratuito medido (sonda)',
       'health.freeMeasuredBilling': 'Gratuito medido (faturamento)',
@@ -4827,6 +4887,7 @@ const ru = {
       'pi.diagnostics': 'Диагностика (самопроверка и результаты зондирования)',
       'overview.healthLoading': 'Чтение состояния аккаунтов…',
       'overview.healthNoChannel': 'Состояние аккаунтов недоступно (нет канала данных) — откройте «Расходы и состояние» для диагностики',
+      'overview.healthDisabled': 'Слой здоровья отключён — он не используется при маршрутизации; включите его в «Расходы и состояние».',
       'overview.healthLine': '{accounts} аккаунтов · {cooling} на охлаждении — открыть состояние аккаунтов',
       'overview.factLine': '{chains} цепочек · {accounts} аккаунтов · {strategy}',
       'status.builtinDefault': 'встроенный сбалансированный режим', 'status.autoDiscovery': 'автообнаружение',
@@ -4874,6 +4935,7 @@ const ru = {
       'accounts.plainCount': '{n} аккаунтов в активном пуле (маршруты из DSH + аккаунты, производные от цепочек).',
       'accounts.countLoading': 'Чтение пула аккаунтов…',
       'accounts.countEmpty': 'В DSH ещё не настроены API-ключи — сначала добавьте один в настройках DSH.',
+      'accounts.healthDisabled': 'Слой здоровья отключён — состояние аккаунтов здесь не показывается; настроенные аккаунты не затронуты.',
       'chains.errNoModel': 'У модели №{n} не выбрана модель — сохранение отменено.',
       'chains.errNoHop': 'У модели №{n} нет ни одного шага (провайдер / модель) — сохранение отменено.',
       'chains.errEmptyHop': 'У модели №{n} шаг {step} не имеет провайдера или модели — сохранение отменено.',
@@ -5033,7 +5095,7 @@ const ru = {
       'cost.col.tps': 'TPS',
       'cost.col.cost': 'Стоимость',
       'cost.col.status': 'Статус',
-      'health.freeMeasured': 'Бесплатно (проверено)',
+      'health.freeMeasured': 'Бесплатно (проверено)', 'health.paidMeasured': 'Измерено: платно',
       'health.freeMeasuredPrice': 'Бесплатно (по прайс-листу)',
       'health.freeMeasuredProbe': 'Бесплатно (по зонду)',
       'health.freeMeasuredBilling': 'Бесплатно (по счёту)',

@@ -88,8 +88,9 @@ test('FX3-2: all three freeSignal call sites pass account multiplier and cost mo
 test('FX3-3: health panel consumes availProjection and renders a pricing column', () => {
   const signature = client.slice(client.indexOf('function AccountHealthPanel('), client.indexOf('function AccountHealthPanel(') + 120)
   assert.match(signature, /availProjection/, 'AccountHealthPanel must receive availProjection')
-  assert.match(panel, /strongestFreeTag\(availProjection,/,
-    'rows must derive freeSignal from the projection')
+  assert.match(panel, /accountHealthTag\(availProjection, row\)/,
+    'rows must derive the tag from the projection through the shared selector')
+  assert.match(panel, /routeHealthTag\(availProjection, row\)/)
   const billingHeaders = panel.match(/t\('health\.billing'\)/g) ?? []
   assert.ok(billingHeaders.length >= 2,
     'both account and route tables must have a translated pricing column header')
@@ -160,13 +161,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.22.7 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.22.8 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.22.7')
-  assert.match(client, /const PLUGIN_VERSION = '2\.22\.7'/)
+  assert.equal(pkg.version, '2.22.8')
+  assert.match(client, /const PLUGIN_VERSION = '2\.22\.8'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.22\.7$/m)
-  assert.ok(changelog.indexOf('## 2.22.7') < changelog.indexOf('## 2.22.6'))
+  assert.match(changelog, /^## 2\.22\.8$/m)
+  assert.ok(changelog.indexOf('## 2.22.8') < changelog.indexOf('## 2.22.7'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -296,16 +297,23 @@ test('P1-1: account ranking knobs are written nested and match the Host field na
   const declared = client.match(/RANKING_ACCOUNT_FIELDS = \[([^\]]+)\]/)
   assert.ok(declared, 'client must declare the nested ranking field list')
   const fields = declared[1].split(',').map(part => part.trim().replace(/^'|'$/g, '')).filter(Boolean)
-  assert.deepEqual(fields.slice().sort(),
-    ['costModel', 'priceTier', 'priority', 'quotaCost', 'speedTier', 'tier'])
+  const core = ['tier', 'speedTier', 'priceTier', 'costModel', 'quotaCost', 'priority']
+  const legacy = ['priceMultiplier', 'weight', 'priceOverrides']
+  assert.deepEqual(fields.slice().sort(), [...core, ...legacy].sort(),
+    'the deletion list covers the six knobs plus the old flat aliases')
+  assert.deepEqual(fields.filter(key => core.includes(key)).sort(), core.slice().sort())
 
   // Host normalizeAccountRanking owns exactly these names.
   const host = normalizeAccountRanking({
     tier: 'premium', speedTier: 'fast', priceTier: 'free',
     costModel: 'subscription', quotaCost: 0.35, priority: 2,
   })
-  for (const field of fields) {
+  for (const field of core) {
     assert.ok(Object.hasOwn(host, field), 'Host normalizeAccountRanking must own ' + field)
+  }
+  for (const field of legacy) {
+    assert.ok(!fields.includes(field) || Object.hasOwn(host, field),
+      'a kept legacy alias must still be Host-normalized: ' + field)
   }
 
   // Save writes the nested block and deletes the legacy flat copies.
@@ -314,8 +322,9 @@ test('P1-1: account ranking knobs are written nested and match the Host field na
   assert.match(accounts, /ranking\.costModel = str\(r\.costModel\)/)
   assert.match(accounts, /ranking\.quotaCost = Math\.min\(1, Math\.max\(0, Number\(r\.quotaCost\)\)\)/)
   assert.match(accounts, /row\.ranking = ranking/)
-  assert.doesNotMatch(accounts, /row\.(tier|speedTier|priceTier|costModel|quotaCost|priority)\s*=/,
-    'no ranking knob may be written at the account top level')
+  assert.doesNotMatch(accounts,
+    /row\.(tier|speedTier|priceTier|costModel|quotaCost|priority|priceMultiplier|weight|priceOverrides)\s*=/,
+    'no ranking knob (incl. legacy flat multiplier/weight/overrides) may be written at the account top level')
 
   // Read prefers nested and keeps the flat value only as a migration fallback.
   assert.match(accounts, /const nested = obj\(raw\.ranking\)/)
@@ -352,4 +361,103 @@ test('P1-2: chain outer keys are Host-valid virtual tiers, never real model ids'
     'a newly added group defaults to the smart tier')
   assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/,
     'an unconfigured Overview must say auto-discovery, not a bogus chain count')
+})
+
+test('P2-1: flat ranking residue, health-off empty state and the real dock slot', () => {
+  // priceMultiplier (and the never-Host-read flat weight/priceOverrides) must
+  // be in the save deletion list, and a legacy flat multiplier is still read.
+  const fields = client.match(/RANKING_ACCOUNT_FIELDS = \[([^\]]+)\]/)[1]
+  for (const key of ['priceMultiplier', 'weight', 'priceOverrides']) {
+    assert.ok(fields.includes(`'${key}'`), `save must delete the flat ${key} alias`)
+  }
+  assert.match(accounts, /Number\.isFinite\(raw\.priceMultiplier\) \? raw\.priceMultiplier : undefined/,
+    'a legacy flat priceMultiplier must still be displayed (migrated on save)')
+
+  // health enabled:false is a dedicated state, not the "0 accounts" empty UI.
+  assert.match(overview, /health\.enabled === false/, 'Overview must branch on enabled === false')
+  assert.match(overview, /t\('overview\.healthDisabled'\)/)
+  assert.match(accounts, /enabled: res\.value\?\.enabled !== false/,
+    'AccountsTab must record whether the health layer is enabled')
+  const countStart = client.indexOf('const accountCountLine =')
+  const countLine = client.slice(countStart, client.indexOf("return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },", countStart))
+  const disabledAt = countLine.indexOf('accountState.enabled === false')
+  const emptyAt = countLine.indexOf('accountState.count === 0')
+  assert.ok(disabledAt >= 0 && emptyAt > disabledAt,
+    'the health-off state must come BEFORE the count===0 empty state')
+  assert.match(countLine, /t\('accounts\.healthDisabled'\)/)
+
+  // The real cost-pill slot id is conversation.input.dock (legacy kept).
+  assert.match(client, /cfg\.position === 'conversation\.input\.dock' \|\| cfg\.position === 'input\.dock'/,
+    'the dock layout must key off the real slot id while accepting the legacy one')
+})
+
+test('P2-2: ru virtualModel.smart aligned and measured metered evidence reaches the table', () => {
+  const ru = JSON.parse(readFileSync(join(PKG, 'locale', 'ru.json'), 'utf8'))
+  assert.equal(ru.virtualModel.smart, 'Интеллектуальный',
+    'locale/ru.json must match the client inline label')
+  assert.match(client, /'virtualModel\.smart': 'Интеллектуальный'/,
+    'the client inline Russian label is the source of truth')
+
+  // Drive the REAL call-site helpers (projection -> tag selector -> freeTagText),
+  // not freeTagText in isolation: the previous test bypassed the selector and
+  // stayed green while the table still rendered "no data".
+  const bundle = [
+    'const arr = v => (Array.isArray(v) ? v : [])',
+    'const obj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {})',
+    'const str = v => (typeof v === "string" ? v : "")',
+    region('const freeTagOf = row => {'),
+    region('const tupleScope = (projection, id, provider) => {'),
+    region('const FREE_LEVEL_RANK = {'),
+    region('const tagEvidenceRank = tag => {'),
+    region('const bestTag = (projection, tuples) => {'),
+    region('const accountHealthTag = (projection, row) =>'),
+    region('const routeHealthTag = (projection, row) =>'),
+    region('const FREE_MEASURED_SOURCE_KEY = {'),
+    region('const freeTagText = (t, tag) => {'),
+  ].join('\n')
+  const api = vm.runInNewContext(bundle + '\n;({ accountHealthTag, routeHealthTag, freeTagText })')
+  const t = key => key
+
+  const projection = {
+    'm-paid': { freeSignal: { free: false, level: 'none', source: 'price' } },
+    'm-sentinel': { freeSignal: { free: false, level: 'none', source: 'none' } },
+    'm-ledger': { freeSignal: { free: true, level: 'measured', source: 'ledger' } },
+    'm-declared': { freeSignal: { free: true, level: 'declared' } },
+  }
+  // The two real call sites (account row and route row) must reach paidMeasured.
+  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-paid'] })),
+    'health.paidMeasured', 'account table: measured paid evidence must say "metered"')
+  assert.equal(api.freeTagText(t, api.routeHealthTag(projection, { provider: 'p', modelId: 'm-paid' })),
+    'health.paidMeasured', 'route table: measured paid evidence must say "metered"')
+
+  // Sentinel {source:'none'} is not evidence: selector returns null, not a tag.
+  assert.equal(api.accountHealthTag(projection, { provider: 'p', models: ['m-sentinel'] }), null,
+    'the unknown-row sentinel must not become a tag')
+  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-sentinel'] })),
+    'health.freeNone')
+  assert.equal(api.freeTagText(t, { free: false, level: 'none', source: 'none' }), 'health.freeNone')
+
+  // Free paths are unchanged.
+  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-ledger'] })),
+    'health.freeMeasuredLedger')
+  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-declared'] })),
+    'health.freeDeclared')
+  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-missing'] })),
+    'health.freeNone')
+
+  // Provider scoping survives the selector rewrite: another provider's paid tag
+  // must not leak into this tuple.
+  const scoped = {
+    m: {
+      freeSignal: { free: false, level: 'none', source: 'price' },
+      providers: { p1: { free: true, level: 'weak' } },
+    },
+  }
+  assert.equal(api.freeTagText(t, api.routeHealthTag(scoped, { provider: 'p1', modelId: 'm' })), 'health.freeWeak')
+  assert.equal(api.freeTagText(t, api.routeHealthTag(scoped, { provider: 'p2', modelId: 'm' })), 'health.freeNone')
+
+  // And the component's call sites actually use those helpers.
+  assert.match(panel, /const freeForAccount = row => accountHealthTag\(availProjection, row\)/)
+  assert.match(panel, /const freeForRoute = row => routeHealthTag\(availProjection, row\)/)
+  assert.match(panel, /freeTagText\(t,\s*freeForRoute\(row\)\)/)
 })
