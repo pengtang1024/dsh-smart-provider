@@ -39,7 +39,7 @@ const HOUR = 60 * 60 * 1000
 function ledgerRow({
   provider = 'route-a', model = 'model-x', cost = 0, failure = null,
   message = null, at = Date.now(), account = 'acct-1', priceKnown = false,
-  timeoutTruncated = false,
+  timeoutTruncated = false, requestId = null,
 } = {}) {
   const row = {
     timestamp: new Date(at).toISOString(),
@@ -56,6 +56,7 @@ function ledgerRow({
   }
   if (priceKnown !== null) row.price_known = priceKnown
   if (timeoutTruncated) row.timeout_truncated = true
+  if (requestId) row.request_id = requestId
   return JSON.stringify(row)
 }
 
@@ -457,6 +458,52 @@ test('health=false (all opt-out forms) never hydrates and never reads', async ()
     // A health object that is present but not enabled is treated the same way.
     const manual = await hydrateHealthEvidence({ health: { enabled: false }, dir })
     assert.equal(manual.hydrated, false)
+  })
+})
+
+test('cold-start replay drops request-level storm rows (same signature, 4 providers)', async () => {
+  await withTempDir(async dir => {
+    const now = Date.now()
+    const providers = ['p1', 'p2', 'p3', 'p4']
+    const storm = providers.map((provider, i) => ledgerRow({
+      provider,
+      model: 'model-shadow',
+      account: `acct-${provider}`,
+      failure: 'SERVER',
+      message: 'upstream 502 bad gateway',
+      at: now - 5_000 + i,
+      requestId: 'req-storm',
+    }))
+    const normal = ledgerRow({
+      provider: 'route-ok',
+      model: 'model-ok',
+      account: 'acct-ok',
+      failure: 'QUOTA',
+      message: 'insufficient balance',
+      at: now - 4_000,
+      requestId: 'req-normal',
+    })
+    const logs = []
+    await writeFile(join(dir, 'cost.jsonl'), [...storm, normal].join('\n') + '\n', 'utf8')
+
+    const health = buildHealthDeps({})
+    await hydrateHealthEvidence({ dir, health, info: text => logs.push(text) })
+
+    assert.ok(logs.some(line => line.includes('request-level-skipped=4')),
+      `the storm rows must be dropped before replay: ${logs.join(' | ')}`)
+    for (const provider of providers) {
+      assert.equal(health.availabilityRegistry[`${provider}::model-shadow`], undefined,
+        `${provider} storm route must not reach L1`)
+      assert.equal(getRecord(health.accountHealth, `acct-${provider}`), undefined,
+        `${provider} storm account must not reach L2`)
+    }
+    // The ordinary failure in another request still replays into both layers.
+    const route = health.availabilityRegistry['route-ok::model-ok']
+    assert.ok(route, 'the normal failure still reaches L1')
+    assert.equal(route.samples.failure, 1)
+    const account = getRecord(health.accountHealth, 'acct-ok')
+    assert.ok(account, 'the normal failure still reaches L2')
+    assert.equal(account.reason, 'QUOTA')
   })
 })
 

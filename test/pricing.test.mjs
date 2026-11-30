@@ -8,10 +8,12 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  existsSync, mkdirSync as mkDir, readFileSync, symlinkSync, writeFileSync, mkdtempSync, rmSync,
+  existsSync, mkdirSync as mkDir, readFileSync, readdirSync, symlinkSync, writeFileSync,
+  mkdtempSync, rmSync,
 } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
 
 const HERE = new URL('.', import.meta.url).pathname
 const EXAMPLE_PATH = join(HERE, '..', 'lib', 'pricing.example.json')
@@ -210,32 +212,114 @@ const PKG_ROOT = join(HERE, '..')
  */
 function findYamlPackage() {
   const candidates = []
-  const exe = process.env.DSH_NODE_EXECUTABLE
-  if (exe) candidates.push(join(dirname(exe), 'resources', 'app.asar.unpacked', 'node_modules', 'yaml'))
+  // 1) DSH install root derived from the running executable (Linux + macOS
+  //    layouts). This is the canonical anchor: it ships the yaml dependency and
+  //    works under an empty HOME as long as the DSH install is present.
+  const exes = [process.execPath, process.env.DSH_NODE_EXECUTABLE]
+    .filter(raw => typeof raw === 'string' && raw !== '')
+  const appRoots = new Set()
+  for (const exe of exes) {
+    const binDir = dirname(exe)
+    appRoots.add(binDir)
+    appRoots.add(dirname(binDir))
+  }
+  for (const root of appRoots) {
+    candidates.push(join(root, 'resources', 'app.asar.unpacked', 'node_modules', 'yaml'))
+    candidates.push(join(root, 'resources', 'app.asar', 'node_modules', 'yaml'))
+    candidates.push(join(root, 'Resources', 'app.asar.unpacked', 'node_modules', 'yaml'))
+    candidates.push(join(root, 'Resources', 'app.asar', 'node_modules', 'yaml'))
+    candidates.push(join(root, 'node_modules', 'yaml'))
+  }
+  // 2) Known install roots (last resort for non-standard launch commands).
   candidates.push('/opt/DSH NEXT/resources/app.asar.unpacked/node_modules/yaml')
+  candidates.push('/opt/DSH NEXT/resources/app.asar/node_modules/yaml')
   candidates.push('/usr/lib/dsh-next/resources/app.asar.unpacked/node_modules/yaml')
+  candidates.push('/usr/lib/dsh-next/resources/app.asar/node_modules/yaml')
+  // 3) The current profile is a convenience for a plain-Node run; never a
+  //    passwd-home lookup (that made the empty-HOME gate machine-dependent).
   if (process.env.HOME) candidates.push(join(process.env.HOME, '.dsh', 'profiles', 'desktop', 'node_modules', 'yaml'))
-  // Empty-HOME gate: $HOME is a throwaway dir but the passwd entry still points
-  // at the real install profile that ships the `yaml` toolchain package.
-  try {
-    const realHome = userInfo().homedir
-    if (realHome) candidates.push(join(realHome, '.dsh', 'profiles', 'desktop', 'node_modules', 'yaml'))
-  } catch { /* no passwd entry: the env candidates are all we have */ }
   return candidates.find(candidate => existsSync(join(candidate, 'package.json')))
 }
 
 const YAML_PKG = findYamlPackage()
+// When the install ships no discoverable yaml, the gen cases are honestly
+// skipped instead of hitting an unrelated machine's profile.
 const FIXTURE_DSH_HOME = mkdtempSync(join(tmpdir(), 'gen-dsh-home-'))
 const FIXTURE_PROFILE = join(FIXTURE_DSH_HOME, 'profiles', 'desktop')
 mkDir(join(FIXTURE_PROFILE, 'node_modules'), { recursive: true })
 writeFileSync(join(FIXTURE_PROFILE, 'package.json'),
   '{"name":"dsh-smart-provider-test-fixture","private":true}\n', 'utf8')
-if (YAML_PKG) {
-  try {
-    symlinkSync(YAML_PKG, join(FIXTURE_PROFILE, 'node_modules', 'yaml'), 'dir')
-  } catch { /* existing symlink is fine */ }
+/** Copy a directory tree with plain fs reads — the asar virtual FS supports
+ *  readdirSync/readFileSync but NOT symlinked directories (createRequire would
+ *  fail with MODULE_NOT_FOUND), so an install inside app.asar must be copied. */
+function copyTree(src, dst) {
+  mkDir(dst, { recursive: true })
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const from = join(src, entry.name)
+    const to = join(dst, entry.name)
+    if (entry.isDirectory()) copyTree(from, to)
+    else writeFileSync(to, readFileSync(from))
+  }
 }
+
+/** Install (or re-install) the yaml package into the fixture profile. */
+function installFixtureYaml() {
+  const dest = join(FIXTURE_PROFILE, 'node_modules', 'yaml')
+  if (YAML_PKG.includes('.asar')) copyTree(YAML_PKG, dest)
+  else symlinkSync(YAML_PKG, dest, 'dir')
+}
+
+// A fresh anchor filename per retry: Node caches FAILED resolution lookups per
+// parent path, so re-probing through the same package.json after installing
+// would keep answering "not found". The anchor is only a resolution base.
+let yamlAnchorSeq = 0
+let yamlAnchor = join(FIXTURE_PROFILE, 'package.json')
+
+function yamlLoads(anchor = yamlAnchor) {
+  try {
+    createRequire(anchor)('yaml')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Make sure the fixture can actually `require('yaml')`. A copy out of app.asar
+ * is validated, not assumed: if it is missing or broken it is rebuilt once.
+ */
+function ensureFixtureYaml() {
+  if (yamlLoads()) return true
+  if (!YAML_PKG) return false
+  const dest = join(FIXTURE_PROFILE, 'node_modules', 'yaml')
+  try { rmSync(dest, { recursive: true, force: true }) } catch { /* best effort */ }
+  try {
+    installFixtureYaml()
+    yamlAnchorSeq += 1
+    yamlAnchor = join(FIXTURE_PROFILE, `package-retry-${yamlAnchorSeq}.json`)
+    writeFileSync(yamlAnchor, '{"name":"dsh-yaml-anchor","private":true}\n', 'utf8')
+    return yamlLoads()
+  } catch {
+    return false
+  }
+}
+
+// Install BEFORE any require probe: a probed-and-missing package would poison
+// the resolution cache for the fixture parent path.
+try { if (YAML_PKG) installFixtureYaml() } catch { /* genTest skips below */ }
 after(() => rmSync(FIXTURE_DSH_HOME, { recursive: true, force: true }))
+
+// When the install ships no discoverable yaml (or the asar copy cannot be
+// loaded), the gen cases are honestly skipped instead of relying on a
+// machine's profile; the check runs per test so a transient failure skips too.
+const genTest = (name, fn) => test(name, context => {
+  if (!ensureFixtureYaml()) {
+    context.skip('yaml package not available')
+    return
+  }
+  return fn(context)
+})
+
 
 // ---------------------------------------------------------------------------
 // task-40: buildPricing() must not synthesize a zero-price row for a route
@@ -321,7 +405,7 @@ function runGen(home) {
   })
 }
 
-test('C3-5a: gen with anchor-bearing cordis keeps original behavior (exit 0, no degrade warns)', () => {
+genTest('C3-5a: gen with anchor-bearing cordis keeps original behavior (exit 0, no degrade warns)', () => {
   const home = makeCordisHome(true)
   try {
     const r1 = runGen(home)
@@ -338,7 +422,7 @@ test('C3-5a: gen with anchor-bearing cordis keeps original behavior (exit 0, no 
   }
 })
 
-test('C3-5b: gen with anchor-less app-managed cordis degrades honestly (exit 0 + visible warns)', () => {
+genTest('C3-5b: gen with anchor-less app-managed cordis degrades honestly (exit 0 + visible warns)', () => {
   const home = makeCordisHome(false)
   try {
     const r = runGen(home)

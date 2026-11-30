@@ -32,6 +32,7 @@ import { observedOutcomes, normalizeRankingConfig, dropRequestLevelFailures } fr
 import { SmartAdapter, sanitizeFailureMessage } from '../lib/adapter.js'
 import { CostMeter } from '../lib/cost-meter.js'
 import { implicitAccountId } from '../lib/account-pool.js'
+import { buildHealthDeps } from '../lib/health-setup.js'
 
 // `process.versions.electron` is the only reliable signal: ELECTRON_RUN_AS_NODE
 // may be exported in a plain Node shell too, so it cannot distinguish.
@@ -791,6 +792,44 @@ test('early stop and ledger drop share one bounded signature (long messages too)
   }))
   assert.equal(dropRequestLevelFailures(splitRows).length, 6,
     'two signatures on three providers each are not request-level')
+})
+
+test('request-level failures stop at the 4th provider for health/cooldown writes', adapterOnly, async () => {
+  // Six providers, one identical 400-char message: the first three failures
+  // cannot be classified as request-level yet (bounded health evidence), the
+  // 4th reaches the early-stop threshold and must NOT write health/cooldown.
+  const long = 'r'.repeat(400)
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER'],
+    fallbackMessages: Array.from({ length: 6 }, () => long),
+    health: buildHealthDeps({}),
+  })
+  await collect(adapter)
+
+  const attempts = runtime.calls.slice(1)
+  assert.equal(attempts.length, 4, 'early stop still fires on the 4th provider')
+  assert.ok(warnings.some(w => w.includes('fallback stopped early')),
+    'the request-level early stop is still logged')
+
+  const hopOf = call => {
+    const [provider, model] = call.split('/')
+    return { provider, model }
+  }
+  for (const call of attempts.slice(0, 3)) {
+    const { provider, model } = hopOf(call)
+    assert.ok(adapter.cooldowns.has(implicitAccountId(provider, model)),
+      `first 3 providers still cool (${provider}/${model})`)
+    const record = adapter.availabilityRegistry[`${provider}::${model}`]
+    assert.ok(record, `first 3 providers still write L1 health (${provider}/${model})`)
+    assert.equal(record.samples.failure, 1)
+  }
+
+  const fourth = hopOf(attempts[3])
+  assert.equal(adapter.cooldowns.has(implicitAccountId(fourth.provider, fourth.model)), false,
+    'the 4th (request-level) provider must not be cooled')
+  assert.equal(adapter.availabilityRegistry[`${fourth.provider}::${fourth.model}`], undefined,
+    'the 4th (request-level) provider must not get an L1 health record')
 })
 
 test('provider rotation runs per layer: a paid route never precedes a free route', adapterOnly, async () => {
