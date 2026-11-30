@@ -34,6 +34,16 @@ const hasDshRuntime = !!process.versions.electron
 const electronOnly = hasDshRuntime ? {} : { skip: 'needs Electron runtime (DSH app.asar) to import index.js' }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
+/**
+ * The ledger is now loaded with a STREAMING async read, so an activation can
+ * finish before the evidence injection. Settle the event loop for a bounded
+ * number of ticks (tiny temp ledgers finish in one or two) instead of relying
+ * on an exact flush count.
+ */
+async function settle(ticks = 50) {
+  for (let i = 0; i < ticks; i++) await flush()
+}
+
 /** Minimal cordis-shaped ctx; captures every adapter.reconfigure() argument. */
 function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   const handlers = new Map()
@@ -117,7 +127,7 @@ test('cold-start ledger reliability is injected and demotes the scored account',
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await flush(); await flush()
+    await settle()
 
     assert.equal(reconfigureCalls.length, 1, 'ledger injection reconfigures exactly once')
     const { ranking } = reconfigureCalls[0]
@@ -161,7 +171,7 @@ test('volatile ranking edit preserves the injected reliabilityEvidence', electro
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
     apply(ctx, config)
-    await flush(); await flush(); await flush()
+    await settle()
 
     const before = reconfigureCalls.at(-1)
     assert.deepEqual(before.ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
@@ -193,7 +203,7 @@ test('explicit user tokenMix coexists with the injected reliabilityEvidence', el
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { tokenMix: { input: 10, output: 1, cacheRead: 5 } },
     })
-    await flush(); await flush()
+    await settle()
 
     assert.equal(reconfigureCalls.length, 1,
       'an explicit tokenMix blocks only mix injection, not reliability injection')
@@ -218,7 +228,7 @@ test('default cold start: last reconfigure keeps tier chains + reliabilityEviden
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
     apply(ctx, { health: false, costDir: dir }) // no explicit chains / ranking
-    await flush(); await flush(); await flush()
+    await settle()
 
     assert.ok(reconfigureCalls.length >= 1)
     const last = reconfigureCalls.at(-1)
@@ -253,7 +263,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { get: () => rankingHolder.value },
     })
-    await flush(); await flush()
+    await settle()
     const injected = noUser.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(injected?.speedSlaEvidence, expected,
       'cold-start calibration must reach ranking.speedSlaEvidence')
@@ -276,7 +286,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { strategy: 'balanced', speedSla: { fastMs: 5000, normalMs: 7000, extremeMs: 10000 } },
     })
-    await flush(); await flush()
+    await settle()
     const userRanking = validUser.reconfigureCalls.at(-1)?.ranking
     assert.equal(userRanking?.speedSlaEvidence, undefined,
       'a valid explicit SLA suppresses the evidence injection')
@@ -293,7 +303,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { strategy: 'balanced', speedSla: { fastMs: 3000 } },
     })
-    await flush(); await flush()
+    await settle()
     const fallbackRanking = invalidUser.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(fallbackRanking?.speedSlaEvidence, expected,
       'an invalid explicit SLA must not suppress the ledger calibration')
@@ -313,7 +323,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { strategy: 'balanced', speedSla: {} },
     })
-    await flush(); await flush()
+    await settle()
     const emptyRanking = emptyUser.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(emptyRanking?.speedSlaEvidence, expected,
       'an empty user SLA must not suppress the ledger calibration')
@@ -352,7 +362,7 @@ test('evidence window: configurable days gate reliability/speed, and window=0 st
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { evidenceWindowDays: 1 },
     })
-    await flush(); await flush()
+    await settle()
     const tight = one.reconfigureCalls.at(-1)?.ranking
     assert.equal(tight.reliabilityEvidence['acc-old'], undefined,
       'a 1-day window must exclude rows from 2 days ago')
@@ -371,7 +381,7 @@ test('evidence window: configurable days gate reliability/speed, and window=0 st
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await flush(); await flush()
+    await settle()
     const wide = dflt.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(wide.reliabilityEvidence['acc-old'], { failRate: 0, slowRate: 0, samples: 20 },
       'the default 3-day window includes the older batch')
@@ -402,7 +412,7 @@ test('D3 cache-share evidence is injected per account from the ledger', electron
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await flush(); await flush()
+    await settle()
 
     const ranking = reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(ranking?.cacheShareEvidence?.['acc-cache'], { share: 0.75, samples: 20 },

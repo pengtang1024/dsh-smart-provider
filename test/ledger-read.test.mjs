@@ -1,0 +1,163 @@
+/**
+ * Ledger read/write hygiene (task-51).
+ *
+ *  - readLedgerRows(): bounded STREAMING scan — full file, capped tail with a
+ *    half first line, malformed lines, missing/empty file;
+ *  - CostMeter.closeSync(): synchronous dispose drain — queued rows land on
+ *    disk, the flush timer is cleared, later records are ignored.
+ *
+ * Pure Node; every ledger lives in a throwaway temp dir.
+ *
+ *   node --test test/ledger-read.test.mjs
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { readLedgerRows, LEDGER_READ_CAP_BYTES, CostMeter } from '../lib/cost-meter.js'
+
+async function withDir(run) {
+  const dir = mkdtempSync(join(tmpdir(), 'ledger-read-'))
+  try {
+    return await run(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const line = value => JSON.stringify(value)
+const ledger = rows => rows.map(line).join('\n') + '\n'
+
+test('readLedgerRows reads the whole ledger when it fits the cap', async () => {
+  await withDir(async dir => {
+    const rows = [{ seq: 1 }, { seq: 2 }, { seq: 3 }]
+    const text = ledger(rows)
+    writeFileSync(join(dir, 'cost.jsonl'), text)
+    const out = await readLedgerRows(dir)
+    assert.deepEqual(out.rows, rows)
+    assert.equal(out.truncated, false)
+    assert.equal(out.bytesRead, Buffer.byteLength(text))
+    assert.equal(LEDGER_READ_CAP_BYTES, 256 * 1024 * 1024)
+  })
+})
+
+test('a capped read starts from the tail and drops the half first line', async () => {
+  await withDir(async dir => {
+    const head = line({ seq: 'old-1' }) + '\n' + line({ seq: 'old-2' }) + '\n'
+    const tail = line({ seq: 'tail' }) + '\n'
+    writeFileSync(join(dir, 'cost.jsonl'), head + tail)
+    // Start 5 bytes inside the second old line: the first emitted line is a
+    // partial line and must be discarded.
+    const maxBytes = Buffer.byteLength(tail) + 5
+    const out = await readLedgerRows(dir, { maxBytes })
+    assert.equal(out.truncated, true)
+    assert.deepEqual(out.rows, [{ seq: 'tail' }], 'the partial first line is discarded')
+    assert.equal(out.bytesRead, maxBytes)
+  })
+})
+
+test('a capped read discards the first line even at an exact line boundary', async () => {
+  await withDir(async dir => {
+    const head = line({ seq: 'head' }) + '\n'
+    const tail = line({ seq: 'tail' }) + '\n'
+    writeFileSync(join(dir, 'cost.jsonl'), head + tail)
+    const out = await readLedgerRows(dir, { maxBytes: Buffer.byteLength(tail) })
+    assert.equal(out.truncated, true)
+    assert.deepEqual(out.rows, [], 'start>0 drops the first line conservatively, even at a boundary')
+  })
+})
+
+test('malformed lines are skipped and valid neighbours survive', async () => {
+  await withDir(async dir => {
+    writeFileSync(join(dir, 'cost.jsonl'),
+      line({ seq: 1 }) + '\n{not json}\n' + line({ seq: 2 }) + '\n')
+    const out = await readLedgerRows(dir)
+    assert.deepEqual(out.rows, [{ seq: 1 }, { seq: 2 }])
+    assert.equal(out.truncated, false)
+  })
+})
+
+test('missing and empty ledgers are a normal cold start', async () => {
+  await withDir(async dir => {
+    assert.deepEqual(await readLedgerRows(dir), { rows: [], truncated: false, bytesRead: 0 })
+    writeFileSync(join(dir, 'cost.jsonl'), '')
+    assert.deepEqual(await readLedgerRows(dir), { rows: [], truncated: false, bytesRead: 0 })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Forced ASYNC path (smallSyncBytes: 0): the production 70 MB ledger takes
+// this path (start=0 / truncated=false), but CI must not build a 4 MB fixture.
+// ---------------------------------------------------------------------------
+
+test('async path reads a whole ledger (start=0, no truncation)', async () => {
+  await withDir(async dir => {
+    const rows = [{ seq: 1 }, { seq: 2 }, { seq: 3 }]
+    const text = ledger(rows)
+    writeFileSync(join(dir, 'cost.jsonl'), text)
+    const out = await readLedgerRows(dir, { smallSyncBytes: 0 })
+    assert.deepEqual(out.rows, rows)
+    assert.equal(out.truncated, false)
+    assert.equal(out.bytesRead, Buffer.byteLength(text))
+  })
+})
+
+test('async path skips malformed lines and keeps valid neighbours', async () => {
+  await withDir(async dir => {
+    writeFileSync(join(dir, 'cost.jsonl'),
+      line({ seq: 1 }) + '\n{not json}\n' + line({ seq: 2 }) + '\nnot json at all\n')
+    const out = await readLedgerRows(dir, { smallSyncBytes: 0 })
+    assert.deepEqual(out.rows, [{ seq: 1 }, { seq: 2 }])
+    assert.equal(out.truncated, false)
+  })
+})
+
+test('async path decodes multi-byte UTF-8 lines correctly', async () => {
+  await withDir(async dir => {
+    const rows = [
+      { account_id: '路由-甲', failure_message: '上游错误：超时' },
+      { account_id: 'emoji-🚀', failure_message: 'ok ✅' },
+    ]
+    const text = ledger(rows)
+    writeFileSync(join(dir, 'cost.jsonl'), text)
+    const out = await readLedgerRows(dir, { smallSyncBytes: 0 })
+    assert.deepEqual(out.rows, rows)
+    assert.equal(out.bytesRead, Buffer.byteLength(text))
+  })
+})
+
+test('async path handles missing and empty ledgers', async () => {
+  await withDir(async dir => {
+    assert.deepEqual(await readLedgerRows(dir, { smallSyncBytes: 0 }),
+      { rows: [], truncated: false, bytesRead: 0 })
+    writeFileSync(join(dir, 'cost.jsonl'), '')
+    assert.deepEqual(await readLedgerRows(dir, { smallSyncBytes: 0 }),
+      { rows: [], truncated: false, bytesRead: 0 })
+  })
+})
+
+test('CostMeter.closeSync flushes the queued batch and ignores later records', async () => {
+  await withDir(async dir => {
+    const meter = new CostMeter({ dir, batchSize: 1000, flushIntervalMs: 60_000 })
+    const row = seq => ({
+      outerModel: 'auto', actualProvider: 'p', actualModel: 'm',
+      accountId: 'a', usage: {}, hopIndex: 0, requestId: `r-${seq}`,
+    })
+    meter.record(row(1))
+    meter.record(row(2))
+    meter.record(row(3))
+    assert.ok(meter.timer, 'a flush timer is pending before the synchronous close')
+    meter.closeSync()
+    assert.equal(meter.timer, undefined, 'closeSync clears the flush timer')
+    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map(text => JSON.parse(text))
+    assert.equal(rows.length, 3, 'every queued row is written')
+    assert.equal(rows[1].request_id, 'r-2')
+    meter.record(row(4)) // closed -> ignored
+    meter.closeSync() // empty queue -> no throw
+    const after = readFileSync(join(dir, 'cost.jsonl'), 'utf8').split('\n').filter(Boolean)
+    assert.equal(after.length, 3, 'records after closeSync are ignored')
+  })
+})

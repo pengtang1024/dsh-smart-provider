@@ -18,7 +18,7 @@ import { SmartAdapter } from './lib/adapter.js'
 import { discoverAutoChain, deriveTierChains, migrateChainKeys } from './lib/chains.js'
 import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
 import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
-import { CostMeter } from './lib/cost-meter.js'
+import { CostMeter, readLedgerRows, LEDGER_READ_CAP_BYTES } from './lib/cost-meter.js'
 import { buildHealthDeps } from './lib/health-setup.js' // L7: three-layer health power-on (default-on, opt-out)
 import { hydrateHealthEvidence } from './lib/health-persistence.js' // task-6: cold-start replay of persisted health evidence
 import { createProbe } from './lib/probe.js' // task-107: minimal real probe replaces name guessing
@@ -161,7 +161,7 @@ export function apply(ctx, config = Config({})) {
       dir: cost.dir,
       batchSize: cost.batchSize,
       flushIntervalMs: cost.flushIntervalMs,
-      onError: error => ctx.logger?.warn?.('smart: cost write failed: %o', error),
+      onError: error => ctx.logger?.warn?.('dsh-smart-provider: cost write failed: %o', error),
     })
     if (!cost.enabled) next.record = () => {}
     return next
@@ -496,114 +496,126 @@ export function apply(ctx, config = Config({})) {
     const raw = unwrap(config.ranking)
     return !!(raw && typeof raw === 'object' && raw.speed && typeof raw.speed === 'object')
   }
-  const readLedgerRows = () => {
-    if (!dir) return []
-    try {
-      return readFileSync(join(dir, 'cost.jsonl'), 'utf8')
-        .split('\n').filter(Boolean)
-        .map(line => { try { return JSON.parse(line) } catch { return null } })
-        .filter(Boolean)
-    } catch { return [] } // no ledger yet -> no evidence, keep DEFAULT_TOKEN_MIX
-  }
   let ledgerEvidenceInjected = false
   ctx.effect(() => {
     if (ledgerEvidenceInjected) return () => {}
     ledgerEvidenceInjected = true
-    try {
-      // D1/D2 + task-13: read the ledger ONCE and derive all signals from the
-      // SAME rows. Each signal is independent: an explicit user config for one
-      // (tokenMix / speed) blocks only that injection, never the others.
-      const rows = readLedgerRows()
-      // RECENCY: outcome history, reliability, speed and the speed SLA answer
-      // "how is this route doing NOW", so they must not be held hostage by
-      // week-old rows (one route's 87 successes ended 6 days ago and still led
-      // the paid group). The window is configurable in DAYS; token mix remains
-      // an aggregate over the full ledger.
-      const windowDays = resolveEvidenceWindowDays(unwrap(config.ranking)?.evidenceWindowDays)
-      const recentRows = filterRecentRows(rows, { maxAgeMs: windowDays * 86_400_000 })
-      // Request-level failures (the same signature on >=4 providers inside ONE
-      // request) are not per-route evidence: drop them before reliability /
-      // outcome aggregation. Historical rows have unique request ids, so this
-      // is a no-op on old ledgers.
-      const evidenceRows = dropRequestLevelFailures(recentRows)
-      const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
-      // window: 0 -> every recent row. The old per-call last-200 slice could be
-      // filled by one historical storm (185 one-row accounts), leaving the main
-      // route below minSamples and silently nulling this evidence.
-      const rel = observedReliability(evidenceRows, { window: 0 })
-      // HONESTY: ~99.98% of the ledger's effective speed samples belong to a
-      // single account (hop:x-opencode-free/hy4-flash-free). This evidence is
-      // an observation, NOT a global provider-speed capability claim.
-      const speed = hasExplicitSpeed() ? null : observedSpeed(evidenceRows, { window: 0 })
-      // Speed SLA: calibrate the ttft bands to THIS workload's quantiles. A
-      // VALID user-configured SLA always wins. An object with usable fields but
-      // invalid band ordering is reported and ignored so it can never silently
-      // suppress the calibration; an empty/all-invalid-type object is simply
-      // "not configured" and stays silent.
-      // LOAD-LEVEL evidence, not a provider capability claim (see ranking.js).
-      const userSla = speedSlaConfig()
-      if (userSla.present && !userSla.explicit) {
-        ctx.logger?.warn?.(
-          'dsh-smart-provider: ignoring invalid ranking.speedSla %o (need finite positive thresholds with fastMs < normalMs < extremeMs and fastTps > normalTps > 0); falling back to ledger-calibrated or default speed thresholds',
-          userSla.raw,
-        )
-      }
-      const sla = userSla.explicit ? null : observedSpeedSla(evidenceRows)
-      // Diagnostics only (never routing/scoring): tell "no ledger yet" (normal,
-      // silent) apart from "the recent window has too few usable ttft samples",
-      // which is why the SLA silently stays at the default bands.
-      // 200 mirrors observedSpeedSla's default minSamples; its signature and
-      // behaviour stay untouched.
-      if (!userSla.explicit && sla === null && recentRows.length > 0) {
-        const usableTtft = recentRows.reduce((count, row) => {
-          if (!row || typeof row !== 'object') return count
-          const code = row.failure_code
-          if (code != null && code !== '') return count // failures are never speed evidence
-          const ttft = Number(row.ttft_ms)
-          return Number.isFinite(ttft) && ttft > 0 ? count + 1 : count
-        }, 0)
+    // The ledger is read ONCE at activation, OFF the activation path: a 70MB+
+    // file must not block the host for hundreds of milliseconds. `cancelled`
+    // stops a late injection after dispose (hot reload while parsing).
+    let cancelled = false
+    void (async () => {
+      try {
+        // D1/D2 + task-13: read the ledger ONCE and derive all signals from the
+        // SAME rows. Each signal is independent: an explicit user config for one
+        // (tokenMix / speed) blocks only that injection, never the others.
+        const { rows, truncated, bytesRead } = dir
+          ? await readLedgerRows(dir)
+          : { rows: [], truncated: false, bytesRead: 0 }
+        if (cancelled) return
+        if (truncated) {
+          ctx.logger?.warn?.(
+            'dsh-smart-provider: ledger is larger than the %d-byte read cap; only the last %d bytes were read (older evidence is ignored)',
+            LEDGER_READ_CAP_BYTES, bytesRead,
+          )
+        }
+        ctx.logger?.info?.('dsh-smart-provider: ledger read rows=%d bytes=%d truncated=%s',
+          rows.length, bytesRead, truncated)
+        // RECENCY: outcome history, reliability, speed and the speed SLA answer
+        // "how is this route doing NOW", so they must not be held hostage by
+        // week-old rows (one route's 87 successes ended 6 days ago and still led
+        // the paid group). The window is configurable in DAYS; token mix remains
+        // an aggregate over the full ledger.
+        const windowDays = resolveEvidenceWindowDays(unwrap(config.ranking)?.evidenceWindowDays)
+        const recentRows = filterRecentRows(rows, { maxAgeMs: windowDays * 86_400_000 })
+        // Request-level failures (the same signature on >=4 providers inside ONE
+        // request) are not per-route evidence: drop them before reliability /
+        // outcome aggregation. Historical rows have unique request ids, so this
+        // is a no-op on old ledgers.
+        const evidenceRows = dropRequestLevelFailures(recentRows)
+        const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
+        // window: 0 -> every recent row. The old per-call last-200 slice could be
+        // filled by one historical storm (185 one-row accounts), leaving the main
+        // route below minSamples and silently nulling this evidence.
+        const rel = observedReliability(evidenceRows, { window: 0 })
+        // HONESTY: ~99.98% of the ledger's effective speed samples belong to a
+        // single account (hop:x-opencode-free/hy4-flash-free). This evidence is
+        // an observation, NOT a global provider-speed capability claim.
+        const speed = hasExplicitSpeed() ? null : observedSpeed(evidenceRows, { window: 0 })
+        // Speed SLA: calibrate the ttft bands to THIS workload's quantiles. A
+        // VALID user-configured SLA always wins. An object with usable fields but
+        // invalid band ordering is reported and ignored so it can never silently
+        // suppress the calibration; an empty/all-invalid-type object is simply
+        // "not configured" and stays silent.
+        // LOAD-LEVEL evidence, not a provider capability claim (see ranking.js).
+        const userSla = speedSlaConfig()
+        if (userSla.present && !userSla.explicit) {
+          ctx.logger?.warn?.(
+            'dsh-smart-provider: ignoring invalid ranking.speedSla %o (need finite positive thresholds with fastMs < normalMs < extremeMs and fastTps > normalTps > 0); falling back to ledger-calibrated or default speed thresholds',
+            userSla.raw,
+          )
+        }
+        const sla = userSla.explicit ? null : observedSpeedSla(evidenceRows)
+        // Diagnostics only (never routing/scoring): tell "no ledger yet" (normal,
+        // silent) apart from "the recent window has too few usable ttft samples",
+        // which is why the SLA silently stays at the default bands.
+        // 200 mirrors observedSpeedSla's default minSamples; its signature and
+        // behaviour stay untouched.
+        if (!userSla.explicit && sla === null && recentRows.length > 0) {
+          const usableTtft = recentRows.reduce((count, row) => {
+            if (!row || typeof row !== 'object') return count
+            const code = row.failure_code
+            if (code != null && code !== '') return count // failures are never speed evidence
+            const ttft = Number(row.ttft_ms)
+            return Number.isFinite(ttft) && ttft > 0 ? count + 1 : count
+          }, 0)
+          ctx.logger?.info?.(
+            'dsh-smart-provider: speed SLA keeps the default bands: %d usable ttft sample(s) in the recent window (%d row(s)) is below the 200-sample minimum',
+            usableTtft, recentRows.length,
+          )
+        }
+        // Fallback history: which discovered routes have succeeded RECENTLY. Only
+        // orders the last-resort round; it never feeds the score.
+        const outcomes = observedOutcomes(evidenceRows)
+        // D3: cache friendliness. Per-account cache-read share lets the typical-
+        // cost estimate price prompt tokens at the route's real hit rate.
+        const cacheShare = observedCacheShare(evidenceRows)
+        const cacheShareAccounts = Object.keys(cacheShare).length
+        // Nothing to inject: skip the pointless reconfigure. The sync-era
+        // `return () => {}` cleanup was ignored inside this async IIFE.
+        if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0) return
+        let next = lateRanking
+        if (mix) {
+          // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
+          // injection so normalizeRankingConfig folds effectiveMix into tokenMix
+          // (otherwise the default tokenMix would suppress the observed mix).
+          const { tokenMix: _defaultMix, ...rankingWithoutTokenMix } = next
+          next = { ...rankingWithoutTokenMix, effectiveMix: mix }
+        }
+        if (rel) next = { ...next, reliabilityEvidence: rel }
+        if (speed) next = { ...next, speedEvidence: speed }
+        if (sla) next = { ...next, speedSlaEvidence: sla }
+        if (outcomes) next = { ...next, outcomeEvidence: outcomes }
+        if (cacheShareAccounts > 0) next = { ...next, cacheShareEvidence: cacheShare }
+        lateRanking = next
+        commitLateState()
+        const injected = [
+          mix && 'token mix', rel && 'reliability evidence',
+          speed && 'speed evidence', sla && 'speed SLA',
+          outcomes && 'outcome evidence', cacheShareAccounts > 0 && 'cache-share evidence',
+        ].filter(Boolean).join(' + ')
         ctx.logger?.info?.(
-          'dsh-smart-provider: speed SLA keeps the default bands: %d usable ttft sample(s) in the recent window (%d row(s)) is below the 200-sample minimum',
-          usableTtft, recentRows.length,
+          'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, %d bytes, request-level dropped=%d, cache-share accounts=%d)',
+          injected, windowDays, recentRows.length, rows.length, bytesRead,
+          recentRows.length - evidenceRows.length, cacheShareAccounts,
         )
+      } catch (error) {
+        if (!cancelled) {
+          ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
+        }
       }
-      // Fallback history: which discovered routes have succeeded RECENTLY. Only
-      // orders the last-resort round; it never feeds the score.
-      const outcomes = observedOutcomes(evidenceRows)
-      // D3: cache friendliness. Per-account cache-read share lets the typical-
-      // cost estimate price prompt tokens at the route's real hit rate.
-      const cacheShare = observedCacheShare(evidenceRows)
-      const cacheShareAccounts = Object.keys(cacheShare).length
-      if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0) return () => {}
-      let next = lateRanking
-      if (mix) {
-        // withRouting() always materializes a DEFAULT tokenMix. Drop it for the
-        // injection so normalizeRankingConfig folds effectiveMix into tokenMix
-        // (otherwise the default tokenMix would suppress the observed mix).
-        const { tokenMix: _defaultMix, ...rankingWithoutTokenMix } = next
-        next = { ...rankingWithoutTokenMix, effectiveMix: mix }
-      }
-      if (rel) next = { ...next, reliabilityEvidence: rel }
-      if (speed) next = { ...next, speedEvidence: speed }
-      if (sla) next = { ...next, speedSlaEvidence: sla }
-      if (outcomes) next = { ...next, outcomeEvidence: outcomes }
-      if (cacheShareAccounts > 0) next = { ...next, cacheShareEvidence: cacheShare }
-      lateRanking = next
-      commitLateState()
-      const injected = [
-        mix && 'token mix', rel && 'reliability evidence',
-        speed && 'speed evidence', sla && 'speed SLA',
-        outcomes && 'outcome evidence', cacheShareAccounts > 0 && 'cache-share evidence',
-      ].filter(Boolean).join(' + ')
-      ctx.logger?.info?.(
-        'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, request-level dropped=%d, cache-share accounts=%d)',
-        injected, windowDays, recentRows.length, rows.length,
-        recentRows.length - evidenceRows.length, cacheShareAccounts,
-      )
-    } catch (error) {
-      ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
-    }
-    return () => {}
+    })()
+    return () => { cancelled = true }
   }, 'dsh-smart-provider.ledger-ranking-evidence-injection')
 
   // P1 user resource adaptation: when the user has NOT configured chains,
@@ -910,6 +922,9 @@ export function apply(ctx, config = Config({})) {
 
   ctx.effect(() => async () => {
     try { handle() } catch { /* already disposed */ }
+    // Dispose cannot await: flush the in-memory batch synchronously so an
+    // exit never loses the last <1 batch window of records. Best effort.
+    try { meter.closeSync() } catch { /* best effort */ }
     await adapter.close()
   }, 'dsh-smart-provider.dispose')
 
