@@ -2,6 +2,25 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.23.0
+
+功能版本（2.22.9 → 2.23.0，2026-12-01）：设置页新增「高级参数」区块，暴露 5 个 volatile 键控件；按语义 minor 递增。
+
+### 新增
+
+- **设置页路由 Tab「高级参数」区块（`AdvancedSettingsCard`）**：5 个 volatile 键控件——`timeoutMs`（占位 30000；留空 / 非法不写，有限值 clamp ≥1）、`fallbackMaxAttempts`（占位 32；clamp 1..500）、`fallbackBudgetMs`（占位 60000；clamp ≥1000）、`costDir`（文本，占位默认 `~/.dsh/smart-provider`；trim 后为空不写）、`costEnabled`（开关，默认 `true`）。写入经白名单 `ADVANCED_VOLATILE_KEYS` + 唯一 `mutate([{op:'set', path:[key], value}], revision)`，只写宿主 schema 的 volatile 键，不产生宿主不认的键；走 volatile 路径保存即生效、无需重启。
+- **i18n**：新增 18 个 `advancedParams.*` 键 × 7 语言（title / help、5 组 label / help / ph、saved / saveFailed），渲染路径无 CJK。
+- **测试**：`free-ui-chain` 20（新增 ADV-1：白名单、唯一 mutate、留空不写、clamp、控件挂载、18 键 × 7 语言、无 CJK）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 543 / pass 543 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；task-101 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 412 / pass 374 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`free-ui-chain` 20、`health-ui` 3、`stats-host` 7、`remote-surface` 16。
+- 控件路径与 i18n 成对检查。
+- 已知 P3：`costDir` 清空后不写（一旦设置过自定义目录，清空无法回退默认，help 文案「留空使用默认目录」只在从未设置时成立）；保存进行中的第二次 blur 会被 busy 守卫丢弃；数值仅在 blur 时提交。
+
 ## 2.22.9
 
 补丁版本（2.22.8 → 2.22.9，2026-12-01）：设置页 i18n 化、cost pill 空态/刷新反馈、`injected()` 合并、死代码清理、配置入口口径修正；按语义 patch 递增。
