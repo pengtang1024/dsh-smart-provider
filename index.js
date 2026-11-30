@@ -339,10 +339,12 @@ export function apply(ctx, config = Config({})) {
     defaultEffort: unwrap(config.defaultEffort),
     // P0-1: thread the user's per-attempt timeout through. timeoutMs is a
     // volatile field, so unwrap its {get()} ref first (same as defaultEffort).
-    // fallbackMaxAttempts bounds the last-resort round the same way.
+    // fallbackMaxAttempts bounds the last-resort round the same way;
+    // fallbackBudgetMs bounds how long that round may take in wall-clock time.
     config: {
       timeoutMs: unwrap(config.timeoutMs),
       fallbackMaxAttempts: unwrap(config.fallbackMaxAttempts),
+      fallbackBudgetMs: unwrap(config.fallbackBudgetMs),
     },
     // Lazy bridge: only the hop record (P0-3) needs sessions, so the adapter
     // keeps working when the profile has no sessions service.
@@ -661,7 +663,7 @@ export function apply(ctx, config = Config({})) {
   const VOLATILE_KEYS = new Set([
     'chains', 'accounts', 'ranking', 'health', 'routing', 'defaultEffort',
     'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs', 'timeoutMs',
-    'fallbackMaxAttempts',
+    'fallbackMaxAttempts', 'fallbackBudgetMs',
   ])
   const COST_KEYS = ['costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs']
   /** Normalize the loader payload into the set of volatile keys it mentions.
@@ -717,7 +719,7 @@ export function apply(ctx, config = Config({})) {
         try { void previous.close()?.catch?.(() => {}) } catch { /* already closed */ }
       }
       // health/routing/ranking/chains/accounts -> in-place reconfigure.
-      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort', 'timeoutMs', 'fallbackMaxAttempts'].some(k => changed.has(k))) {
+      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort', 'timeoutMs', 'fallbackMaxAttempts', 'fallbackBudgetMs'].some(k => changed.has(k))) {
         const nextRawChains = unwrap(config.chains)
         const nextMigratedChains = nextRawChains && typeof nextRawChains === 'object' && !Array.isArray(nextRawChains)
           && !Object.hasOwn(nextRawChains, 'meta') ? migrateChainKeys(nextRawChains) : undefined
@@ -739,6 +741,7 @@ export function apply(ctx, config = Config({})) {
           config: {
             timeoutMs: unwrap(config.timeoutMs),
             fallbackMaxAttempts: unwrap(config.fallbackMaxAttempts),
+            fallbackBudgetMs: unwrap(config.fallbackBudgetMs),
           },
         })
       }

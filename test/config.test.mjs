@@ -20,7 +20,7 @@ import { Config } from '../schema.js'
 const EXPECTED_KEYS = [
   'accounts', 'chains', 'costBatchSize', 'costDir', 'costEnabled',
   'costFlushIntervalMs', 'costPillEnabled', 'costPillPosition',
-  'costPillRefreshMs', 'defaultEffort', 'fallbackMaxAttempts', 'health', 'ranking',
+  'costPillRefreshMs', 'defaultEffort', 'fallbackBudgetMs', 'fallbackMaxAttempts', 'health', 'ranking',
   'routing', 'timeoutMs',
 ]
 
@@ -52,6 +52,18 @@ test('schema declares timeoutMs as a volatile field with a 30000 default', () =>
   const value = Config({}).timeoutMs
   assert.equal(typeof (typeof value?.get === 'function' ? value.get() : value), 'number', 'timeoutMs default must be numeric')
   assert.equal(typeof value?.get === 'function' ? value.get() : value, 30000, 'timeoutMs default must be 30000')
+})
+
+test('schema declares fallbackBudgetMs as a volatile field with a 60000 default', () => {
+  const dict = Config.dict
+  assert.ok(dict.fallbackBudgetMs, 'fallbackBudgetMs must be declared in the config schema')
+  assert.equal(dict.fallbackBudgetMs.meta?.volatile, true,
+    'fallbackBudgetMs must be volatile (no restart to edit the fallback wall-clock budget)')
+  const value = Config({}).fallbackBudgetMs
+  assert.equal(typeof (typeof value?.get === 'function' ? value.get() : value), 'number',
+    'fallbackBudgetMs default must be numeric')
+  assert.equal(typeof value?.get === 'function' ? value.get() : value, 60000,
+    'fallbackBudgetMs default must be 60000 (60s)')
 })
 
 test('schema declares defaultEffort with the 6-effort enum and auto default', () => {

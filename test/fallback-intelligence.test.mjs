@@ -89,8 +89,9 @@ const CONFIGURED_HOP = 'x-opencode-free/hy4-flash-free'
  * empty array for the EMPTY_RESPONSE path).
  */
 function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'model',
-  configuredCode = 'SERVER', configuredMessage, fallbackCodes = ['SERVER'],
-  fallbackMessages, scriptOverrides, config, ranking } = {}) {
+  chains = CONFIGURED_CHAIN, configuredCode = 'SERVER', configuredMessage,
+  fallbackCodes = ['SERVER'], fallbackMessages, scriptOverrides, config, ranking,
+  delayMs = 0 } = {}) {
   const hops = Array.isArray(routes)
     ? routes
     : Array.from({ length: routeCount }, (_, i) => ({ provider: `${prefix}-${i}`, model: `${modelPrefix}-${i}` }))
@@ -105,11 +106,25 @@ function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'm
   })
   Object.assign(scripts, scriptOverrides)
   const warnings = []
-  const runtime = fakeRuntime(scripts)
+  const baseRuntime = fakeRuntime(scripts)
+  // Wall-clock budget tests need a real (small) delay: no fake timers, no new
+  // dependency, and the adapter's per-attempt timeout stays far above 50-80ms.
+  const runtime = delayMs > 0
+    ? {
+        ...baseRuntime,
+        stream(options) {
+          const inner = baseRuntime.stream(options)
+          return (async function* () {
+            await new Promise(resolve => setTimeout(resolve, delayMs))
+            for await (const chunk of inner) yield chunk
+          })()
+        },
+      }
+    : baseRuntime
   const meter = fakeMeter()
   const adapter = new SmartAdapter({
     runtime,
-    chains: CONFIGURED_CHAIN,
+    chains,
     meter,
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
     ...(config === undefined ? {} : { config }),
@@ -212,7 +227,7 @@ test('fallback budget truncates the discovered round (32 routes, cap 5)', adapte
     'the observability line reports attempted/total/cap')
 })
 
-test('default budget exceeds a 6-hop round, so all six discovered hops are tried', adapterOnly, async () => {
+test('default attempt cap exceeds a 6-hop round, so all six discovered hops are tried', adapterOnly, async () => {
   const { runtime, meter, adapter, warnings } = makeAdapter({
     routeCount: 6,
     fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'PI_AI_ERROR'],
@@ -224,13 +239,15 @@ test('default budget exceeds a 6-hop round, so all six discovered hops are tried
     CONFIGURED_HOP,
     'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2',
     'prov-3/model-3', 'prov-4/model-4', 'prov-5/model-5',
-  ], 'the default budget (32) is above 6, so the whole round is dispatched')
+  ], 'the default attempt cap (32) is above 6, so the whole round is dispatched')
   assert.equal(meter.rows.length, 7)
   assert.equal(chunks.at(-1).reason.kind, 'error')
   assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR',
     'the final error is the LAST failure (the whole round is kept)')
   assert.ok(warnings.some(w => w.includes('falling back to 6 of 6 discovered hop(s) (cap 32)')),
     'the observability line names the default cap, not "unlimited"')
+  assert.ok(!warnings.some(w => w.includes('fallback budget')),
+    'an unconfigured budget keeps the default 60s, which this fast round never reaches')
 })
 
 test('reconfigure syncs the budget and invalid values keep the default', adapterOnly, async () => {
@@ -290,6 +307,140 @@ test('default budget: 40 discovered routes without config -> 32 hops', adapterOn
   assert.equal(runtime.calls.at(-1), 'prov-31/model-31')
   assert.ok(warnings.some(w => w.includes('falling back to 32 of 40 discovered hop(s) (cap 32)')),
     'the warn line names the default 32')
+})
+
+// ---------------------------------------------------------------------------
+// Wall-clock budget (fallback round only)
+//
+// Timing margins: each attempt takes 160ms, the budget is 240ms. The 2nd
+// attempt starts at ~160ms (80ms below the budget) and the 3rd would start at
+// ~320ms (80ms past it) — 2x the previous 40ms margin on both boundaries — and
+// the assertions accept 1..2 fallback attempts so a stalled CI scheduler cannot
+// turn the test flaky. No mock timers, no new dependencies.
+// ---------------------------------------------------------------------------
+
+const BUDGET_DELAY_MS = 160
+const BUDGET_MS = 240
+
+test('wall-clock budget stops the fallback round before the cap is exhausted', adapterOnly, async () => {
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 3,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT'],
+    delayMs: BUDGET_DELAY_MS,
+    config: { fallbackBudgetMs: BUDGET_MS },
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls[0], CONFIGURED_HOP, 'the configured hop runs first, outside the budget')
+  const fallbackCalls = runtime.calls.slice(1)
+  assert.ok(fallbackCalls.length >= 1 && fallbackCalls.length <= 2,
+    'the budget stops the round before the 3rd fallback hop is dispatched')
+  assert.ok(fallbackCalls.length < 3, 'the whole 3-hop round was NOT run (budget really fired)')
+  assert.equal(meter.rows.length, 1 + fallbackCalls.length, 'configured hop + fallback attempts are metered')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code,
+    ['SERVER', 'RATE_LIMIT', 'TIMEOUT'][fallbackCalls.length - 1],
+    'the last attempted hop failure is kept as the final error')
+  assert.ok(warnings.some(w => w.includes('fallback budget exhausted') && w.includes(`${BUDGET_MS}ms`)),
+    'the warn names the budget that fired')
+})
+
+test('wall-clock budget never applies to the configured chain', adapterOnly, async () => {
+  const chains = { smart: [{ provider: 'p0', model: 'm0' }, { provider: 'p1', model: 'm1' }] }
+  const { runtime, adapter, warnings } = makeAdapter({
+    chains,
+    scriptOverrides: {
+      'p0/m0': [failureChunk('SERVER')],
+      'p1/m1': [failureChunk('RATE_LIMIT')],
+    },
+    // Each configured hop alone (100ms) exceeds the 50ms budget: if the budget
+    // were ever consulted here, the 2nd hop would be skipped.
+    delayMs: BUDGET_DELAY_MS,
+    config: { fallbackBudgetMs: 50 },
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.deepEqual(runtime.calls, ['p0/m0', 'p1/m1'],
+    'both configured hops run even though each alone exceeds the 50ms budget')
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT')
+  assert.ok(!warnings.some(w => w.includes('fallback budget')),
+    'the configured chain never consults the fallback budget')
+})
+
+test('cap and budget are independent: whichever fires first ends the round, no duplicates', adapterOnly, async () => {
+  // Cap wins: 2 attempts fit comfortably inside a 1000ms budget.
+  const capFirst = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT'],
+    delayMs: 60,
+    config: { fallbackMaxAttempts: 2, fallbackBudgetMs: 1000 },
+  })
+  await collect(capFirst.adapter)
+  assert.equal(capFirst.runtime.calls.length, 3, 'cap 2 -> configured hop + 2 fallback hops')
+  assert.equal(new Set(capFirst.runtime.calls).size, capFirst.runtime.calls.length, 'no hop is retried')
+  assert.ok(!capFirst.warnings.some(w => w.includes('fallback budget')), 'the budget did not fire')
+
+  // Budget wins: the cap allows 6, but the 3rd hop would start past 150ms.
+  const budgetFirst = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT'],
+    delayMs: BUDGET_DELAY_MS,
+    config: { fallbackMaxAttempts: 6, fallbackBudgetMs: BUDGET_MS },
+  })
+  await collect(budgetFirst.adapter)
+  const fallbackCalls = budgetFirst.runtime.calls.slice(1)
+  assert.ok(fallbackCalls.length >= 1 && fallbackCalls.length <= 2,
+    `budget ${BUDGET_MS}ms -> 1..2 fallback hops, not the 6 the cap allows`)
+  assert.equal(new Set(budgetFirst.runtime.calls).size, budgetFirst.runtime.calls.length, 'no hop is retried')
+  assert.ok(budgetFirst.warnings.some(w => w.includes('fallback budget exhausted')))
+})
+
+test('zero-dispatchable-account fallback also starts and honors the wall-clock budget', adapterOnly, async () => {
+  // The configured chain has no dispatchable account, so the round enters via
+  // zeroAttemptFallback — the branch must set fallbackStartedAt itself.
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 3,
+    fallbackCodes: ['SERVER'],
+    delayMs: BUDGET_DELAY_MS,
+    config: { fallbackBudgetMs: BUDGET_MS },
+  })
+  adapter.cooldowns.set(implicitAccountId('x-opencode-free', 'hy4-flash-free'), {
+    until: Date.now() + 60_000,
+    reason: 'QUOTA',
+  })
+
+  const chunks = await collect(adapter)
+
+  // Nothing configured is dispatched here: every recorded call IS a fallback hop.
+  const fallbackCalls = runtime.calls
+  assert.ok(!runtime.calls.includes(CONFIGURED_HOP), 'the cooling configured account is never dispatched')
+  assert.ok(fallbackCalls.length >= 1 && fallbackCalls.length <= 2,
+    'the zero-attempt fallback round is budget-bounded too (not all 3 hops)')
+  assert.ok(fallbackCalls.length < 3, 'the whole 3-hop round was NOT run (budget really fired)')
+  assert.equal(new Set(runtime.calls).size, runtime.calls.length, 'no hop is retried')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'SERVER', 'the last failure is kept')
+  assert.ok(warnings.some(w => w.includes('no dispatchable account') && w.includes('falling back')),
+    'the zero-attempt path is still reported')
+  assert.ok(warnings.some(w => w.includes('fallback budget exhausted') && w.includes(`${BUDGET_MS}ms`)),
+    'the budget warn proves fallbackStartedAt was set on this branch')
+})
+
+test('invalid fallbackBudgetMs values fall back to the 60s default (not disabled)', adapterOnly, async () => {
+  for (const value of [0, -5, NaN]) {
+    const { runtime, adapter, warnings } = makeAdapter({
+      routeCount: 3,
+      fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT'],
+      config: { fallbackBudgetMs: value },
+    })
+    await collect(adapter)
+    assert.equal(runtime.calls.length, 4,
+      `fallbackBudgetMs=${String(value)} must use the 60s default, so all 3 fallback hops run`)
+    assert.ok(!warnings.some(w => w.includes('fallback budget')),
+      'the default budget is far above this fast round')
+  }
 })
 
 // ---------------------------------------------------------------------------

@@ -101,4 +101,14 @@ export const Config = z.object({
    * wait. Volatile so the settings page can tune it without a restart.
    */
   fallbackMaxAttempts: z.number().default(32).volatile(),
+  /**
+   * Wall-clock budget for the last-resort fallback round (ms). The attempt cap
+   * bounds HOW MANY routes are tried, not how long the user waits: with the
+   * default 30s per-attempt timeout, 32 attempts can burn ~16 minutes when the
+   * upstream is hung (the ledger has 300s TIMEOUT tails). The clock starts at
+   * the FIRST fallback attempt; once the budget is reached the round stops and
+   * keeps the last failure. Invalid/zero falls back to 60s (never "disabled").
+   * Volatile so the settings page can tune it without a restart.
+   */
+  fallbackBudgetMs: z.number().default(60_000).volatile(),
 })
