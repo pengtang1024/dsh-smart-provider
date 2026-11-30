@@ -2,6 +2,25 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.23.2
+
+补丁版本（2.23.1 → 2.23.2，2026-12-01）：`CostMeter.closeSync` 在途 flush 顺序、设置页高级参数 busy 补存；按语义 patch 递增。
+
+### 修复
+
+- **`CostMeter.closeSync` 在途 flush 顺序**：若 flush 在飞，closeSync 不再抢写，置 `closePending` 返回；flush 的 finally（`flushing=false` 后）同步写掉剩余队列并清 flag，账本行严格按 `seq` 升序落盘、不丢数据；无在途 flush 时行为不变；异步 `close()` 路径不变；重复 closeSync 不重复写。
+- **高级参数 busy 补存**：保存进行中的第二次 blur 不再丢值（`busyRef` 单飞 + `pendingRef` 记最新值 + `revisionRef` 最新 revision），当前保存完成后若 pending 与刚保存值不同才补存一次；不并发 mutate、不产生重复键。
+- **清理**：删除 `AdvancedSettingsCard` 未使用的 `busy` state（只触发无意义 re-render），ADV-2 增补静态断言。
+- 已知轻微：`pendingRef` 单槽（一次保存期间连续 blur 两个不同字段只保留最后一个，按「记最新值」口径可接受）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 547 / pass 547 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；task-109 + task-112 后独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 416 / pass 378 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`ledger-read` 12、`free-ui-chain` 23、`fallback-intelligence` 33。
+- 顺序 / 补存验证：closeSync 在途 flush 用例断言 `seq` [1,2,3,4]、无丢失、重复 closeSync 不重复写；ADV-2 断言 `busyRef` / `pendingRef` / `revisionRef` 与单次 mutate。
+
 ## 2.23.1
 
 补丁版本（2.23.0 → 2.23.1，2026-12-01）：高级参数 `costDir` 清空回退、cost pill notice 自动清除、locale 镜像同步；按语义 patch 递增。
