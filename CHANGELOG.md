@@ -2,6 +2,26 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.8
+
+补丁版本（2.22.7 → 2.22.8，2026-12-01）：客户端 P2 清理（flat ranking 残留、健康层关闭空态、dock slot、ru 词表、实测计费显示）；按语义 patch 递增。
+
+### 修复
+
+- **保存后不再残留账号顶层 flat ranking 键**：删除列表扩为 9（6 核心 + `priceMultiplier` / `weight` / `priceOverrides`）；读取保留 flat 回退（nested 优先），下次保存迁移；测试覆盖「保存后无 flat 键」。
+- **健康层未启用时的空态**：`enabled:false` 时 Overview / AccountsTab 显示专用文案（`overview.healthDisabled` / `accounts.healthDisabled`，7 语言），不再误报「账号 0 · 冷却 0 / 尚未配置 API Key」；空态只在 enabled 且 `count===0` 时出现。
+- **cost pill dock 版式**：按真实 slot `conversation.input.dock` 判断（兼容旧 `input.dock`）。
+- **ru 词表**：`virtualModel.smart` 与客户端内联标签对齐（`Интеллектуальный`）。
+- **实测计费显示接通**：`bestTag` 选择器（free measured 3 / declared 2 / weak 1 / 实测付费 `level:'none'` + 真实 source 记 1 / `source:'none'` 哨兵 0），`freeForAccount` / `freeForRoute` 委托 `accountHealthTag` / `routeHealthTag`，付费 / 实测 tag 经账号表与路由表两个调用点到达 `freeTagText` → `health.paidMeasured`；`source:'none'` 仍显示「暂无数据」；ledger 免费 / declared / 无 tag 路径不变。测试改为经真实调用链（非直调函数）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 539 / pass 539 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；task-94 + task-95 后独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 408 / pass 370 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`free-ui-chain` 16、`health-ui` 3、`stats-host` 7、`remote-surface` 16。
+- 7 语言成对检查（`healthDisabled` / `paidMeasured` 等键在 7 语言齐全）；真实调用链测试覆盖账号 / 路由两表。
+
 ## 2.22.7
 
 补丁版本（2.22.6 → 2.22.7，2026-12-01）：修复设置页账号级 ranking 字段嵌套路径与链路外层键契约；按语义 patch 递增。
