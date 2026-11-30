@@ -532,6 +532,24 @@ test('rows without a usable timestamp lose to any live record (order guard)', as
   })
 })
 
+test('undated failures do not override live L2 evidence (L1/L2 same口径)', async () => {
+  await withTempDir(async dir => {
+    const now = Date.now()
+    const health = buildHealthDeps({})
+    noteSuccess(health.accountHealth, 'acct-1', now)
+    const row = JSON.parse(ledgerRow({ account: 'acct-1', failure: 'QUOTA', message: 'undated' }))
+    delete row.timestamp
+    await writeFile(join(dir, 'cost.jsonl'), JSON.stringify(row) + '\n', 'utf8')
+
+    const summary = await hydrateHealthEvidence({ dir, health })
+    assert.equal(summary.cost.account.newerKept, 1,
+      'an undated failure must lose to the live success (fallbackNow=0)')
+    const record = getRecord(health.accountHealth, 'acct-1')
+    assert.equal(record.state, ACCOUNT_STATES.ACTIVE)
+    assert.equal(record.streak, 0, 'an undated QUOTA must not look like a fresh failure')
+  })
+})
+
 // ===========================================================================
 // 7. Purity — read-only, no new files, ledger bytes untouched
 // ===========================================================================

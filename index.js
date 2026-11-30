@@ -167,12 +167,15 @@ export function apply(ctx, config = Config({})) {
     return next
   }
   const initialCost = readCostConfig()
-  const dir = initialCost.dir
   // Reassignable on purpose: a cost* hot update REPLACES the writer (its
   // private dir-readiness cache is bound to the constructor's dir), so the
   // adapter and the ledger readers must follow the CURRENT instance rather
   // than a stale activation-time capture.
   let meter = createMeter(initialCost)
+  // Default costDir ('') resolves to the SAME directory the meter writes. It
+  // used to stay undefined, so `dir ? readLedgerRows(dir) : []` silently
+  // skipped the whole ledger-evidence family on every default install.
+  const dir = initialCost.dir ?? meter.dir
 
   // Coerce the unwrapped volatile values to the shapes adapter/pool expect.
   const rawChains = unwrap(config.chains)
@@ -583,7 +586,17 @@ export function apply(ctx, config = Config({})) {
         const cacheShareAccounts = Object.keys(cacheShare).length
         // Nothing to inject: skip the pointless reconfigure. The sync-era
         // `return () => {}` cleanup was ignored inside this async IIFE.
-        if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0) return
+        if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0) {
+          // Never silent again: a ledger that exists but yields no evidence is
+          // worth one info line (wrong window / too few samples / all filtered).
+          if (rows.length > 0) {
+            ctx.logger?.info?.(
+              'dsh-smart-provider: ledger has %d row(s) but produced no ranking evidence (window last %dd, %d bytes)',
+              rows.length, windowDays, bytesRead,
+            )
+          }
+          return
+        }
         let next = lateRanking
         if (mix) {
           // withRouting() always materializes a DEFAULT tokenMix. Drop it for the

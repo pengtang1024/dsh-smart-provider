@@ -11,6 +11,7 @@ import {
   normalizeRankingConfig, normalizeAccountRanking, resolveEffectivePrice,
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
   resolveWeights, observedTokenMix, observedReliability, observedSpeed, measuredSpeedScore,
+  observedOutcomes,
   DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays, dropRequestLevelFailures,
   observedCacheShare,
 } from '../lib/ranking.js'
@@ -588,6 +589,44 @@ test('observedReliability skips timeout_truncated rows (our own deadline is not 
   assert.equal(result.acc.samples, 30, 'marked rows are not samples')
   assert.equal(result.acc.failRate, 10 / 30, 'failRate only counts real failures')
   assert.equal(result.acc.slowRate, 0, 'a marked slow success must not raise slowRate')
+})
+
+test('observedOutcomes keys explicit-account rows by hop (adapter contract)', () => {
+  const rows = [
+    { account_id: 'user-acct-1', actual_provider: 'prov-a', actual_model: 'model-x', failure_code: null },
+    { account_id: 'user-acct-1', actual_provider: 'prov-a', actual_model: 'model-x', failure_code: 'QUOTA' },
+    { account_id: 'user-acct-2', actual_provider: 'prov-a', actual_model: 'model-x', failure_code: null },
+    // Legacy/implicit row: no provider/model -> falls back to account_id, which
+    // is already the hop key the adapter asks for.
+    { account_id: 'hop:prov-b/model-y', failure_code: null },
+  ]
+  assert.deepEqual(observedOutcomes(rows), {
+    'hop:prov-a/model-x': { ok: 2, fail: 1 },
+    'hop:prov-b/model-y': { ok: 1, fail: 0 },
+  }, 'configured accounts must aggregate under the hop key the adapter reads')
+})
+
+test('ABORTED is user cancellation, not route evidence (reliability + outcomes)', () => {
+  const rows = [
+    ...Array.from({ length: 20 }, () => REL_ROW('acc', null, 500)),
+    ...Array.from({ length: 3 }, () => REL_ROW('acc', 'ABORTED', 5000)),
+  ]
+  const rel = observedReliability(rows)
+  assert.equal(rel.acc.samples, 20, 'ABORTED rows are excluded from the denominator')
+  assert.equal(rel.acc.failRate, 0, 'a user cancel is not a route failure')
+  assert.equal(rel.acc.slowRate, 0)
+  assert.deepEqual(observedOutcomes(rows).acc, { ok: 20, fail: 0 },
+    'ABORTED is neither ok nor fail for ordering evidence')
+
+  // Other failure codes are untouched: they still count (and their durations
+  // still never enter slowRate).
+  const mixed = observedReliability([
+    ...rows,
+    ...Array.from({ length: 5 }, () => REL_ROW('acc', 'SERVER', 9_999_999)),
+  ])
+  assert.equal(mixed.acc.samples, 25)
+  assert.equal(mixed.acc.failRate, 5 / 25)
+  assert.equal(mixed.acc.slowRate, 0)
 })
 
 test('observedReliability never mixes failed-request durations into slowRate (D2 red line)', () => {

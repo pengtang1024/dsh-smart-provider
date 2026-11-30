@@ -19,9 +19,11 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
 import { format } from 'node:util'
 import {
   observedReliability, scoreAccounts, rankAccountsForHop,
@@ -421,5 +423,67 @@ test('D3 cache-share evidence is injected per account from the ledger', electron
       'the injection log names the cache-share evidence count')
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('default costDir resolves to the default ledger dir and injects evidence', electronOnly, () => {
+  // P0-1: schema.costDir defaults to '' -> readCostConfig returns undefined.
+  // If index.js does not fall back to meter.dir, the whole ledger-evidence
+  // family silently never loads. Use a CHILD process with HOME pointed at a
+  // temp dir so the default ~/.dsh/smart-provider is isolated (the real user
+  // ledger is never read).
+  const home = mkdtempSync(join(tmpdir(), 'd1d2-home-'))
+  try {
+    const ledgerDir = join(home, '.dsh', 'smart-provider')
+    mkdirSync(ledgerDir, { recursive: true })
+    writeFileSync(join(ledgerDir, 'cost.jsonl'),
+      reliabilityRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const indexPath = fileURLToPath(new URL('../index.js', import.meta.url))
+    const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+    const script = `
+      const logs = []
+      const ctx = {
+        llm: {
+          registerAdapter(_names, adapter) { ctx.adapter = adapter; return () => {} },
+          stream: async function* () {},
+          listProviders() { return [] },
+          listModels() { return [] },
+          registerConfigurableProviders() { return () => {} },
+        },
+        on() { return () => {} },
+        effect(fn) { fn(); return () => {} },
+        get() { return undefined },
+        reflect: { provide() {} },
+        logger: {
+          info: (...a) => logs.push(a.map(String).join(' ')),
+          warn: (...a) => logs.push(a.map(String).join(' ')),
+          error() {},
+        },
+      }
+      const { apply } = await import(${JSON.stringify(indexPath)})
+      apply(ctx, { health: false, chains: { smart: [{ provider: 'mine', model: 'private' }] } })
+      await new Promise(resolve => setTimeout(resolve, 600))
+      console.log(JSON.stringify(logs))
+    `
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: repoRoot,
+      env: { ...process.env, HOME: home, ELECTRON_RUN_AS_NODE: '1' },
+      encoding: 'utf8',
+      timeout: 120_000,
+    })
+    assert.equal(result.status, 0, `child failed: ${result.stderr || result.stdout}`)
+    const line = result.stdout.split('\n').map(text => text.trim()).filter(Boolean)
+      .find(text => text.startsWith('['))
+    assert.ok(line, `child did not print logs: ${result.stdout}`)
+    const logs = JSON.parse(line)
+    assert.ok(logs.some(entry => entry.includes('ledger read rows=%d bytes=%d truncated=%s 20')),
+      `default dir ledger must be read (rows=20): ${JSON.stringify(logs)}`)
+    const injected = logs.find(entry => entry.includes('injected ledger-derived'))
+    assert.ok(injected, `evidence must be injected on the default path: ${JSON.stringify(logs)}`)
+    assert.match(injected, /reliability evidence/)
+    assert.ok(!logs.some(entry => entry.includes('produced no ranking evidence')),
+      'the injection must not be the empty-evidence info path')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
   }
 })
