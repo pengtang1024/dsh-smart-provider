@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-12-01）**：v2.22.5 已提交（d2be045，本地，未打 tag、未 push），含健康层请求级去噪；本轮 2.22.6「成本统计缓存」已落地工作区并通过复验（GO：全量 37 files / 535 tests / 535 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.22.6 待提交/未推送**。
+**当前状态（2026-12-01）**：v2.22.6 已提交（3b01bb2，本地，未打 tag、未 push），含成本统计缓存；本轮 2.22.7「客户端契约修复（一）」已落地工作区并通过复验（GO：全量 37 files / 537 tests / 537 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.22.7 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -298,6 +298,17 @@
 
 复验结论（task-81，2026-12-01）：全量门禁 37 files / 535 tests / 535 pass / 0 fail / 0 skipped 退出码 0（独立跑 3 次一致）；`--unit` 23 files / 404 tests / 366 pass / 0 fail / 38 skipped 退出码 0；`query-cost` 11、`cost-stats-cache` 6。结论：**GO**。
 
+## 补丁轮（2.22.7）：客户端契约修复（一）
+
+落地内容（工作区已改，2.22.7 待提交/未推送）：
+- **账号 ranking 嵌套**：6 字段（`tier` / `speedTier` / `priceTier` / `costModel` / `quotaCost` / `priority`）改写入 `account.ranking.*`；顶层旧值只读迁移回退，保存时删除 flat 副本；`free-ui-chain` 假绿断言改为真查嵌套 + 宿主 `normalizeAccountRanking` 探针（6 字段 + `priceMultiplier` / `weight` 生效）。
+- **链路外层键**：客户端 `CHAIN_KEY_IDS` 与宿主 `CHAIN_MODEL_KEYS` 集合相等（测试锁定）；两处下拉改虚拟档位、新增组默认 `smart`、Overview 未配置显示「自动发现」（7 语言）；删除 3 组真实 model id 默认链。
+- **测试**：`free-ui-chain` 12→14、`health-ui` 3、`stats-host` 7、`remote-surface` 16（全量 37 / 537）。
+
+已知 P2（下一轮顺手补）：save 删除列表仍漏 `priceMultiplier`（顶层残留、宿主只读嵌套、功能无损），flat→nested 迁移缺回退；`{...raw}` 保留任意旧 flat 键（宿主忽略）。
+
+复验结论（task-86，2026-12-01）：全量门禁 37 files / 537 tests / 537 pass / 0 fail / 0 skipped 退出码 0（独立跑 3 次一致）；`--unit` 23 files / 406 tests / 368 pass / 0 fail / 38 skipped 退出码 0；`free-ui-chain` 14、`health-ui` 3、`stats-host` 7、`remote-surface` 16；宿主 normalize 只读探针确认 6 字段 + `priceMultiplier` / `weight` 生效、链路键集合相等。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - ✅ **D3 缓存友好度**：已完成（2.22.0：`observedCacheShare` + prompt 权重折算，见「智能决策数据维度扩展」D3 与「本轮（2.22.0）落地」）。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
@@ -311,6 +322,7 @@
 - **健康回放与前 3 家证据（P2）**：冷启动按请求整体剔除，live 阶段前 3 家写入的有界健康证据重启后不回放（保守方向）；可评估是否保留前 3 家或加窗口。
 - **pricing yaml 缺失的 CI 断言**：无 yaml 的安装上 2 条 gen 用例会 skip；CI 建议显式断言 yaml 可用。
 - **成本统计增量读取（P2）**：detail 翻页到新 offset 仍整读一次账本（≤200 行/页、8 条上限）；可评估按行偏移增量读取，或把分页结果与账本身份绑定得更细。
+- **客户端契约审计（二）**：save 删除列表补 `priceMultiplier`、补 flat→nested 迁移回退、清理 `{...raw}` 保留的旧 flat 键。
 - ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是 `evidenceWindowDays` 时间窗（默认 3 天），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
@@ -325,7 +337,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 37 files / tests 535 / pass 535 / fail 0 / skipped 0，退出码 0；`--unit` 23 files / tests 404 / pass 366 / fail 0 / skipped 38，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 37 files / tests 537 / pass 537 / fail 0 / skipped 0，退出码 0；`--unit` 23 files / tests 406 / pass 368 / fail 0 / skipped 38，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源、健康层请求级去噪、成本统计缓存均已落地；v2.22.5 已提交（d2be045，本地，未打 tag、未 push），2.22.6 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.6 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、健康回放前 3 家、pricing yaml 锚定/CI 断言、成本统计增量读取、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源、健康层请求级去噪、成本统计缓存、客户端契约修复（一）均已落地；v2.22.6 已提交（3b01bb2，本地，未打 tag、未 push），2.22.7 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.7 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、客户端契约审计（二）、健康回放前 3 家、pricing yaml 锚定/CI 断言、成本统计增量读取、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。

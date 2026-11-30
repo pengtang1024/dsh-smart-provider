@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.7
+
+补丁版本（2.22.6 → 2.22.7，2026-12-01）：修复设置页账号级 ranking 字段嵌套路径与链路外层键契约；按语义 patch 递增。
+
+### 修复
+
+- **账号级 ranking 字段静默无效**：设置页把 `tier` / `speedTier` / `priceTier` / `costModel` / `quotaCost` / `priority` 写在账号顶层，宿主只读 `account.ranking.*`，6 字段静默失效（`subscription` / `quotaCost` 被按 metered 计）。现改为嵌套读写，顶层旧值作为只读迁移回退（保存时迁移并删除 flat 副本）；宿主 `normalizeAccountRanking` 探针确认 6 字段 + `priceMultiplier` / `weight` 全部生效；`free-ui-chain` 的假绿断言改为真查嵌套。
+- **链路外层键被宿主丢弃**：外层键此前用真实 model id，宿主 `migrateChainKeys` 只保留 `balanced` / `cost` / `speed` / `smart`，3 组默认链与新增组被静默丢弃。现客户端 `CHAIN_KEY_IDS` 与宿主 `CHAIN_MODEL_KEYS` 集合相等（测试锁定），两处下拉改用虚拟档位，新增组默认 `smart`，Overview 未配置显示「自动发现」（7 语言补齐）。
+- 已知 P2（下一轮顺手补）：save 的删除列表仍漏 `priceMultiplier`（顶层残留但宿主只读嵌套、功能无损），且 `priceMultiplier` 的 flat→nested 迁移缺回退；`{...raw}` 会保留任意旧 flat 键（宿主忽略）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 537 / pass 537 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；task-86 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 406 / pass 368 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`free-ui-chain` 14、`health-ui` 3、`stats-host` 7、`remote-surface` 16。
+- 宿主 normalize 只读探针：6 字段 + `priceMultiplier` / `weight` 全部生效；链路键集合相等（`CHAIN_KEY_IDS` ≡ `CHAIN_MODEL_KEYS`）。
+
 ## 2.22.6
 
 补丁版本（2.22.5 → 2.22.6，2026-11-30）：成本统计结果缓存（30s，写入自动失效）；perf，按语义 patch 递增。
