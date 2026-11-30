@@ -401,9 +401,17 @@ test('resolveEvidenceWindowDays clamps configured days and defaults anything unu
   for (const raw of [undefined, null, '', 'abc', 0, -5, NaN, Infinity, -Infinity, {}]) {
     assert.equal(resolveEvidenceWindowDays(raw), 3, `${String(raw)} must fall back to the default`)
   }
-  // Finite positive values are floored, then clamped to [1, 365].
+  // Booleans and arrays are REJECTED instead of being Number()-coerced: a typo
+  // must never silently shorten the window to 1 day (true) or accept [7].
+  for (const raw of [true, false, [], [7], [7, 8], [[]]]) {
+    assert.equal(resolveEvidenceWindowDays(raw), 3,
+      `${JSON.stringify(raw)} must fall back to the default, not be coerced`)
+  }
+  // Finite positive values are floored, then clamped to [1, 365]; numeric
+  // strings keep working ("7" -> 7, "3.9" -> 3).
   assert.equal(resolveEvidenceWindowDays(1), 1)
   assert.equal(resolveEvidenceWindowDays('7'), 7)
+  assert.equal(resolveEvidenceWindowDays('3.9'), 3)
   assert.equal(resolveEvidenceWindowDays(1.9), 1)
   assert.equal(resolveEvidenceWindowDays(0.4), 1, 'floor(0.4)=0 is clamped up to 1, not defaulted')
   assert.equal(resolveEvidenceWindowDays(30), 30)
@@ -412,15 +420,26 @@ test('resolveEvidenceWindowDays clamps configured days and defaults anything unu
   assert.equal(resolveEvidenceWindowDays(10_000), 365)
 })
 
-test('dropRequestLevelFailures drops only request-level failure rows', () => {
+test('dropRequestLevelFailures drops ONLY the signatures that reached the threshold', () => {
   const fail = (requestId, provider, code = 'SERVER', message = 'same') => ({
     request_id: requestId, actual_provider: provider,
     failure_code: code, failure_message: message,
   })
-  // 4 distinct providers + the same signature inside ONE request -> the
-  // request-level failure rows go; the request's success row stays.
+  // 4 distinct providers + the same signature inside ONE request -> those 4
+  // rows go; the request's success row stays.
   const storm = ['p1', 'p2', 'p3', 'p4'].map(p => fail('req-storm', p))
   const stormSuccess = { request_id: 'req-storm', actual_provider: 'p1', failure_code: null }
+  // Same request, DIFFERENT signature on ONE provider: account-level evidence
+  // that must survive even though the request has a request-level signature.
+  const stormQuota = fail('req-storm', 'p5', 'QUOTA', 'insufficient balance')
+  // Two different request-level signatures in one request: both go, the
+  // single-provider QUOTA and the success row stay.
+  const multi = [
+    ...['p1', 'p2', 'p3', 'p4'].map(p => fail('req-multi', p, 'SERVER', 'x')),
+    ...['p1', 'p2', 'p3', 'p4'].map(p => fail('req-multi', p, 'RATE_LIMIT', 'y')),
+    fail('req-multi', 'p5', 'QUOTA', 'balance'),
+    { request_id: 'req-multi', actual_provider: 'p1', failure_code: null },
+  ]
   // 3 providers is below the threshold (per-route evidence is plausible).
   const three = ['p1', 'p2', 'p3'].map(p => fail('req-three', p))
   // Two signatures x 2 providers: neither signature is request-level.
@@ -439,14 +458,20 @@ test('dropRequestLevelFailures drops only request-level failure rows', () => {
     fail('req-unique-2', 'p2'),
   ]
   const legacySnapshot = JSON.parse(JSON.stringify(legacy))
-  const rows = [...storm, stormSuccess, ...three, ...mixed, ...repeated, ...legacy]
+  const rows = [...storm, stormSuccess, stormQuota, ...multi, ...three, ...mixed, ...repeated, ...legacy]
 
   const out = dropRequestLevelFailures(rows)
   assert.notEqual(out, rows, 'a new array is returned')
-  assert.equal(out.length, rows.length - 4, 'only the 4 storm failure rows are dropped')
-  assert.equal(out.filter(row => row.request_id === 'req-storm').length, 1,
-    'the success row of the request survives')
-  assert.equal(out.find(row => row.request_id === 'req-storm').failure_code, null)
+  assert.equal(out.length, rows.length - 12,
+    'the 4 storm SERVER rows + the 8 multi-signature rows are dropped')
+  const stormKept = out.filter(row => row.request_id === 'req-storm')
+  assert.equal(stormKept.length, 2, 'the success row AND the single-provider QUOTA survive')
+  assert.equal(stormKept.find(row => row.failure_code === null)?.failure_code, null)
+  assert.deepEqual(stormKept.find(row => row.failure_code === 'QUOTA'),
+    stormQuota, 'QUOTA on one provider is still account-level evidence')
+  const multiKept = out.filter(row => row.request_id === 'req-multi')
+  assert.equal(multiKept.length, 2, 'both request-level signatures go, QUOTA + success stay')
+  assert.equal(multiKept.find(row => row.failure_code === 'QUOTA')?.failure_message, 'balance')
   assert.equal(out.filter(row => row.request_id === 'req-three').length, 3, '3 providers stay')
   assert.equal(out.filter(row => row.request_id === 'req-mixed').length, 4,
     'different signatures never reach the threshold')
