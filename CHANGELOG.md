@@ -2,6 +2,26 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.2
+
+补丁版本（2.22.1 → 2.22.2，2026-11-30）：修复默认 `costDir` 下账本证据从未注入（P0），以及冷启动 L2 时间戳、outcome 键契约、ABORTED 证据口径三项（P1）；按语义 patch 递增。
+
+### 修复
+
+- **默认配置下账本证据从未注入（P0）**：未设置 `costDir` 时 `readCostConfig()` 返回 `dir: undefined`，证据读取用 `dir ? ... : []` 直接跳过整个账本证据族；此前所有 wiring 测试都显式传了 `costDir`，故六轮验收未发现。修复：默认路径解析为 meter 的目录（`initialCost.dir ?? meter.dir`，即 `~/.dsh/smart-provider`），2.15 兜底历史排序、2.16 SLA 标定、2.20 证据时间窗、2.21 请求级失败剔除、2.22 缓存占比折算在生产默认配置上首次真正生效；补不传 `costDir` 的 wiring 用例（临时 HOME 子进程隔离）与「有账本行但证据为空」的 info 防静默日志。真实账本默认路径回放：rows 116,243 / bytes 70,099,107 / truncated=false；reliability 6、speed 1、cacheShare 1、outcomes 309；SLA 4155/5627/8800；主路由 failRate 0.000807。
+- **冷启动 L2 回放时间戳口径（P1-1）**：`rebuildFromLedger` 对缺失 / 非法 `timestamp` 的行原按 `Date.now()` 处理，会覆盖 live success、制造启动冷却；改为 `fallbackNow=0`（`hydrateAccountEvidence` 传入），与 L1 的 `replayTimestamp()` 一致——无时间戳行输给任何 live 证据。
+- **outcome 证据键契约（P1-2）**：`observedOutcomes` 键统一为 `hop:provider/model`（行含 `actual_provider` / `actual_model` 时），否则回退 `account_id`；与 adapter 的 `outcomeRank` 查找一致，显式 accounts 配置下兜底排序信号不再 MISS。
+- **ABORTED 不计入证据（P1-3）**：新增 `isRouteEvidenceFailure`；`observedReliability` / `observedOutcomes` 跳过 ABORTED 行（reliability 连分母也不计），与实时路径「用户取消不是证据」一致；其它失败码行为不变。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：36 个测试文件 / tests 519 / pass 519 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-63 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：22 个测试文件 / tests 389 / pass 354 / fail 0 / skipped 35，退出码 0（2026-11-30 实测）。
+- 套件：`d1d2-wiring` 8、`fallback-intelligence` 30、`ranking` 48、`persistence` 21、`health` 66、`ledger-read` 10。
+- 真实账本默认路径回放：见「修复」段（rows 116,243 / bytes 70,099,107 / truncated=false；reliability 6、speed 1、cacheShare 1、outcomes 309；SLA 4155/5627/8800；主路由 failRate 0.000807）。
+- ABORTED 与显式账号键合成验证：20 成功 + 3 ABORTED → samples 20、failRate 0、outcomes `{ok:20,fail:0}`；显式 account 行聚合到 `hop:prov-a/model-x`；再加 5 SERVER → samples 25、failRate 5/25、slowRate 0。
+
 ## 2.22.1
 
 补丁版本（2.22.0 → 2.22.1，2026-11-30）：账本证据读取改为异步流式并加上界，插件退出时同步落盘队列；perf + fix，按语义 patch 递增。
