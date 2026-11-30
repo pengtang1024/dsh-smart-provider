@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.23.1'
+    const PLUGIN_VERSION = '2.23.2'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -1520,7 +1520,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     const ADVANCED_VOLATILE_KEYS = ['timeoutMs', 'fallbackMaxAttempts', 'fallbackBudgetMs', 'costDir', 'costEnabled']
     function AdvancedSettingsCard({ t, config, revision, mutate }) {
       const c = obj(config)
-      const [busy, setBusy] = useState(false)
+      const busyRef = useRef(false)
+      // A blur that lands while a save is in flight must not be dropped: keep
+      // the latest pending write and replay it after the current one settles.
+      const pendingRef = useRef(null)
+      const revisionRef = useRef(revision)
+      revisionRef.current = revision
       const [msg, setMsg] = useState(null)
       const [draft, setDraft] = useState(() => ({
         timeoutMs: Number.isFinite(Number(c.timeoutMs)) ? String(c.timeoutMs) : '',
@@ -1537,16 +1542,27 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         })
       }, [config])
       const saveValue = useCallback(async (key, value) => {
-        if (!ADVANCED_VOLATILE_KEYS.includes(key) || busy) return
-        setBusy(true)
+        if (!ADVANCED_VOLATILE_KEYS.includes(key)) return
+        if (busyRef.current) {
+          // Single-flight: remember the newest value instead of dropping it.
+          pendingRef.current = { key, value }
+          return
+        }
+        busyRef.current = true
         let ok = false
         try {
-          const res = await mutate([{ op: 'set', path: [key], value }], revision)
+          const res = await mutate([{ op: 'set', path: [key], value }], revisionRef.current)
           ok = res?.ok === true
         } catch { ok = false }
-        setBusy(false)
+        busyRef.current = false
         setMsg({ ok, msg: ok ? t('advancedParams.saved') : t('advancedParams.saveFailed') })
-      }, [busy, mutate, revision, t])
+        const pending = pendingRef.current
+        pendingRef.current = null
+        // Replay only if it differs from what was just saved (no duplicate write).
+        if (pending && (pending.key !== key || pending.value !== value)) {
+          void saveValue(pending.key, pending.value)
+        }
+      }, [mutate, t])
       // Blank / non-numeric input writes nothing (schema default stays).
       const commitNumber = (key, raw, min, max) => {
         if (raw === '') return

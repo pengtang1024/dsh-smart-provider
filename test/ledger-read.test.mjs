@@ -162,6 +162,38 @@ test('CostMeter.closeSync flushes the queued batch and ignores later records', a
   })
 })
 
+test('CostMeter.closeSync defers to an in-flight flush and preserves seq order', async () => {
+  await withDir(async dir => {
+    const meter = new CostMeter({ dir, batchSize: 2, flushIntervalMs: 60_000 })
+    const row = seq => ({
+      outerModel: 'auto', actualProvider: 'p', actualModel: 'm',
+      accountId: 'a', usage: {}, hopIndex: 0, requestId: `r-${seq}`,
+    })
+    meter.record(row(1))
+    meter.record(row(2)) // batchSize=2 -> an async flush starts with [1,2]
+    assert.equal(meter.flushing, true, 'the async flush must be in flight')
+    meter.record(row(3))
+    meter.record(row(4)) // queued behind the in-flight batch
+    assert.equal(meter.flushing, true)
+
+    meter.closeSync()
+    assert.equal(meter.closePending, true,
+      'closeSync must defer instead of writing before the in-flight batch')
+
+    await meter.close()
+    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map(text => JSON.parse(text))
+    assert.equal(rows.length, 4, 'no row is lost')
+    assert.deepEqual(rows.map(entry => entry.seq), [1, 2, 3, 4],
+      'rows land in seq order despite the mid-flight close')
+
+    meter.record(row(5)) // closed -> ignored
+    meter.closeSync()
+    const after = readFileSync(join(dir, 'cost.jsonl'), 'utf8').split('\n').filter(Boolean)
+    assert.equal(after.length, 4, 'records after closeSync stay ignored')
+  })
+})
+
 test('CostMeter writes non-finite token counts as 0, never null', async () => {
   await withDir(async dir => {
     const meter = new CostMeter({ dir, batchSize: 10 })

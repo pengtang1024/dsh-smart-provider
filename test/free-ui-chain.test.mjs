@@ -161,13 +161,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.23.1 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.23.2 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.23.1')
-  assert.match(client, /const PLUGIN_VERSION = '2\.23\.1'/)
+  assert.equal(pkg.version, '2.23.2')
+  assert.match(client, /const PLUGIN_VERSION = '2\.23\.2'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.23\.1$/m)
-  assert.ok(changelog.indexOf('## 2.23.1') < changelog.indexOf('## 2.23.0'))
+  assert.match(changelog, /^## 2\.23\.2$/m)
+  assert.ok(changelog.indexOf('## 2.23.2') < changelog.indexOf('## 2.23.1'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -607,4 +607,28 @@ test('P3-3: locale/*.json mirrors the inline dictionaries', () => {
     if (previousSet) assert.deepEqual(set, previousSet, 'all seven locale JSON files share one key set')
     previousSet = set
   }
+})
+
+test('ADV-2: a blur during an in-flight save is replayed, not dropped', () => {
+  const at = client.indexOf('function AdvancedSettingsCard(')
+  const end = client.indexOf('// ---- accounts + ranking', at)
+  const card = client.slice(at, end)
+  // Single-flight guard moved to a ref so the replay path cannot see stale busy;
+  // the old useState busy (never read, only triggered re-renders) is gone.
+  assert.doesNotMatch(card, /const \[busy, setBusy\] = useState\(false\)/,
+    'the dead busy useState must be removed')
+  assert.doesNotMatch(card, /\bsetBusy\(/, 'no setBusy call may remain')
+  assert.match(card, /const busyRef = useRef\(false\)/)
+  assert.match(card, /const pendingRef = useRef\(null\)/)
+  assert.match(card, /if \(busyRef\.current\) \{[\s\S]{0,160}?pendingRef\.current = \{ key, value \}/,
+    'a second write while busy is stored as pending')
+  assert.match(card, /await mutate\(\[\{ op: 'set', path: \[key\], value \}\]/)
+  // Exactly one mutate per save attempt (no concurrent content writes).
+  assert.equal((card.match(/await mutate\(/g) ?? []).length, 1)
+  // The pending value is replayed only when it differs from the saved value.
+  assert.match(card, /if \(pending && \(pending\.key !== key \|\| pending\.value !== value\)\) \{/)
+  assert.match(card, /void saveValue\(pending\.key, pending\.value\)/)
+  // Freshest revision is used for each attempt.
+  assert.match(card, /const revisionRef = useRef\(revision\)/)
+  assert.match(card, /revisionRef\.current = revision/)
 })
