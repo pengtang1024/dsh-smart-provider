@@ -2,6 +2,30 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.16.0
+
+功能版本（2.15.0 → 2.16.0，2026-11-30）：新增可配置 + 账本自动标定的速度 SLA（`ranking.speedSla`），修复硬编码 800/2500/8000ms 在大上下文 agent 负载下「快档不可达」的问题；按语义 minor 递增。
+
+### 新增
+
+- **速度 SLA 可配置 `ranking.speedSla`**：新增 5 个字段——`fastMs` / `normalMs` / `extremeMs`（TTFT 分档阈值，默认 800 / 2500 / 8000ms）与 `fastTps` / `normalTps`（只有 tps 时的分档阈值，默认 40 / 12）。缺省字段合并默认值；出现的字段必须是有限正数，且合并后必须满足 `fastMs < normalMs < extremeMs`、`fastTps > normalTps > 0`，否则整个对象判为无效。`ranking` 是 volatile 配置，改完即时生效、无需重启；优先级为「用户显式合法 `speedSla` > 账本标定 > 默认阈值」，`rankAccountsForHop`（live comparator）、`scoreAccounts`、`explainScore` 使用同一套有效 SLA，live 排序与「为什么」面板不会各说各话。
+- **账本自动标定 `observedSpeedSla`**：从 `cost.jsonl` 的成功请求 ttft 取 p40 / p75 / p95 作为 `fastMs` / `normalMs` / `extremeMs`（nearest-rank，取整并强制严格递增；tps 阈值不参与标定、保持默认）。样本门槛 200；`window=0`（默认）聚合全账本，`>0` 只取最后 N 行，样本不足不标定、回落默认。这是**负载级相对分位，不是绝对 SLA**：fast 恒约 40%，大上下文负载下「fast（ttft 4205ms）」是相对该负载的快，不是 4205ms 就绝对快；`explainScore` 按标定后的档位显示。诚实边界：账本速度样本约 99.98% 来自单一账号（`hop:x-opencode-free/hy4-flash-free`），标定是工作负载观测，不是全局 provider 能力声明。
+- **配置错误可见但不阻断**：`{}` / `null` / 全非法类型字段 = 「未配置」→ 静默，账本标定照常生效；有可用字段但排序/类型非法（如 `{fastMs:3000}` 与默认 `normalMs:2500` 冲突）= 配置错误 → 激活时 warn 恰好 1 次，并回落到「账本标定或默认阈值」，既不静默也不吞掉标定。
+- **测试**：新增 `test/speed-sla.test.mjs`（12 条纯逻辑：默认阈值 byte-identical、自定义/部分 SLA、p40/p75/p95 标定与样本门槛、window、非法值、用户优先、live comparator 接线）并注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单；`test/d1d2-wiring.test.mjs` 增至 5 条，新增 1 条 SLA wiring（证据注入、用户优先、非法配置 warn 恰好 1 次、空对象静默、volatile 编辑保留标定）。
+
+### 修复
+
+- **硬编码速度阈值在大上下文 agent 负载下「快档不可达」**：默认 800/2500/8000ms 假设交互式请求；真实 24h 账本 ttft p50 4529ms / p90 6865ms，硬编码下 fast 0 条 / normal 18392 / slow 14373（fast 0.0%）。全账本回放（116243 行 / 92056 条有效 ttft）标定出 `fastMs 4205 / normalMs 5855 / extremeMs 9848`（fastTps 40 / normalTps 12）后，分档变为 fast 36829 (40.0%) / normal 40864 (44.4%) / slow 14363 (15.6%)；同一批数据用硬编码 800/2500/8000 对照为 fast 0 (0.0%) / normal 51083 (55.5%) / slow 40973 (44.5%)。无标定且无用户配置时默认阈值保持不变（回归锁定 byte-identical）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：34 个测试文件 / tests 480 / pass 480 / fail 0 / skipped 0，退出码 0（2026-11-30 实测）。
+- `node scripts/run-tests.mjs --unit`：20 个测试文件 / tests 351 / pass 328 / fail 0 / skipped 23，退出码 0（2026-11-30 实测）。
+- 新套件：`test/speed-sla.test.mjs` 12/12；`test/d1d2-wiring.test.mjs` 5/5（含 1 条 SLA wiring），均退出码 0。
+- 账本回放（全账本 `window=0`，116243 行 / 92056 条有效 ttft）：`observedSpeedSla` → fastMs 4205 / normalMs 5855 / extremeMs 9848；备选口径 `window=50000` → 4195 / 5650 / 8802（分档 39.7% / 42.6% / 17.7%）。
+- 版本四处一致 `2.16.0`（package.json / client.js / FX3-5 测试 / CHANGELOG）。
+
 ## 2.15.0
 
 功能版本（2.14.0 → 2.15.0，2026-11-30）：新增账本派生速度证据与 TTFT 主导分档、兜底轮次智能化（账本结果排序 + provider 轮转 / 轮次上限 / 同类失败签名早停）；按语义 minor 递增。

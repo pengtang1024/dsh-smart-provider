@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.14.0 tag 指向 6bdecc3（本地，尚未 push），含 D1/D2 的可靠性证据与时长长尾进评分（34c6cb3）；c633ab5 的账本派生速度证据与 ttft 主导分档**不在 v2.14.0 tag 里**，属 2.15.0 内容。本轮「兜底轮次智能化」（含 provider 轮转与 code+message 签名早停）已落地工作区并通过复验（GO：全量门禁 33 files / 467 tests / 467 pass / 0 fail / 0 skipped，退出码 0），版本 **2.15.0 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.15.0 已提交（8dc8531，本地，未打 tag、未 push），含兜底轮次智能化与对应文档；本轮 2.16.0「可配置 + 账本标定的速度 SLA」已落地工作区并通过复验（GO：全量门禁 34 files / 480 tests / 480 pass / 0 fail / 0 skipped，退出码 0），版本 **2.16.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -32,7 +32,7 @@
 
 ### 设计文档核验：哪些是真缺口、哪些是文档过期、哪些禁止复活
 - **文档过期（已实现）**：auto 强度动态裁决（SPEC §4 的偏向+任务信号已在 tier-ids.js:124-143,239-280 与 adapter.js:698-759 完整落地并有测试）、chains.auto→smart 迁移、自动测速、quotaCost、position 自动推导一期。
-- **真缺口**：dynamicAuto 接线、账本 token 配比反哺 estimateTypicalCost（C5）、首启三选一偏好向导、TTFT SLA 可配置、拓扑 P1 观测接线、probe 计费置信度（依赖宿主透传 billing_source）、quotaRemaining 额度硬健康（连占位都没有；设计写明 future）。
+- **真缺口**：dynamicAuto 接线、账本 token 配比反哺 estimateTypicalCost（C5）、首启三选一偏好向导、拓扑 P1 观测接线、probe 计费置信度（依赖宿主透传 billing_source）、quotaRemaining 额度硬健康（连占位都没有；设计写明 future）。
 - **明确否决、禁止复活**：独立第四 reasoning 档、全局强度开关、请求级强度状态、关键词/长度/轮次启发式、judge 模型、六因素统一线性加权、机器学习/多臂老虎机跨模型全局择优、预装免费链首、thrifty/swift 自动推导、探测分组二期（需用户先拍板判定口径）。
 
 ## 推荐提升路径（按优先级；P0/P1/D1/D2 已落地，剩余候选见文末）
@@ -63,7 +63,7 @@
 - 做法：从 cost.jsonl 的 input/output/cache_read/cache_write 统计 effectiveMix，作为 estimateTypicalCost 的默认输入；用户显式 tokenMix 优先。已是 C5 的设计承诺，账本解析与配置占位都在，只需接线。
 - 价值：让"cost-first"真的按本机真实用量算，而不是拍脑袋的静态配比。
 
-### P2（下一批，先看 P0/P1 效果再定）：TTFT SLA 可配置（ranking.js:341-347 阈值 800/2500ms 硬编码）；拓扑 P1 观测接线（账本 provider/account_id 基数推断 aggregator）；首启三选一向导；probe 计费置信度根因（需确认宿主是否透传 billing_source）；quotaRemaining 占位与手填额度余量。
+### P2（下一批，先看 P0/P1 效果再定）：✅ TTFT SLA 已落地（2.16.0，实现为「可配置 + 账本标定」：`ranking.speedSla` + `observedSpeedSla`）；剩余：拓扑 P1 观测接线（账本 provider/account_id 基数推断 aggregator）、首启三选一向导、probe 计费置信度根因（需确认宿主是否透传 billing_source）、quotaRemaining 占位与手填额度余量。
 
 ## 智能决策数据维度扩展（D1–D4）
 
@@ -111,11 +111,24 @@
 
 复验结论（task-6，2026-11-30）：全量门禁 33 files / tests 467 / pass 467 / fail 0 / skipped 0，退出码 0；`--unit` 19 files / tests 338 / pass 316 / fail 0 / skipped 22，退出码 0；`fallback-intelligence` 20/20（纯 Node 2 pass / 18 skip）、account-pool + fallback 57/57、四个 wiring 套件 18/18、config + loading 10/10，均退出码 0。结论：**GO**。
 
-### 下一批候选（2026-11-30 更新）
+## 本轮（2.16.0）落地：可配置 + 账本标定的速度 SLA
+
+落地内容（工作区已改，2.16.0 待提交/未推送）：
+- **`ranking.speedSla` 可配**：5 字段 `fastMs` / `normalMs` / `extremeMs` / `fastTps` / `normalTps`（默认 800 / 2500 / 8000 / 40 / 12），缺省合并默认值；出现字段必须有限正数且合并后满足 `fastMs < normalMs < extremeMs`、`fastTps > normalTps > 0`，否则整对象无效。`ranking` 是 volatile，改完即时生效；优先级用户显式合法值 > 账本标定 > 默认，`rankAccountsForHop` / `scoreAccounts` / `explainScore` 同一套。
+- **`observedSpeedSla` 账本标定**：成功行 ttft 的 p40 / p75 / p95（nearest-rank、取整、强制严格递增；tps 阈值不标定），样本门槛 200，`window=0` 全账本 / `>0` 最后 N 行。**负载级相对分位，不是绝对 SLA**：fast 恒约 40%，大上下文下「fast（ttft 4205ms）」是相对该负载的快。
+- **配置错误语义**：`{}` / `null` / 全非法类型 = 未配置（静默，标定照常生效）；有可用字段但非法（如 `{fastMs:3000}` 与默认 `normalMs:2500` 冲突）= 激活时 warn 恰好 1 次并回落「标定或默认」，不吞标定。
+- **测试**：`test/speed-sla.test.mjs` 12 条（纯逻辑，已进 `--unit` 白名单）；`test/d1d2-wiring.test.mjs` 5 条（含 1 条 SLA wiring：证据注入、用户优先、非法 warn 恰好 1 次、空对象静默、volatile 编辑保留标定）。
+
+账本回放（task-9，2026-11-30）：全账本 116243 行 / 92056 条有效 ttft → `fastMs 4205 / normalMs 5855 / extremeMs 9848`（fastTps 40 / normalTps 12）；标定后分档 fast 36829 (40.0%) / normal 40864 (44.4%) / slow 14363 (15.6%)，硬编码 800/2500/8000 对照 fast 0 (0.0%) / normal 51083 (55.5%) / slow 40973 (44.5%)；备选口径 `window=50000` → 4195 / 5650 / 8802（分档 39.7% / 42.6% / 17.7%）。真实 24h 样本（32765 条）硬编码下 fast 0 / normal 18392 / slow 14373。
+
+复验结论（task-15，2026-11-30）：全量门禁 34 files / tests 480 / pass 480 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 351 / pass 328 / fail 0 / skipped 23，退出码 0；`speed-sla` 12/12、`d1d2-wiring` 5/5，均退出码 0。结论：**GO**。
+
+## 下一批候选（2026-11-30 更新）
 - **D3 缓存友好度**（保留）：cache read 占比折算进 effectiveCost，需样本门槛。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
 - **兜底 outcome 证据窗口化**：`observedOutcomes` 已支持 `window` 参数，但调用方当前按全账本聚合（`window=0`）；可评估最近 N 行窗口，避免历史成功永久压制近期退化路由。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
+- **速度 SLA 标定窗口与样本门槛调优**：当前默认全账本（`window=0`）/ 200 样本；备选 `window=50000` 口径 4195 / 5650 / 8802（分档 39.7% / 42.6% / 17.7%），可评估按负载窗口标定。
 
 ## 明确不做（设计已否决 / 条件未满足）
 - 被否决：独立第四 reasoning 档、全局强度开关、请求级强度状态、关键词/长度/轮次启发式、judge 模型、六因素线性加权、ML/多臂老虎机、预装免费链首、thrifty/swift 自动推导。
@@ -126,7 +139,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 33 files / tests 467 / pass 467 / fail 0 / skipped 0，退出码 0；`--unit` 19 files / tests 338 / pass 316 / fail 0 / skipped 22，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 34 files / tests 480 / pass 480 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 351 / pass 328 / fail 0 / skipped 23，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0-1/P0-2、P1-1/P1-2、D1/D2 均已落地；v2.14.0 tag 指向 6bdecc3（本地，尚未 push），c633ab5 的账本速度证据与 ttft 分档属 2.15.0 内容。本轮兜底轮次智能化（provider 轮转 + code+message 签名早停）已落地工作区并通过复验（GO），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.15.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3 或兜底 outcome 证据窗口化。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、兜底轮次智能化、速度 SLA 均已落地；v2.15.0 已提交（8dc8531，本地，未打 tag、未 push），2.16.0 工作区已改并通过复验（GO），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.16.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、兜底 outcome 证据窗口化或 SLA 标定窗口调优。本文档只规划，不含任何代码改动。
