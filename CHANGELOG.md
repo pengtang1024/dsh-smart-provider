@@ -2,6 +2,25 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.4
+
+补丁版本（2.22.3 → 2.22.4，2026-11-30）：测试 hermetic 化 + 健康命令改读权威源 + 两处死代码清理；按语义 patch 递增。
+
+### 修复
+
+- **`smart-health` / `smart-status` 改读权威健康源**：两者此前只读 legacy `adapter.cooldowns` Map；`healthSingleCooldown` 开启时该 Map 从不写入，命令会误报「全健康」，与设置页 health-snapshot 相反。现统一走 `healthReader()`（与设置页同源：L2 account-health 优先、legacy cooldown 兜底）；`smart-health` 每行新增 `state`，`smart-status` 的 `cooldowns` 改为 snapshot 的 COOLING 行并新增 `health:{enabled,accounts,cooling}` 摘要，旧字段保留。
+- **测试 hermetic 化**：`p1-wiring` 4 处、`timeout-wiring` 2 处 `apply` 改传空临时 `costDir`，不再读用户真实账本（套件耗时 0.91s → 0.16s）；`pricing` gen fixture 改用临时 `DSH_HOME`（从 `DSH_NODE_EXECUTABLE` / 安装根定位真实 yaml 包，不依赖 `$HOME`），整套门禁在空临时 HOME 下也全绿。
+- **清理**：删除两处死代码（adapter 的无效 `relatedId` 三元、ranking 的未用 `values` 聚合）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- 全量（真实 HOME）：36 个测试文件 / tests 527 / pass 527 / fail 0 / skipped 0，退出码 0（2026-11-30 实测，独立跑 2 次一致）。
+- 全量（空临时 HOME）：36 个测试文件 / tests 527 / pass 527 / fail 0 / skipped 0，退出码 0（关键证据）。
+- `node scripts/run-tests.mjs --unit`：22 个测试文件 / tests 396 / pass 359 / fail 0 / skipped 37，退出码 0（2026-11-30 实测）。
+- 套件：`p1-wiring` 10、`timeout-wiring` 2、`pricing` 12。
+- 连续 3 次 wiring 套件稳定；`smart-health` 在 `singleCooldown` 下报告 L2 COOLING（`healthy=false`、`state=COOLING`、`remainingMs>0`），`smart-status` 的 `cooldowns` 含该账号且 `health.cooling≥1`。
+
 ## 2.22.3
 
 补丁版本（2.22.2 → 2.22.3，2026-11-30）：五项审计 P2 清理 + 早停签名测试补强；按语义 patch 递增。

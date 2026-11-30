@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.22.2 已提交（cbbcd6d，本地，未打 tag、未 push），含审计 P0/P1 修复；本轮 2.22.3「审计 P2 清理（一）」已落地工作区并通过复验（GO：全量门禁 36 files / 526 tests / 526 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.22.3 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.22.3 已提交（c6b94f1，本地，未打 tag、未 push），含审计 P2 清理（一）；本轮 2.22.4「测试 hermetic + 健康命令权威源」已落地工作区并通过复验（GO：真实 HOME 与空临时 HOME 下全量均 36 files / 527 tests / 527 pass / 0 fail，独立跑 2 次一致），版本 **2.22.4 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -260,6 +260,16 @@
 
 复验结论（task-71，2026-11-30）：全量门禁 36 files / tests 526 / pass 526 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 22 files / tests 396 / pass 359 / fail 0 / skipped 37，退出码 0；`fallback-intelligence` 32、`ranking` 52、`d1d2-wiring` 8、`ledger-read` 11、`evidence-recency` 6。结论：**GO**。
 
+## 补丁轮（2.22.4）：测试 hermetic + 健康命令权威源
+
+落地内容（工作区已改，2.22.4 待提交/未推送）：
+- **测试 hermetic**：`p1-wiring` 4 处 + `timeout-wiring` 2 处 `apply` 改传空临时 `costDir`（套件 0.91s → 0.16s）；`pricing` gen fixture 改用临时 `DSH_HOME`（从 `DSH_NODE_EXECUTABLE` / 安装根锚定真实 yaml 包，不依赖 `$HOME`）。
+- **健康命令权威源**：`smart-health` / `smart-status` 统一走 `healthReader()`（L2 优先、legacy cooldown 兜底）；`smart-health` 行新增 `state`；`smart-status` 的 `cooldowns` 改为快照 COOLING 行 + `health:{enabled,accounts,cooling}` 摘要；修复 `healthSingleCooldown` 下误报「全健康」。
+- **清理**：两处死代码（adapter 无效 `relatedId` 三元、ranking 未用 `values` 聚合）。
+- **测试**：`p1-wiring` 10、`timeout-wiring` 2、`pricing` 12；全量 36 / 527。
+
+复验结论（task-73，2026-11-30）：真实 HOME 全量 36 files / 527 tests / 527 pass / 0 fail / 0 skipped 退出码 0（独立跑 2 次一致）；空临时 HOME 同样 527/527/0/0 退出码 0（关键证据）；`--unit` 22 files / 396 tests / 359 pass / 0 fail / 37 skipped 退出码 0；`p1-wiring` 10、`timeout-wiring` 2、`pricing` 12；连续 3 次 wiring 套件稳定。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - ✅ **D3 缓存友好度**：已完成（2.22.0：`observedCacheShare` + prompt 权重折算，见「智能决策数据维度扩展」D3 与「本轮（2.22.0）落地」）。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
@@ -269,6 +279,7 @@
 - **账本体积增长与归档**：当前 116,243 行 / 70MB、日增约 10MB；256MB 读取上界约覆盖 25 天，可评估按天归档 / 压缩，或让读取上界与证据窗口联动。
 - **测试 hermetic 化（P2）**：6 处既有 `apply` 用例未传 `costDir`，会只读用户真实账本（实测无环境依赖，+0.75s）；后续补空临时 `costDir` 即可隔离。
 - **审计 P2 清理（二）**：按 verifier 清单继续清理剩余 P2（本轮已完成五项：签名统一、分层轮转、未来时间上界、smart-status 公开视图、token 清洗）。
+- **pricing yaml 包锚定（P2）**：`findYamlPackage` 写死 `/opt/DSH NEXT`、`/usr/lib/dsh-next`，本机从 passwd 真实 home 的 profile 命中；跨机器布局变化会失效（有 passwd 兜底）。后续改为从 DSH 安装根解析，缺失时 skip。
 - ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是 `evidenceWindowDays` 时间窗（默认 3 天），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
@@ -283,7 +294,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 36 files / tests 526 / pass 526 / fail 0 / skipped 0，退出码 0；`--unit` 22 files / tests 396 / pass 359 / fail 0 / skipped 37，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：真实 HOME 与空临时 HOME 下全量均 36 files / tests 527 / pass 527 / fail 0 / skipped 0，退出码 0；`--unit` 22 files / tests 396 / pass 359 / fail 0 / skipped 37，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）均已落地；v2.22.2 已提交（cbbcd6d，本地，未打 tag、未 push），2.22.3 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.3 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、测试 hermetic 化、审计 P2 清理（二）、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源均已落地；v2.22.3 已提交（c6b94f1，本地，未打 tag、未 push），2.22.4 工作区已改并通过复验（GO，独立跑 2 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.4 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、pricing yaml 锚定、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
