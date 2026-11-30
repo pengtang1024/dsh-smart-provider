@@ -36,6 +36,7 @@ import {
   normalizeSpeedSla, // validate/merge a user or evidence SLA (band ordering)
   hasSlaValues, // shared "does this SLA object carry a usable field" predicate
   observedOutcomes, // fallback ordering: per-route success/failure history
+  filterRecentRows, // 3-day evidence window for outcome + speed-SLA signals
 } from './lib/ranking.js'
 
 /**
@@ -506,6 +507,12 @@ export function apply(ctx, config = Config({})) {
       // SAME rows. Each signal is independent: an explicit user config for one
       // (tokenMix / speed) blocks only that injection, never the others.
       const rows = readLedgerRows()
+      // RECENCY: outcome history and the speed SLA answer "how is this route
+      // doing NOW", so they must not be held hostage by week-old rows (one
+      // route's 87 successes ended 6 days ago and still led the paid group).
+      // Token mix is an aggregate and reliability/speed keep their own last-N
+      // window, so those stay on the full ledger.
+      const recentRows = filterRecentRows(rows)
       const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
       const rel = observedReliability(rows)
       // HONESTY: ~99.98% of the ledger's effective speed samples belong to a
@@ -525,10 +532,28 @@ export function apply(ctx, config = Config({})) {
           userSla.raw,
         )
       }
-      const sla = userSla.explicit ? null : observedSpeedSla(rows)
-      // Fallback history: which discovered routes have EVER succeeded. Only
+      const sla = userSla.explicit ? null : observedSpeedSla(recentRows)
+      // Diagnostics only (never routing/scoring): tell "no ledger yet" (normal,
+      // silent) apart from "the recent window has too few usable ttft samples",
+      // which is why the SLA silently stays at the default bands.
+      // 200 mirrors observedSpeedSla's default minSamples; its signature and
+      // behaviour stay untouched.
+      if (!userSla.explicit && sla === null && recentRows.length > 0) {
+        const usableTtft = recentRows.reduce((count, row) => {
+          if (!row || typeof row !== 'object') return count
+          const code = row.failure_code
+          if (code != null && code !== '') return count // failures are never speed evidence
+          const ttft = Number(row.ttft_ms)
+          return Number.isFinite(ttft) && ttft > 0 ? count + 1 : count
+        }, 0)
+        ctx.logger?.info?.(
+          'dsh-smart-provider: speed SLA keeps the default bands: %d usable ttft sample(s) in the recent window (%d row(s)) is below the 200-sample minimum',
+          usableTtft, recentRows.length,
+        )
+      }
+      // Fallback history: which discovered routes have succeeded RECENTLY. Only
       // orders the last-resort round; it never feeds the score.
-      const outcomes = observedOutcomes(rows)
+      const outcomes = observedOutcomes(recentRows)
       if (!mix && !rel && !speed && !sla && !outcomes) return () => {}
       let next = lateRanking
       if (mix) {
@@ -549,7 +574,10 @@ export function apply(ctx, config = Config({})) {
         speed && 'speed evidence', sla && 'speed SLA',
         outcomes && 'outcome evidence',
       ].filter(Boolean).join(' + ')
-      ctx.logger?.info?.('dsh-smart-provider: injected ledger-derived %s into ranking', injected)
+      ctx.logger?.info?.(
+        'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last 3d, %d/%d ledger rows)',
+        injected, recentRows.length, rows.length,
+      )
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: ledger ranking evidence injection failed: %o', error)
     }
