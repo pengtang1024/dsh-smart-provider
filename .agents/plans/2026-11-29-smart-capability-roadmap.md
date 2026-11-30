@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.16.0 已提交（f7ea49b，本地，未打 tag、未 push），含速度 SLA 可配置 + 账本标定；本轮 2.17.0「兜底墙钟预算」已落地工作区并通过复验（GO：全量门禁 34 files / 486 tests / 486 pass / 0 fail / 0 skipped，退出码 0），版本 **2.17.0 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.17.0 已提交（0ea4355，本地，未打 tag、未 push），含兜底墙钟预算；本轮 2.18.0「预算截断超时 + 证据 3 天窗口」已落地工作区并通过复验（GO：全量门禁 35 files / 494 tests / 494 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.18.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -136,12 +136,30 @@
 
 复验结论（task-21，2026-11-30）：全量门禁 34 files / tests 486 / pass 486 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 356 / pass 328 / fail 0 / skipped 28，退出码 0；`fallback-intelligence` 25/25（纯 Node 2 pass / 23 skip）、`config` 7/7、`speed-sla` 12/12、`d1d2-wiring` 5/5，均退出码 0。结论：**GO**。
 
+## 本轮（2.18.0）落地：预算截断超时 + 证据 3 天窗口
+
+落地内容（工作区已改，2.18.0 待提交/未推送）：
+- **预算截断超时**：每次兜底尝试 timeout = `max(1, min(该次配置超时, 剩余预算))`，最坏等待从 2.17.0 的「预算 + 一次完整超时」收敛到 ≈预算；配置链不受影响（2 跳 ×200ms / 预算 50ms → 200/201ms 都跑满）。仍不 abort 已发出内容的请求；截断超时按 SERVER 归类并写冷却/健康证据，属自伤信号的已知取舍（P2-3）。
+- **证据 3 天窗口**：`filterRecentRows` 只给 `observedOutcomes` 与 `observedSpeedSla` 喂最近 3 天行；缺失/非法 timestamp 保留；tokenMix 全量聚合、reliability/speed 全量 + window=200 不变；窗口内有效 ttft <200 回落默认 SLA 并有 info（无账本静默）。
+- **测试**：新增 `test/evidence-recency.test.mjs` 6 条（已进 `--unit` 白名单）；`test/fallback-intelligence.test.mjs` 25→27 条（截断末跳 deadline、大预算不截断）。
+
+账本回放（task-24，2026-11-30）：
+- 116,243 行中 3 天窗口 55,511 行（47.8%），有效 ttft 54,774。
+- SLA：全量 4205/5855/9848 → 近 3 天 4158/5631/8809。
+- outcome：成功组 5→4；`opencode-go/deepseek-v4.1-flash` `{ok:87,fail:2}` → `{ok:0,fail:2}`（6 天前成功不再压制近期路由）。
+- 预算截断实测：3 路由 ×160ms / 预算 240ms → 兜底末跳 79–81ms（脚本 160ms）、兜底轮 ≈240ms = 预算；配置链 2 跳 ×200ms / 预算 50ms → 两跳各 200/201ms 都跑满、不受影响。
+
+已知轻微（不阻塞发布）：用户闲置 >3 天导致窗口为空时静默回落默认分档（日志只在 `recentRows` 非空时打）；日志里的「200-sample minimum」是 `observedSpeedSla` 默认值的字面镜像。
+
+复验结论（task-28，2026-11-30）：全量门禁 35 files / tests 494 / pass 494 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 21 files / tests 364 / pass 334 / fail 0 / skipped 30，退出码 0；`fallback-intelligence` 27、`evidence-recency` 6、`speed-sla` 12、`d1d2-wiring` 5、`config` 7。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - **D3 缓存友好度**（保留）：cache read 占比折算进 effectiveCost，需样本门槛。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
-- **兜底 outcome 证据窗口化**：`observedOutcomes` 已支持 `window` 参数，但调用方当前按全账本聚合（`window=0`）；可评估最近 N 行窗口，避免历史成功永久压制近期退化路由。
+- **证据窗口长度调优**：当前 outcome 与 SLA 统一用 3 天（`filterRecentRows`）；可评估按负载 / 使用频率自适应窗口，或把窗口参数化为配置。
+- **截断超时的健康信号去噪**：截断超时按 SERVER 写冷却/健康证据，属自伤信号；可评估专用失败码或对预算截断跳过冷却。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
-- **速度 SLA 标定窗口与样本门槛调优**：当前默认全账本（`window=0`）/ 200 样本；备选 `window=50000` 口径 4195 / 5650 / 8802（分档 39.7% / 42.6% / 17.7%），可评估按负载窗口标定。
+- **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是最近 3 天（`filterRecentRows`），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
 - **兜底预算与超时联动标定**：默认 60s 预算 / 30s 单次超时 ≈ 2 次挂起尝试；可评估按交互 / background 分档预算，以及与 `timeoutMs` 的联合调优。
 
 ## 明确不做（设计已否决 / 条件未满足）
@@ -153,7 +171,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 34 files / tests 486 / pass 486 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 356 / pass 328 / fail 0 / skipped 28，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 35 files / tests 494 / pass 494 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 364 / pass 334 / fail 0 / skipped 30，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算均已落地；v2.16.0 已提交（f7ea49b，本地，未打 tag、未 push），2.17.0 工作区已改并通过复验（GO），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.17.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、兜底 outcome 证据窗口化、SLA 标定窗口调优或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口均已落地；v2.17.0 已提交（0ea4355，本地，未打 tag、未 push），2.18.0 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.18.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、证据窗口长度调优、截断超时健康信号去噪或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。

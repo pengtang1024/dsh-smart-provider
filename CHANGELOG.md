@@ -2,6 +2,30 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.18.0
+
+功能版本（2.17.0 → 2.18.0，2026-11-30）：兜底预算升级为真正墙钟上限（每次兜底尝试的 deadline 被剩余预算截断），账本派生证据加 3 天时效窗口；按语义 minor 递增。
+
+### 新增
+
+- **兜底预算升级为真正墙钟上限**：2.17.0 的预算只在下一次 dispatch 前检查（最坏等待 = 预算 + 一次完整超时）；2.18.0 起每次兜底尝试的超时 = `max(1, min(该次配置超时, 剩余预算))`，最坏等待收敛到约预算。实测 3 路由 ×160ms、预算 240ms → 兜底末跳 79–81ms（脚本 160ms）、兜底轮 ≈240ms = 预算；配置链 2 跳 ×200ms、预算 50ms → 两跳各 200/201ms 都跑满、不受影响。仍不 abort 已发出内容的请求；只有已 emit 内容（establishment boundary 后超时解除）或宿主忽略 AbortSignal 时才可能超出预算。
+- **账本派生证据加 3 天时效窗口**：`observedOutcomes` 与 `observedSpeedSla` 只使用最近 3 天的账本行（`filterRecentRows`；缺失/非法 timestamp 的行保留），避免 6 天前的成功长期压制近期表现。`observedTokenMix` 仍用全量聚合配比，`observedReliability` / `observedSpeed` 仍用全量 + 各自 last-N 窗口（window=200）——口径不同是有意为之。窗口内有效 ttft <200 时 SLA 回落默认 800/2500/8000，并在有近期行时打一条 info 说明样本不足（无账本则静默）。
+- **测试**：新增 `test/evidence-recency.test.mjs`（6 条纯逻辑：窗口边界含端点、无/非法 timestamp 保留、epoch 毫秒、消费方只吃近期证据）并注册进 `--unit` 白名单；`test/fallback-intelligence.test.mjs` 25→27 条（预算截断末跳 deadline、大预算不截断）。
+
+### 修复
+
+- **旧成功长期压制近期路由**：真实账本 116,243 行、3 天窗口 55,511 行（47.8%，有效 ttft 54,774）；SLA 由全量 4205/5855/9848 收敛到近 3 天 4158/5631/8809；`opencode-go/deepseek-v4.1-flash` 的 `{ok:87,fail:2}` 变为 `{ok:0,fail:2}`（6 天前成功不再压制近期路由），成功组 5→4。
+- **截断超时按 SERVER 归类**（与既有 30s 超时同口径），会为该账号写冷却/健康证据——这是自有 deadline 的自伤信号，属已知取舍；最终错误保留最后失败。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：35 个测试文件 / tests 494 / pass 494 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-28 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：21 个测试文件 / tests 364 / pass 334 / fail 0 / skipped 30，退出码 0（2026-11-30 实测）。
+- 新/相关套件：`fallback-intelligence` 27 条、`evidence-recency` 6 条、`speed-sla` 12 条、`d1d2-wiring` 5 条、`config` 7 条。
+- 账本回放：3 天窗口 55,511/116,243 行（47.8%，有效 ttft 54,774）；SLA 4205/5855/9848 → 4158/5631/8809；outcome 成功组 5→4、`opencode-go/deepseek-v4.1-flash` {ok:87,fail:2}→{ok:0,fail:2}。
+- 预算截断实测：3 路由×160ms/预算 240ms → 兜底末跳 79–81ms、兜底轮 ≈240ms；配置链 2 跳×200ms/预算 50ms → 200/201ms 均跑满。
+
 ## 2.17.0
 
 功能版本（2.16.0 → 2.17.0，2026-11-30）：新增兜底轮墙钟预算 `fallbackBudgetMs`，修复 attempt 上限不约束实际等待时长的问题；按语义 minor 递增。
