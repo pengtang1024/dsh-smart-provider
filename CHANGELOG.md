@@ -2,6 +2,28 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.21.0
+
+功能版本（2.20.0 → 2.21.0，2026-11-30）：新增「每请求一个 request_id」与请求级失败剔除 `dropRequestLevelFailures`，请求级失败（如 422 风暴）不再污染可靠性 / outcome 证据；按语义 minor 递增。
+
+### 新增
+
+- **每请求一个 `request_id`**：adapter 在 `stream()` 开始时生成一次 UUID，同一请求的配置链尝试与兜底轮尝试共享同一个 id 写入账本；`CostMeter.record` 缺省 / 空串仍回退 `randomUUID()`，旧调用与旧行行为不变。
+- **请求级失败剔除 `dropRequestLevelFailures(rows,{minProviders:4})`**：回读证据时按 `request_id` 分组；同一请求内同一失败签名（`failure_code` + 完整脱敏 `failure_message`）覆盖 ≥4 个不同 provider 时，剔除该请求的失败行（成功行保留）。与兜底同类失败早停同一判定口径；历史行 `request_id` 唯一 → 对旧账本 no-op。`index.js` 只把剔除后的 evidenceRows 用于 outcome / reliability / speed / SLA，`tokenMix` 仍用全量；日志含 `request-level dropped=N`。
+- **测试**：`fallback-intelligence` 28→30（CostMeter 显式 requestId 共享 / 空值 UUID、一次请求多跳同 id）、`ranking` 43→44（4 provider 剔除、3 provider 保留、不同签名不聚合、同 provider 重复算一个、无 id / 历史行保留、`minProviders` 生效）。
+
+### 修复
+
+- **请求级失败不再污染证据**：422 风暴类失败会同时盖在数百条路由上，旧行为把它当每路由失败写进 reliability / outcome；现在按请求级签名剔除失败行（成功行保留），减少误惩罚。限制（保守方向）：一个请求级请求会剔除其全部失败行（含同请求内不同签名，如 QUOTA）；账号级冷却 / 健康仍由 adapter 单独写入，不受影响；签名用完整脱敏 message，若同类失败在 4 个 provider 上各带 provider 前缀则不聚合（保守；真实风暴主签名覆盖 10 provider 仍成立）；`cost-stats` / `query-cost` 的失败笔数仍包含这些行（行照写），与证据层剔除是两套口径；`minProviders` 是内部参数、无配置入口，暂不做上下限保护。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：35 个测试文件 / tests 502 / pass 502 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-40 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：21 个测试文件 / tests 372 / pass 339 / fail 0 / skipped 33，退出码 0（2026-11-30 实测）。
+- 套件：`fallback-intelligence` 30、`ranking` 44、`account-pool` 37、`query-cost` 11。
+- 账本回放：历史 116,243 行 / 116,243 唯一 `request_id` → 剔除 0；近 3 天 55,477 行 → 剔除 0；合成风暴 5 行 → 保留 1 条成功行、剔除 4 条失败行；一次请求 3 跳 → 同一 `request_id`；两次请求 → 两个 id。
+
 ## 2.20.0
 
 功能版本（2.19.0 → 2.20.0，2026-11-30）：新增统一的账本证据时间窗 `ranking.evidenceWindowDays`，并修复可靠性/速度证据被 row-window=200 与历史风暴挤空的问题；按语义 minor 递增。
