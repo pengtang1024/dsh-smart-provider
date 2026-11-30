@@ -44,6 +44,7 @@ const UNIT_TESTS = [
   'test/health.test.mjs',
   'test/ranking.test.mjs',
   'test/query-cost.test.mjs',
+  'test/cost-stats-cache.test.mjs',
   'test/routing-tier.test.mjs',
   'test/chain-tier.test.mjs',
   'test/tier-ids.test.mjs',

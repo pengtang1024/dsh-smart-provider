@@ -914,32 +914,19 @@ export function apply(ctx, config = Config({})) {
       return { kind: 'text', text: JSON.stringify({ accounts: rows }) }
     })
     register('smart-cost', 'Smart provider cost estimate', () => {
-      // CostMeter has no totalCostUsd()/rowCount(): read the JSONL ledger
-      // directly so an empty ledger still returns a real {rows:0} structure.
-      let rows = []
-      // Follow the LIVE meter (identical default when unconfigured) so a hot
-      // costDir edit moves this command with the writer instead of the old dir.
-      const source = meter.dir
-      try {
-        const text = readFileSync(join(source, 'cost.jsonl'), 'utf8')
-        rows = text.split('\n').filter(Boolean).map(line => {
-          try { return JSON.parse(line) } catch { return null }
-        }).filter(Boolean)
-      } catch { /* no ledger yet -> empty rows */ }
-      let total = 0
-      for (const r of rows) total += Number(r?.estimated_cost_usd ?? 0)
+      // Same cached reader the remote/settings surface uses: the 70MB ledger is
+      // read at most once per mtime/size until the 30s TTL, not on every call.
+      // Follow the LIVE meter dir (identical default when unconfigured) so a hot
+      // costDir edit moves this command with the writer.
+      const stats = readCostStats(meter.dir)
       return {
         kind: 'text',
         text: JSON.stringify({
-          estimatedCostUsd: Number(total.toFixed(12)),
-          records: rows.length,
-          rows: rows.length,
-          source,
-          byProvider: rows.reduce((acc, r) => {
-            const p = r?.actual_provider ?? 'unknown'
-            acc[p] = (acc[p] ?? 0) + Number(r?.estimated_cost_usd ?? 0)
-            return acc
-          }, {}),
+          estimatedCostUsd: stats.estimatedCostUsd,
+          records: stats.records,
+          rows: stats.records,
+          source: stats.source,
+          byProvider: stats.byProvider,
         }),
       }
     })
