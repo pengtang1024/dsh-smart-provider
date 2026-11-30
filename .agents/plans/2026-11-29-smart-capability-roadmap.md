@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-12-01）**：v2.22.7 已提交（98b3fd0，本地，未打 tag、未 push），含客户端契约修复（一）；本轮 2.22.8「客户端 P2 清理（一）」已落地工作区并通过复验（GO：全量 37 files / 539 tests / 539 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.22.8 待提交/未推送**。
+**当前状态（2026-12-01）**：v2.22.8 已提交（4dbedd9，本地，未打 tag、未 push），含客户端 P2 清理（一）；本轮 2.22.9「客户端 P2 清理（二）」已落地工作区并通过复验（GO：全量 37 files / 542 tests / 542 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.22.9 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -321,6 +321,20 @@
 
 复验结论（task-94 / task-95，2026-12-01）：全量门禁 37 files / 539 tests / 539 pass / 0 fail / 0 skipped 退出码 0（独立跑 3 次一致，且 `git diff --check` exit 0）；`--unit` 23 files / 408 tests / 370 pass / 0 fail / 38 skipped 退出码 0；7 语言成对检查；真实调用链测试覆盖账号 / 路由两表。结论：**GO**。
 
+## 补丁轮（2.22.9）：客户端 P2 清理（二）
+
+落地内容（工作区已改，2.22.9 待提交/未推送）：
+- **i18n**：策略 / 预设改 `labelKey` / `descKey`（28 键）+ costPill 3 键，7 语言内联补齐；渲染只经 `t()`，三数据区无 CJK；`MODEL_LABELS` 去中文括号只留品牌名。
+- **cost pill**：统计起点缺失显示「无通道」空态；手动刷新有 disabled / 刷新中 / 已刷新 / 错误反馈；正常轮询不变。
+- **`injected()` 合并**：单次 `smartProvider` 解析，`costService` 同源。
+- **死代码**：删除 `VIRTUAL_MODEL_IDS` / `DEFAULT_VIRTUAL_MODEL` / `jsonParse` / `FREE_MODEL_STATUS` / `cfg.cost` 回退；`CUSTOM_PROVIDERS` / `CUSTOM_MODELS` 因 `scripts/gen-custom-routes.mjs` marker 与 registry 引用保留。
+- **README 入口口径**：`fallbackMaxAttempts` / `fallbackBudgetMs` / `timeoutMs` / `costDir` / `costEnabled` 无自定义设置页控件，走插件配置表单 / 配置文件（volatile 生效无需重启）。
+- **测试**：`free-ui-chain` 19、`health-ui` 3、`stats-host` 7、`remote-surface` 16（全量 37 / 542）。
+
+已知轻微（不阻塞发布）：`locale/*.json` 打包镜像未同步 31 个新键（当前无消费方，未来宿主侧 surface 需补）；刷新 notice 常驻不清空。
+
+复验结论（task-97，2026-12-01）：全量门禁 37 files / 542 tests / 542 pass / 0 fail / 0 skipped 退出码 0（独立跑 3 次一致）；`--unit` 23 files / 411 tests / 373 pass / 0 fail / 38 skipped 退出码 0；7 语言成对检查、三数据区无 CJK、cost pill 状态机测试。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - ✅ **D3 缓存友好度**：已完成（2.22.0：`observedCacheShare` + prompt 权重折算，见「智能决策数据维度扩展」D3 与「本轮（2.22.0）落地」）。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
@@ -335,6 +349,9 @@
 - **pricing yaml 缺失的 CI 断言**：无 yaml 的安装上 2 条 gen 用例会 skip；CI 建议显式断言 yaml 可用。
 - **成本统计增量读取（P2）**：detail 翻页到新 offset 仍整读一次账本（≤200 行/页、8 条上限）；可评估按行偏移增量读取，或把分页结果与账本身份绑定得更细。
 - ✅ **客户端契约审计（二）**：已完成（2.22.8：9 键删除 + flat→nested 回退迁移 + 保存后无 flat 键测试；另含 health 空态 / dock slot / ru 词表 / 实测计费显示）。
+- ✅ **客户端契约审计（三）**：已完成（2.22.9：i18n 28+3 键 + cost pill 空态/刷新 + injected 合并 + 死代码清理 + README 入口口径）。
+- **locale 镜像同步（P2）**：`locale/*.json` 打包镜像未同步 2.22.9 的 31 个新键（当前无消费方），未来宿主侧 surface 需补。
+- **cost pill notice 自动清除（P2）**：刷新 notice 常驻不清空。
 - ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是 `evidenceWindowDays` 时间窗（默认 3 天），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
@@ -349,7 +366,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 37 files / tests 539 / pass 539 / fail 0 / skipped 0，退出码 0；`--unit` 23 files / tests 408 / pass 370 / fail 0 / skipped 38，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 37 files / tests 542 / pass 542 / fail 0 / skipped 0，退出码 0；`--unit` 23 files / tests 411 / pass 373 / fail 0 / skipped 38，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源、健康层请求级去噪、成本统计缓存、客户端契约修复（一）、客户端 P2 清理（一）均已落地；v2.22.7 已提交（98b3fd0，本地，未打 tag、未 push），2.22.8 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.8 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、健康回放前 3 家、pricing yaml 锚定/CI 断言、成本统计增量读取、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源、健康层请求级去噪、成本统计缓存、客户端契约修复（一）、客户端 P2 清理（一）、客户端 P2 清理（二）均已落地；v2.22.8 已提交（4dbedd9，本地，未打 tag、未 push），2.22.9 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.9 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、locale 镜像同步、cost pill notice 清除、健康回放前 3 家、pricing yaml 锚定/CI 断言、成本统计增量读取、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。

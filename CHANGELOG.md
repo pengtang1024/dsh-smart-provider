@@ -2,6 +2,27 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.9
+
+补丁版本（2.22.8 → 2.22.9，2026-12-01）：设置页 i18n 化、cost pill 空态/刷新反馈、`injected()` 合并、死代码清理、配置入口口径修正；按语义 patch 递增。
+
+### 修复
+
+- **设置页标签 i18n 化**：策略 / 预设改 `labelKey` / `descKey`（28 键）+ costPill 3 键（`noChannel` / `refreshed` / `refreshing`），7 语言内联字典补齐；渲染路径只走 `t()`，三数据区无 CJK；`MODEL_LABELS` 去掉中文括号、只留中性品牌名，英文 / 其它语言按 UI 语言显示。
+- **cost pill 空态与刷新反馈**：统计起点缺失时显示「无通道」空态（不再静默早退）；手动刷新有 disabled / 刷新中 / 已刷新 / 错误反馈；正常轮询不变。
+- **`injected()` 合并**：单次解析 `smartProvider`，`costService` 同源，行为不变。
+- **死代码清理**：删除 `VIRTUAL_MODEL_IDS` / `DEFAULT_VIRTUAL_MODEL` / `jsonParse` / `FREE_MODEL_STATUS` / `cfg.cost` 回退（含 `snapCost` / `hasSnapCost`）；`CUSTOM_PROVIDERS` / `CUSTOM_MODELS` 因被 `scripts/gen-custom-routes.mjs` 的 marker 块与 registry 引用而保留。
+- **README 配置入口口径**：自定义设置页没有 `fallbackMaxAttempts` / `fallbackBudgetMs` / `timeoutMs` / `costDir` / `costEnabled` 控件，这些键通过插件配置表单 / 配置文件修改（无需重启）；不再宣称设置页有入口。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 542 / pass 542 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；task-97 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 411 / pass 373 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`free-ui-chain` 19、`health-ui` 3、`stats-host` 7、`remote-surface` 16。
+- 7 语言成对检查；三数据区无 CJK 断言；cost pill 状态机测试。
+- 已知轻微：`locale/*.json` 打包镜像未同步这 31 个新键（当前代码无消费方，未来宿主侧 surface 需补）；刷新 notice 常驻不清空。
+
 ## 2.22.8
 
 补丁版本（2.22.7 → 2.22.8，2026-12-01）：客户端 P2 清理（flat ranking 残留、健康层关闭空态、dock slot、ru 词表、实测计费显示）；按语义 patch 递增。
