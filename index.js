@@ -860,6 +860,12 @@ export function apply(ctx, config = Config({})) {
         providerCount = ids.length
         registered = ids.includes('smart')
       } catch { /* registry unavailable -> report false, never a false green */ }
+      // Health comes from the SAME authoritative snapshot the settings page
+      // reads (L2 account-health + legacy fallback inside healthReader), not
+      // from the legacy cooldown Map alone: with healthSingleCooldown on, that
+      // Map is never written and the command used to disagree with the UI.
+      const snapshot = healthReader()
+      const cooling = snapshot.accounts.filter(row => row.state === 'COOLING')
       return {
         kind: 'text',
         text: JSON.stringify({
@@ -868,7 +874,14 @@ export function apply(ctx, config = Config({})) {
           chains: Object.keys(adapter.chains),
           accounts: adapter.accountPool.byId.size,
           ranking: publicRankingView(adapter.ranking),
-          cooldowns: [...adapter.cooldowns.entries()].map(([id, v]) => ({ id, ...v })),
+          cooldowns: cooling.map(row => ({
+            id: row.id, reason: row.reason, until: row.until, remainingMs: row.remainingMs,
+          })),
+          health: {
+            enabled: snapshot.enabled,
+            accounts: snapshot.accounts.length,
+            cooling: cooling.length,
+          },
         }),
       }
     })
@@ -886,19 +899,18 @@ export function apply(ctx, config = Config({})) {
       return { kind: 'text', text: JSON.stringify({ credentials, count: credentials.length }) }
     })
     register('smart-health', 'Smart provider account health', () => {
-      const now = Date.now()
-      const rows = [...adapter.accountPool.byId.values()].map(a => {
-        const cool = adapter.cooldowns.get(a.id)
-        const cooling = !!cool && cool.until > now
-        return {
-          id: a.id,
-          provider: a.provider,
-          healthy: !cooling,
-          coolReason: cooling ? cool.reason : null,
-          coolRemainingMs: cooling ? cool.until - now : 0,
-          usage: adapter.accountPool.usage.get(a.id) ?? 0,
-        }
-      })
+      // Authoritative health source (health-snapshot): L2 state wins; the
+      // legacy cooldown map is only a fallback inside the snapshot builder.
+      const snapshot = healthReader()
+      const rows = snapshot.accounts.map(row => ({
+        id: row.id,
+        provider: row.provider,
+        healthy: row.state !== 'COOLING',
+        state: row.state,
+        coolReason: row.reason,
+        coolRemainingMs: row.remainingMs,
+        usage: row.usage,
+      }))
       return { kind: 'text', text: JSON.stringify({ accounts: rows }) }
     })
     register('smart-cost', 'Smart provider cost estimate', () => {

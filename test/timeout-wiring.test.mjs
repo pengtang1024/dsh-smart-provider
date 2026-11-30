@@ -13,6 +13,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /**
  * Minimal cordis-shaped ctx that captures the adapter apply() registers and the
@@ -57,25 +60,31 @@ function makeHarness() {
 }
 
 test('apply() passes the user timeoutMs config to the adapter at construction', async () => {
+  // Hermetic costDir: a default one would read the user's real ledger.
+  const dir = mkdtempSync(join(tmpdir(), 'timeout-hermetic-'))
+  try {
   const { apply } = await import('../index.js')
   const { ctx, adapterRef } = makeHarness()
   // timeoutMs is a volatile field: at activation the loader hands it as a
   // {get()} ref, exactly like defaultEffort. index.js must unwrap it.
-  const config = { timeoutMs: { get: () => 47_000 }, health: false }
+  const config = { timeoutMs: { get: () => 47_000 }, health: false, costDir: dir }
   apply(ctx, config)
 
   const adapter = adapterRef.current
   assert.ok(adapter, 'apply() must register a SmartAdapter')
   assert.equal(adapter.timeoutMs, 47_000, 'the user timeout must reach the constructed adapter')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('apply() propagates a timeout-only volatile edit to the live adapter without restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'timeout-hermetic-'))
+  try {
   const { apply } = await import('../index.js')
   const { ctx, adapterRef, emit } = makeHarness()
   // Volatile fields are {get()} refs the loader commits into; model a settings
   // page edit by changing what the SAME ref returns, then firing the event.
   const holder = { value: 30_000 }
-  const config = { timeoutMs: { get: () => holder.value }, health: false }
+  const config = { timeoutMs: { get: () => holder.value }, health: false, costDir: dir }
   apply(ctx, config)
 
   const adapter = adapterRef.current
@@ -84,4 +93,5 @@ test('apply() propagates a timeout-only volatile edit to the live adapter withou
   holder.value = 90_000
   emit('loader/volatile-update', ['timeoutMs'])
   assert.equal(adapter.timeoutMs, 90_000, 'a timeout-only volatile edit must reach the live adapter')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

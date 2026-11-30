@@ -5,11 +5,13 @@
  * Self-contained: the "user table" cases write a temp JSON file into os.tmpdir()
  * and delete it afterwards; nothing is left in the repo.
  */
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import {
+  existsSync, mkdirSync as mkDir, readFileSync, symlinkSync, writeFileSync, mkdtempSync, rmSync,
+} from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
+import { dirname, join } from 'node:path'
 
 const HERE = new URL('.', import.meta.url).pathname
 const EXAMPLE_PATH = join(HERE, '..', 'lib', 'pricing.example.json')
@@ -197,7 +199,43 @@ test('C3-4: missing reasoning/cacheOutput fields still degrade to output (rankin
 const { spawnSync } = await import('node:child_process')
 const { mkdtempSync: mkTmp2, mkdirSync, writeFileSync: wFile, rmSync: rmDir } = await import('node:fs')
 const PKG_ROOT = join(HERE, '..')
-const REAL_HOME = process.env.HOME // spawn with real HOME so registry-lib finds the yaml package
+
+/**
+ * registry-lib loads the real `yaml` package from a DSH profile anchor. The
+ * generated tests used to point DSH_HOME at the developer's real ~/.dsh, which
+ * breaks under an empty temporary HOME (the audit's hermetic-gate requirement).
+ * Build a throwaway DSH_HOME that anchors the REAL yaml package (located from
+ * DSH_NODE_EXECUTABLE / known install roots, NOT from $HOME), so the suite is
+ * hermetic in both environments.
+ */
+function findYamlPackage() {
+  const candidates = []
+  const exe = process.env.DSH_NODE_EXECUTABLE
+  if (exe) candidates.push(join(dirname(exe), 'resources', 'app.asar.unpacked', 'node_modules', 'yaml'))
+  candidates.push('/opt/DSH NEXT/resources/app.asar.unpacked/node_modules/yaml')
+  candidates.push('/usr/lib/dsh-next/resources/app.asar.unpacked/node_modules/yaml')
+  if (process.env.HOME) candidates.push(join(process.env.HOME, '.dsh', 'profiles', 'desktop', 'node_modules', 'yaml'))
+  // Empty-HOME gate: $HOME is a throwaway dir but the passwd entry still points
+  // at the real install profile that ships the `yaml` toolchain package.
+  try {
+    const realHome = userInfo().homedir
+    if (realHome) candidates.push(join(realHome, '.dsh', 'profiles', 'desktop', 'node_modules', 'yaml'))
+  } catch { /* no passwd entry: the env candidates are all we have */ }
+  return candidates.find(candidate => existsSync(join(candidate, 'package.json')))
+}
+
+const YAML_PKG = findYamlPackage()
+const FIXTURE_DSH_HOME = mkdtempSync(join(tmpdir(), 'gen-dsh-home-'))
+const FIXTURE_PROFILE = join(FIXTURE_DSH_HOME, 'profiles', 'desktop')
+mkDir(join(FIXTURE_PROFILE, 'node_modules'), { recursive: true })
+writeFileSync(join(FIXTURE_PROFILE, 'package.json'),
+  '{"name":"dsh-smart-provider-test-fixture","private":true}\n', 'utf8')
+if (YAML_PKG) {
+  try {
+    symlinkSync(YAML_PKG, join(FIXTURE_PROFILE, 'node_modules', 'yaml'), 'dir')
+  } catch { /* existing symlink is fine */ }
+}
+after(() => rmSync(FIXTURE_DSH_HOME, { recursive: true, force: true }))
 
 // ---------------------------------------------------------------------------
 // task-40: buildPricing() must not synthesize a zero-price row for a route
@@ -279,7 +317,7 @@ function runGen(home) {
     cwd: PKG_ROOT,
     encoding: 'utf8',
     timeout: 60000,
-    env: { ...process.env, HOME: home, DSH_HOME: REAL_HOME + '/.dsh' },
+    env: { ...process.env, HOME: home, DSH_HOME: FIXTURE_DSH_HOME },
   })
 }
 

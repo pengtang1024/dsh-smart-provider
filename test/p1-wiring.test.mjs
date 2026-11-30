@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { priceForExact } from '../lib/pricing.js'
 import { observedTokenMix, scoreAccounts } from '../lib/ranking.js'
+import { noteFailure } from '../lib/account-health.js'
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
@@ -38,8 +39,11 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     for (const fn of [...(handlers.get(event) ?? [])]) fn(payload)
   }
   const reconfigureCalls = []
+  const adapters = []
+  const commands = new Map()
   const runtime = {
     registerAdapter(_names, adapter) {
+      adapters.push(adapter)
       const original = adapter.reconfigure.bind(adapter)
       adapter.reconfigure = arg => {
         reconfigureCalls.push(arg)
@@ -56,11 +60,21 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     llm: runtime,
     on,
     effect(fn) { fn(); return () => {} },
-    get() { return undefined },
+    get(name) {
+      if (name === 'commands') {
+        return {
+          register: entry => {
+            commands.set(entry.name, entry.handler)
+            return () => {}
+          },
+        }
+      }
+      return undefined
+    },
     reflect: { provide() {} },
     logger: { info() {}, warn() {}, error() {} },
   }
-  return { ctx, reconfigureCalls, emit }
+  return { ctx, reconfigureCalls, emit, adapters, commands }
 }
 
 function ledgerRows(count, input, output) {
@@ -68,12 +82,15 @@ function ledgerRows(count, input, output) {
 }
 
 test('auto-chain discovery reconfigure carries all four derived tier chains', async () => {
+  // Hermetic costDir: a default one would read the user's real ~70MB ledger.
+  const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
+  try {
   const { apply } = await import('../index.js')
   const { ctx, reconfigureCalls } = makeHarness({
     listProviders: () => ['p-alpha', 'p-beta'],
     listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
   })
-  apply(ctx, { health: false })
+  apply(ctx, { health: false, costDir: dir })
   await flush(); await flush()
 
   assert.ok(reconfigureCalls.length >= 1, 'discovery must reach adapter.reconfigure()')
@@ -88,9 +105,12 @@ test('auto-chain discovery reconfigure carries all four derived tier chains', as
   // Cold start has no measured TTFT, so the speed chain must honestly equal
   // the neutral chain (documented limitation, not a defect).
   assert.deepEqual(chains.speed, chains.smart)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('free chain head needs exact price evidence, not a "free" model name (C4)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
+  try {
   const { apply } = await import('../index.js')
   const { ctx, reconfigureCalls } = makeHarness({
     listProviders: () => ['workbuddy', 'x-opencode-free'],
@@ -98,7 +118,7 @@ test('free chain head needs exact price evidence, not a "free" model name (C4)',
       ? ['hy4flash-free', 'alpha-model']
       : ['hy4-flash-free'],
   })
-  apply(ctx, { health: false })
+  apply(ctx, { health: false, costDir: dir })
   await flush(); await flush()
 
   const { chains } = reconfigureCalls.at(-1)
@@ -114,9 +134,12 @@ test('free chain head needs exact price evidence, not a "free" model name (C4)',
   const measured = priceForExact('x-opencode-free', 'hy4-flash-free')
   assert.equal(measured.estimated, false, 'the exact zero-price row is real evidence')
   assert.equal(measured.priceTier, 'free')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('explicitly configured chains stay authoritative: discovery does not reconfigure', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
+  try {
   const { apply } = await import('../index.js')
   const { ctx, reconfigureCalls } = makeHarness({
     listProviders: () => ['p-alpha'],
@@ -124,12 +147,14 @@ test('explicitly configured chains stay authoritative: discovery does not reconf
   })
   apply(ctx, {
     health: false,
+    costDir: dir,
     chains: { smart: [{ provider: 'mine', model: 'private' }] },
   })
   await flush(); await flush()
 
   assert.equal(reconfigureCalls.length, 0,
     'discovery must skip reconfigure entirely when the user configured chains')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('cold-start ledger mix is injected as effectiveMix and reaches scoreAccounts', async () => {
@@ -282,6 +307,8 @@ test('volatile update preserves tierChains + effectiveMix (no explicit config)',
 })
 
 test('volatile update: explicit user chains / tokenMix stay authoritative', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
+  try {
   const { apply } = await import('../index.js')
   // User explicitly configured chains via a volatile ref; a volatile edit must
   // follow the NEW user value, not the derived tier chains.
@@ -289,6 +316,7 @@ test('volatile update: explicit user chains / tokenMix stay authoritative', asyn
   const rankingHolder = { value: { tokenMix: { input: 3, output: 7 } } }
   const config = {
     health: false,
+    costDir: dir,
     chains: { get: () => chainsHolder.value },
     ranking: { get: () => rankingHolder.value },
   }
@@ -312,6 +340,7 @@ test('volatile update: explicit user chains / tokenMix stay authoritative', asyn
     'explicit tokenMix: volatile edit must follow the new user tokenMix')
   assert.equal(last.ranking.effectiveMix, undefined,
     'explicit tokenMix must NOT carry an injected effectiveMix')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('volatile accounts edit survives a later chain discovery (single late state)', async () => {
@@ -368,4 +397,43 @@ test('volatile accounts edit survives a later chain discovery (single late state
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('smart-health reads the authoritative health layer when singleCooldown is on', async () => {
+  // E2A: with healthSingleCooldown the legacy adapter.cooldowns Map is never
+  // written. The commands must report the L2 account-health state, otherwise
+  // they contradict the settings page (health-snapshot).
+  const dir = mkdtempSync(join(tmpdir(), 'p1-health-'))
+  try {
+    const { apply } = await import('../index.js')
+    const { ctx, adapters, commands } = makeHarness()
+    apply(ctx, {
+      health: { healthSingleCooldown: true },
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+    })
+    await flush()
+
+    const adapter = adapters.at(-1)
+    assert.ok(adapter?.accountHealth, 'the health layer must be constructed')
+    const accountId = [...adapter.accountPool.byId.keys()][0]
+    assert.ok(accountId, 'the configured chain yields one implicit account')
+
+    noteFailure(adapter.accountHealth, accountId, { kind: 'QUOTA' }, Date.now())
+    assert.equal(adapter.cooldowns.size, 0,
+      'the legacy cooldown Map stays empty on the singleCooldown branch')
+
+    const health = JSON.parse(commands.get('smart-health')().text)
+    const row = health.accounts.find(account => account.id === accountId)
+    assert.ok(row, 'smart-health must report the account')
+    assert.equal(row.healthy, false, 'L2 COOLING must surface as unhealthy')
+    assert.equal(row.state, 'COOLING')
+    assert.ok(row.coolRemainingMs > 0, 'the remaining cooldown comes from the L2 record')
+
+    const status = JSON.parse(commands.get('smart-status')().text)
+    assert.ok(status.cooldowns.some(entry => entry.id === accountId),
+      'smart-status must list the L2 cooling account')
+    assert.equal(status.health.cooling >= 1, true)
+    assert.equal(status.health.enabled, true)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
