@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.15.0 已提交（8dc8531，本地，未打 tag、未 push），含兜底轮次智能化与对应文档；本轮 2.16.0「可配置 + 账本标定的速度 SLA」已落地工作区并通过复验（GO：全量门禁 34 files / 480 tests / 480 pass / 0 fail / 0 skipped，退出码 0），版本 **2.16.0 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.16.0 已提交（f7ea49b，本地，未打 tag、未 push），含速度 SLA 可配置 + 账本标定；本轮 2.17.0「兜底墙钟预算」已落地工作区并通过复验（GO：全量门禁 34 files / 486 tests / 486 pass / 0 fail / 0 skipped，退出码 0），版本 **2.17.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -123,12 +123,26 @@
 
 复验结论（task-15，2026-11-30）：全量门禁 34 files / tests 480 / pass 480 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 351 / pass 328 / fail 0 / skipped 23，退出码 0；`speed-sla` 12/12、`d1d2-wiring` 5/5，均退出码 0。结论：**GO**。
 
+## 本轮（2.17.0）落地：兜底墙钟预算
+
+落地内容（工作区已改，2.17.0 待提交/未推送）：
+- **`fallbackBudgetMs`（volatile，默认 60000ms）**：兜底轮从第一次兜底尝试起累计计时，达到预算即停止本轮并保留最后一个失败；只约束发现路由兜底轮，配置链不读该预算（配置链语义完全不变）。
+- **与 cap / 早停独立**：`fallbackMaxAttempts`（默认 32、上限 500）、同类失败签名早停、墙钟预算三者独立，取最先触发者。
+- **不 abort 在途尝试**：到点只跳过下一次 dispatch，最坏等待 = 预算 + 一次进行中尝试（默认 30s 超时下 60s≈2 次挂起尝试），不是硬 60s。
+- **非法值回落、无上限**：0 / 负数 / 非法回落默认 60s（不是关闭保护）；无上限——显式极大值等于用户自行关闭保护，属用户选择。
+- **测试**：`test/fallback-intelligence.test.mjs` 20→25 条（预算触发、不影响配置链、cap/预算先触发、非法值回落、零可调度账号路径）；`test/config.test.mjs` 7 条（新增 fallbackBudgetMs volatile/60000 默认断言）。
+
+修复动机：attempt 上限不约束实际等待时长——32 次 × 默认 30s 超时最坏约 16 分钟（background 120s 更久），历史账本出现过 300s TIMEOUT 长尾。
+
+复验结论（task-21，2026-11-30）：全量门禁 34 files / tests 486 / pass 486 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 356 / pass 328 / fail 0 / skipped 28，退出码 0；`fallback-intelligence` 25/25（纯 Node 2 pass / 23 skip）、`config` 7/7、`speed-sla` 12/12、`d1d2-wiring` 5/5，均退出码 0。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - **D3 缓存友好度**（保留）：cache read 占比折算进 effectiveCost，需样本门槛。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
 - **兜底 outcome 证据窗口化**：`observedOutcomes` 已支持 `window` 参数，但调用方当前按全账本聚合（`window=0`）；可评估最近 N 行窗口，避免历史成功永久压制近期退化路由。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前默认全账本（`window=0`）/ 200 样本；备选 `window=50000` 口径 4195 / 5650 / 8802（分档 39.7% / 42.6% / 17.7%），可评估按负载窗口标定。
+- **兜底预算与超时联动标定**：默认 60s 预算 / 30s 单次超时 ≈ 2 次挂起尝试；可评估按交互 / background 分档预算，以及与 `timeoutMs` 的联合调优。
 
 ## 明确不做（设计已否决 / 条件未满足）
 - 被否决：独立第四 reasoning 档、全局强度开关、请求级强度状态、关键词/长度/轮次启发式、judge 模型、六因素线性加权、ML/多臂老虎机、预装免费链首、thrifty/swift 自动推导。
@@ -139,7 +153,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 34 files / tests 480 / pass 480 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 351 / pass 328 / fail 0 / skipped 23，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 34 files / tests 486 / pass 486 / fail 0 / skipped 0，退出码 0；`--unit` 20 files / tests 356 / pass 328 / fail 0 / skipped 28，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、兜底轮次智能化、速度 SLA 均已落地；v2.15.0 已提交（8dc8531，本地，未打 tag、未 push），2.16.0 工作区已改并通过复验（GO），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.16.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、兜底 outcome 证据窗口化或 SLA 标定窗口调优。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算均已落地；v2.16.0 已提交（f7ea49b，本地，未打 tag、未 push），2.17.0 工作区已改并通过复验（GO），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.17.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、兜底 outcome 证据窗口化、SLA 标定窗口调优或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。

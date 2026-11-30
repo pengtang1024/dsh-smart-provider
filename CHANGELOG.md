@@ -2,6 +2,26 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.17.0
+
+功能版本（2.16.0 → 2.17.0，2026-11-30）：新增兜底轮墙钟预算 `fallbackBudgetMs`，修复 attempt 上限不约束实际等待时长的问题；按语义 minor 递增。
+
+### 新增
+
+- **兜底轮墙钟预算 `fallbackBudgetMs`**：新增 volatile 配置（默认 `60000`ms），从**第一次兜底尝试**起累计计时，达到预算即停止本轮并保留最后一个失败。只约束「发现路由兜底轮」，配置链语义完全不变（配置链不读预算）；与 `fallbackMaxAttempts`、同类失败签名早停是三个独立限制，取最先触发者。**到点只跳过下一次 dispatch，不 abort 进行中的尝试**——最坏等待 = 预算 + 一次进行中尝试（默认 30s 单次超时下 60s≈2 次挂起尝试），不是硬 60s 上限。非法 / 0 / 负数回落默认 60s（不是关闭保护）；**无上限**——显式设极大值等于用户自行关闭保护，属用户选择。
+
+### 修复
+
+- **attempt 上限不约束实际等待时长**：`fallbackMaxAttempts` 只限制「尝试多少次」，不限制「等多久」——32 次 × 默认 30s 单次超时最坏约 16 分钟（background 120s 更久），历史账本出现过 300s TIMEOUT 长尾。新增 `fallbackBudgetMs` 把兜底轮的墙钟等待收敛到默认 60s（最坏 60s + 一次在途尝试），不再只靠次数间接兜底。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：34 个测试文件 / tests 486 / pass 486 / fail 0 / skipped 0，退出码 0（2026-11-30 实测）。
+- `node scripts/run-tests.mjs --unit`：20 个测试文件 / tests 356 / pass 328 / fail 0 / skipped 28，退出码 0（2026-11-30 实测）。
+- `test/fallback-intelligence.test.mjs` 25 条（20→25：预算触发、不影响配置链、cap/预算先触发、非法值回落、零可调度账号路径），Electron 下 25/25；纯 Node 下 2 pass / 23 skip。`test/config.test.mjs` 7 条；`test/speed-sla.test.mjs` 12 条；`test/d1d2-wiring.test.mjs` 5 条，均退出码 0。
+- 版本四处一致 `2.17.0`（package.json / client.js / FX3-5 测试 / CHANGELOG）。
+
 ## 2.16.0
 
 功能版本（2.15.0 → 2.16.0，2026-11-30）：新增可配置 + 账本自动标定的速度 SLA（`ranking.speedSla`），修复硬编码 800/2500/8000ms 在大上下文 agent 负载下「快档不可达」的问题；按语义 minor 递增。
