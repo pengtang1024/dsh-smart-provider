@@ -2,6 +2,29 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.0
+
+功能版本（2.21.1 → 2.22.0，2026-11-30）：新增 `observedCacheShare` 与缓存占比折算进典型成本估算（D3）；按语义 minor 递增。
+
+### 新增
+
+- **`observedCacheShare`**：从账本成功行按账号聚合 prompt 的缓存命中占比 `share = Σcache_read_tokens / Σ(input_tokens + cache_read_tokens)`，默认 `minSamples=20`；失败行 / 无效 usage / 零 prompt 跳过，样本不足无条目；返回 `{accountId:{share,samples}}`，不改入参。
+- **缓存占比折算进成本估算**：`estimateTypicalCost` 在**非显式 tokenMix**且该账号有有效 `cacheShareEvidence` 时，把 prompt 部分（input + cacheRead 权重之和）按 share 重分配（`input' = prompt*(1-share)`、`cacheRead' = prompt*share`，prompt 总量不变、output/cacheWrite 不变），再按价格表 blend；显式 tokenMix 不重分配；cacheRead 价格缺省回退 input 时数学上是 no-op。`tokenMixExplicit` 是归一化配置里的内部 provenance（默认/派生 false、用户显式 true、二次归一化保持），只存在于 adapter 内部 ranking 对象，**不进用户配置 / 序列化 / 表单**。
+- **接线**：`index.js` 用 evidenceRows 计算 `observedCacheShare` 并注入 `cacheShareEvidence`（与 reliability / speed 同路径，volatile 编辑会 carry），日志含 `cache-share accounts=N`。
+
+### 修复
+
+- **全局 tokenMix 把缓存路由成本估高**：付费路由约 79% 的 prompt token 是缓存命中，DEFAULT mix 按普通 input 计价会估高；按账号真实命中率重分配后，在合成价格表 `{input:3e-6, cacheRead:3e-7, output:1.5e-5}` + DEFAULT mix 下，无证据 `2.735294e-6` → 有证据 `1.645558e-6`（-39.84%）。**这不是普适折扣**：换成账本观测 mix（约 96% 缓存）时，同一付费路由的 79% 低于全局口径，估算反而约 **+92.75%**（主路由因接近全局口径约 -0.2%）——规则是「按账号真实命中率重分配 prompt 权重；命中率低于全局口径的账号更贵、高于的更便宜」。免费路由价格 0，有无证据均为 0，D3 无成本影响；付费路由 / 账号池在价格表含 cacheRead 时生效。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：35 个测试文件 / tests 505 / pass 505 / fail 0 / skipped 0，退出码 0（2026-11-30 实测；task-48 独立跑 3 次一致）。
+- `node scripts/run-tests.mjs --unit`：21 个测试文件 / tests 375 / pass 341 / fail 0 / skipped 34，退出码 0（2026-11-30 实测）。
+- 套件：`ranking` 46、`d1d2-wiring` 7、`fallback-intelligence` 30。
+- 真实账本回放（116,243 行）：主路由 `hop:x-opencode-free/hy4-flash-free` 全账本 share=0.960008（115,272 样本）、3 天窗 0.952886（54,721）；付费路由 `opencode-go/deepseek-v4.1-flash` share=0.790753（87）。
+- 合成价格表对比：见「修复」段（DEFAULT mix `2.735294e-6` → `1.645558e-6`，-39.84%）；观测 mix 方向性见同段。
+
 ## 2.21.1
 
 补丁版本（2.21.0 → 2.21.1，2026-11-30）：请求级失败剔除改为按签名精确剔除，`resolveEvidenceWindowDays` 显式拒绝 boolean/array；按语义 patch 递增。

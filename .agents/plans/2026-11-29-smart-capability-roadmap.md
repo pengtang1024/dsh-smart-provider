@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-11-30）**：v2.21.0 已提交（aa81a72，本地，未打 tag、未 push），含请求级失败剔除；本轮 2.21.1「按签名精确剔除 + 证据窗类型拒绝」已落地工作区并通过复验（GO：全量门禁 35 files / 502 tests / 502 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.21.1 待提交/未推送**。
+**当前状态（2026-11-30）**：v2.21.1 已提交（96cd20a，本地，未打 tag、未 push），含按签名精确剔除 + 类型拒绝；本轮 2.22.0「D3 缓存占比折算」已落地工作区并通过复验（GO：全量门禁 35 files / 505 tests / 505 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.22.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -85,11 +85,12 @@
 - 价值：长尾卡死路由降权，减少"请求成功但用户等到崩溃"的体感落差。
 - ✅ **已完成（34c6cb3 + c633ab5；34c6cb3 随 v2.14.0 tag，c633ab5 属 2.15.0）**：时长长尾进速度惩罚；c633ab5 补齐账本派生速度证据与 ttft 主导分档，慢首字节不再被高 tps 洗成快档。
 
-### D3（P2）：缓存友好度
+### D3（P2）：缓存友好度 ✅ 已完成（2.22.0）
 - 问题：cache_read_tokens / cache_write_tokens 目前只进 P1-2 的 token 配比（estimateTypicalCost），没有做成"缓存命中率高 = 实际更便宜更快"的选路信号。
 - 数据证据：账本已记录这两个字段，可算 cache read 占比；但近 48h 零计费、数据稀疏，需样本门槛才能下结论。
 - 做法与边界：从账本算 cache read 占比，折算进 effectiveCost；设样本门槛避免稀疏误判。不做：证据尚弱，不把它做成独立高权重因子，不因单次缓存命中就永久偏向某路由。
 - 价值：对重复上下文场景，缓存命中的路由更划算。
+- ✅ **已完成（2.22.0，工作区已改，待提交/未推送）**：`observedCacheShare`（minSamples=20）+ `estimateTypicalCost` prompt 权重折算；实测主路由 share=0.960008（115,272 样本）/3 天窗 0.952886（54,721），付费路由 0.790753（87）；DEFAULT mix 合成价格表 2.735294e-6 → 1.645558e-6（-39.84%），观测 mix 下付费路由约 +92.75%（方向性见「本轮（2.22.0）落地」）。
 
 ### D4（P2，需单独立项）：效果/质量维度
 - 问题：账本完全没有质量信号，评分无法区分"答得好"与"答得差"。
@@ -207,11 +208,24 @@
 
 复验结论（task-44，2026-11-30）：全量门禁 35 files / tests 502 / pass 502 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致（条数未变）；`--unit` 21 files / tests 372 / pass 339 / fail 0 / skipped 33，退出码 0；`ranking` 44、`fallback-intelligence` 30、`d1d2-wiring` 6。结论：**GO**。
 
+## 本轮（2.22.0）落地：D3 缓存占比折算
+
+落地内容（工作区已改，2.22.0 待提交/未推送）：
+- **`observedCacheShare(rows,{minSamples:20})`**：按账号聚合成功行 `share = Σcache_read / Σ(input+cacheRead)`；失败 / 无效 usage / 零 prompt 跳过，样本不足无条目。
+- **成本折算**：`estimateTypicalCost` 非显式 tokenMix 时按 share 重分配 prompt 权重再按价格表 blend；显式 tokenMix 不重分配；cacheRead 价格缺省回退 input 时数学 no-op。`tokenMixExplicit` 是内部 provenance（默认/派生 false、显式 true），不进用户配置 / 序列化 / 表单。
+- **接线**：`index.js` 用 evidenceRows 注入 `cacheShareEvidence`（volatile 编辑 carry），日志 `cache-share accounts=N`。
+- **测试**：`ranking` 44→46、`d1d2-wiring` 6→7。
+
+真实账本与合成回放（task-48，2026-11-30）：主路由 share=0.960008（115,272 样本）/ 3 天窗 0.952886（54,721）；付费路由 `opencode-go/deepseek-v4.1-flash` share=0.790753（87）；合成价格表 `{input:3e-6,cacheRead:3e-7,output:1.5e-5}` + DEFAULT mix：`2.735294e-6` → `1.645558e-6`（-39.84%）。方向说明（非普适折扣）：换账本观测 mix（约 96%）时同一付费路由约 +92.75%、主路由约 -0.2%；命中率低于全局口径更贵、高于更便宜。免费路由价格 0，无成本影响。
+
+复验结论（task-48，2026-11-30）：全量门禁 35 files / tests 505 / pass 505 / fail 0 / skipped 0，退出码 0，独立跑 3 次一致；`--unit` 21 files / tests 375 / pass 341 / fail 0 / skipped 34，退出码 0；`ranking` 46、`d1d2-wiring` 7、`fallback-intelligence` 30。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
-- **D3 缓存友好度**（保留）：cache read 占比折算进 effectiveCost，需样本门槛。
+- ✅ **D3 缓存友好度**：已完成（2.22.0：`observedCacheShare` + prompt 权重折算，见「智能决策数据维度扩展」D3 与「本轮（2.22.0）落地」）。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
 - ✅ **证据窗口长度调优**：已完成（2.20.0：`ranking.evidenceWindowDays` 默认 3 天、clamp [1,365]，四类证据统一时间窗；读取期配置，见本轮落地）。
 - ✅ **请求级失败码从证据排除**：已完成（2.21.0：每请求 `request_id` + `dropRequestLevelFailures`，见本轮落地）。
+- **缓存占比口径调优**：当前 `minSamples=20`、走 evidenceRows（时间窗 + 请求级剔除）；可评估按账号样本量自适应门槛，以及付费路由 <20 样本时是否回退全局 mix。
 - ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是 `evidenceWindowDays` 时间窗（默认 3 天），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
@@ -226,7 +240,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 35 files / tests 502 / pass 502 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 372 / pass 339 / fail 0 / skipped 33，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 35 files / tests 505 / pass 505 / fail 0 / skipped 0，退出码 0；`--unit` 21 files / tests 375 / pass 341 / fail 0 / skipped 34，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化均已落地；v2.21.0 已提交（aa81a72，本地，未打 tag、未 push），2.21.1 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.21.1 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D3、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算均已落地；v2.21.1 已提交（96cd20a，本地，未打 tag、未 push），2.22.0 工作区已改并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.22.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
