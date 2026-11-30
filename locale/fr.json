@@ -33,7 +33,10 @@
     "clearConfirm": "Cela ne définit qu’un nouveau repère de début ; le registre des coûts n’est jamais supprimé. Continuer ?",
     "clearNote": "Cela ne réinitialise que le repère de début de l’affichage. Le registre complet est conservé et les preuves de santé ne sont pas affectées.",
     "cleared": "Nouveau début des statistiques : {since}",
-    "error": "Les statistiques n’ont pas pu être lues ou mises à jour. Veuillez réessayer dans un instant."
+    "error": "Les statistiques n’ont pas pu être lues ou mises à jour. Veuillez réessayer dans un instant.",
+    "noChannel": "Canal de statistiques indisponible (statsSince non monté) — le plugin n’est peut-être pas entièrement chargé.",
+    "refreshed": "Actualisé",
+    "refreshing": "Actualisation…"
   },
   "virtualModel": {
     "balanced": "Équilibré",

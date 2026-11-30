@@ -33,7 +33,10 @@
     "clearConfirm": "This only sets a new start marker; the cost ledger is never deleted. Continue?",
     "clearNote": "This only resets the display start marker. The full ledger is kept and health evidence is unaffected.",
     "cleared": "New statistics start: {since}",
-    "error": "Statistics could not be read or updated. Please retry shortly."
+    "error": "Statistics could not be read or updated. Please retry shortly.",
+    "noChannel": "Stats channel unavailable (statsSince is not mounted) — the plugin may not be fully loaded.",
+    "refreshed": "Refreshed",
+    "refreshing": "Refreshing…"
   },
   "virtualModel": {
     "balanced": "Balanced",

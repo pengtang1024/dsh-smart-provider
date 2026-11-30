@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.23.0'
+    const PLUGIN_VERSION = '2.23.1'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -1557,7 +1557,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       const commitCostDir = () => {
         const value = draft.costDir.trim()
-        if (!value) return // blank = default dir, never write ''
+        // Blank means "back to the default directory": WRITE '' (the schema
+        // default), otherwise a previously saved custom path could never be
+        // cleared. The help text ("leave blank for the default") stays true.
         void saveValue('costDir', value)
       }
       return h('div', { style: S.card, 'data-advanced': 'true' },
@@ -2961,6 +2963,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }, [costService])
       const manualRefresh = useCallback(async () => {
         if (state === 'loading') return
+        setNotice(null) // never let a stale notice survive into the next refresh
         const ok = await refresh()
         setNotice(ok ? t('costPill.refreshed') : t('costPill.error'))
       }, [refresh, state, t])
@@ -3040,7 +3043,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       useEffect(() => {
         if (!notice) return
         if (noticeTimer.current) clearTimeout(noticeTimer.current)
-        noticeTimer.current = setTimeout(() => setNotice(null), 3000)
+        // Manual-refresh feedback is transient: clear it after 4s (the
+        // unmount cleanup below cancels the timer, so no leak).
+        noticeTimer.current = setTimeout(() => setNotice(null), 4000)
         return () => { if (noticeTimer.current) clearTimeout(noticeTimer.current) }
       }, [notice])
       return h(wide ? S.costPill.dock : S.costPill.bar, { 'data-slot': 'smart-provider.cost-pill' },

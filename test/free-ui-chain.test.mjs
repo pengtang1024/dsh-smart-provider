@@ -161,13 +161,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.23.0 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.23.1 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.23.0')
-  assert.match(client, /const PLUGIN_VERSION = '2\.23\.0'/)
+  assert.equal(pkg.version, '2.23.1')
+  assert.match(client, /const PLUGIN_VERSION = '2\.23\.1'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.23\.0$/m)
-  assert.ok(changelog.indexOf('## 2.23.0') < changelog.indexOf('## 2.22.9'))
+  assert.match(changelog, /^## 2\.23\.1$/m)
+  assert.ok(changelog.indexOf('## 2.23.1') < changelog.indexOf('## 2.23.0'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -550,9 +550,10 @@ test('ADV-1: advanced settings card exposes the five volatile keys with safe wri
   assert.match(card, /commitNumber\('fallbackMaxAttempts', draft\.fallbackMaxAttempts, 1, 500\)/)
   assert.match(card, /commitNumber\('fallbackBudgetMs', draft\.fallbackBudgetMs, 1000, Number\.MAX_SAFE_INTEGER\)/)
   assert.match(card, /Math\.min\(max, Math\.max\(min, n\)\)/, 'out-of-range values are clamped')
-  // Blank costDir writes nothing; a real path is written.
-  assert.match(card, /if \(!value\) return/)
-  assert.match(card, /saveValue\('costDir', value\)/)
+  // Blank costDir writes '' (back to the default dir); a real path is written.
+  assert.doesNotMatch(card, /if \(!value\) return/, 'blank must no longer be skipped')
+  assert.match(card, /saveValue\('costDir', value\)/,
+    'costDir is always written, including the empty string that clears it')
   // costEnabled is a default-on switch.
   assert.match(card, /checked: c\.costEnabled !== false/)
   assert.match(card, /saveValue\('costEnabled', e\.target\.checked\)/)
@@ -570,4 +571,40 @@ test('ADV-1: advanced settings card exposes the five volatile keys with safe wri
   const codeLines = card.split('\n').filter(line => !/^\s*\/\//.test(line))
   assert.doesNotMatch(codeLines.join('\n'), /[\u4e00-\u9fff]/,
     'no hardcoded Chinese in the rendered advanced card code')
+})
+
+test('P3-1: cost pill notice auto-clears (4s) and resets before a manual refresh', () => {
+  const at = client.indexOf('function CostPill(')
+  const pill = client.slice(at, client.indexOf('function SmartSettingsSection('))
+  assert.match(pill, /setTimeout\(\(\) => setNotice\(null\), 4000\)/,
+    'manual-refresh notice must clear itself after ~4s')
+  assert.match(pill, /if \(noticeTimer\.current\) clearTimeout\(noticeTimer\.current\)/,
+    'the notice timer must be cleared/replaced')
+  assert.match(pill, /return \(\) => \{ if \(noticeTimer\.current\) clearTimeout\(noticeTimer\.current\) \}/,
+    'unmount must cancel the notice timer (no leak)')
+  assert.match(pill, /setNotice\(null\) \/\/ never let a stale notice survive/,
+    'a new manual refresh clears the previous notice first')
+})
+
+test('P3-3: locale/*.json mirrors the inline dictionaries', () => {
+  const ns = ['nav', 'costPill', 'virtualModel', 'virtualEffort']
+  const flat = (node, prefix = '') => Object.entries(node).flatMap(([key, value]) => {
+    const path = prefix ? prefix + '.' + key : key
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? flat(value, path)
+      : [[path, value]]
+  })
+  let previousSet = null
+  for (const loc of LOCALES) {
+    const json = JSON.parse(readFileSync(join(PKG, 'locale', loc + '.json'), 'utf8'))
+    const rows = Object.fromEntries(flat(json))
+    for (const key of Object.keys(dictionaries[loc])) {
+      if (!ns.some(n => key === n || key.startsWith(n + '.'))) continue
+      assert.ok(Object.hasOwn(rows, key), loc + '.json must mirror inline key ' + key)
+      assert.equal(rows[key], dictionaries[loc][key], loc + '.json must match the inline value for ' + key)
+    }
+    const set = Object.keys(rows).sort()
+    if (previousSet) assert.deepEqual(set, previousSet, 'all seven locale JSON files share one key set')
+    previousSet = set
+  }
 })

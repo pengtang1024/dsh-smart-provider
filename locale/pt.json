@@ -33,7 +33,10 @@
     "clearConfirm": "Isso apenas define um novo marcador de início; o registro de custos nunca é apagado. Continuar?",
     "clearNote": "Isso apenas redefine o marcador de início da exibição. O registro completo é mantido e as evidências de saúde não são afetadas.",
     "cleared": "Novo início das estatísticas: {since}",
-    "error": "Não foi possível ler ou atualizar as estatísticas. Tente novamente em instantes."
+    "error": "Não foi possível ler ou atualizar as estatísticas. Tente novamente em instantes.",
+    "noChannel": "Canal de estatísticas indisponível (statsSince não montado) — o plugin pode não estar totalmente carregado.",
+    "refreshed": "Atualizado",
+    "refreshing": "A atualizar…"
   },
   "virtualModel": {
     "balanced": "Equilibrado",

@@ -33,7 +33,10 @@
     "clearConfirm": "Esto solo establece un nuevo marcador de inicio; el registro de costes nunca se borra. ¿Continuar?",
     "clearNote": "Esto solo restablece el marcador de inicio de la visualización. El registro completo se conserva y las pruebas de estado no se ven afectadas.",
     "cleared": "Nuevo inicio de estadísticas: {since}",
-    "error": "No se pudieron leer o actualizar las estadísticas. Inténtalo de nuevo en breve."
+    "error": "No se pudieron leer o actualizar las estadísticas. Inténtalo de nuevo en breve.",
+    "noChannel": "Canal de estadísticas no disponible (statsSince no montado): el plugin puede no estar cargado del todo.",
+    "refreshed": "Actualizado",
+    "refreshing": "Actualizando…"
   },
   "virtualModel": {
     "balanced": "Equilibrado",

@@ -33,7 +33,10 @@
     "clearConfirm": "Damit wird nur ein neuer Startmarkierer gesetzt; das Kosten-Ledger wird nie gelöscht. Fortfahren?",
     "clearNote": "Damit wird nur der Anzeige-Startmarkierer zurückgesetzt. Das vollständige Ledger bleibt erhalten und die Zustandsbeweise sind nicht betroffen.",
     "cleared": "Neuer Statistikbeginn: {since}",
-    "error": "Statistik konnte nicht gelesen oder aktualisiert werden. Bitte in Kürze erneut versuchen."
+    "error": "Statistik konnte nicht gelesen oder aktualisiert werden. Bitte in Kürze erneut versuchen.",
+    "noChannel": "Statistik-Kanal nicht verfügbar (statsSince nicht eingebunden) – das Plugin ist evtl. nicht vollständig geladen.",
+    "refreshed": "Aktualisiert",
+    "refreshing": "Aktualisiere…"
   },
   "virtualModel": {
     "balanced": "Ausgewogen",
