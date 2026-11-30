@@ -2,6 +2,30 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.15.0
+
+功能版本（2.14.0 → 2.15.0，2026-11-30）：新增账本派生速度证据与 TTFT 主导分档、兜底轮次智能化（账本结果排序 + provider 轮转 / 轮次上限 / 同类失败签名早停）；按语义 minor 递增。
+
+### 新增
+
+- **账本派生速度证据与 TTFT 主导分档**：速度因子改为四段取值——进程内实测 EWMA > 账本派生速度证据（`observedSpeed` 从 `cost.jsonl` 的 `ttft_ms` / `tokens_per_second` 按账号聚合中位数）> 手填 `speedTier` > 中性 0.5；分档改由 measured TTFT 主导（≤800ms fast / ≤2500ms normal / 2500–8000ms 最多 normal / ≥8000ms slow），只有 tps 的样本保留旧 tps 分档，高 tps 不再把慢首字节洗成快档。阈值是启发式、非 A/B 标定；失败行不进速度证据，派生证据是单账号观测而非全局能力声明。
+- **兜底轮次按账本结果排序并轮转 provider**：配置链耗尽后的最后一轮兜底先按「免费/零价优先 → 账本成功历史 → 发现顺序」排序，再按 provider 轮转——所有 provider 的最佳路由先于任何 provider 的第 2 条路由，避免 `fallbackMaxAttempts=32` 的预算被单一 provider 的几十个模型吃满（实测轮转后前 32 跳覆盖 13/14 个 provider，轮转前只覆盖 2/14）。有成功记录的 hop 优先（成功次数多、失败率低者靠前），从未成功的排后，无历史的居中；失败率只作同成功次数内的次级比较，绝不单独否决一条路由——一次请求级拒绝可能把同一个失败签名同时盖在数百条路由上。排序主键仍是 cost-first（免费/零价先于付费），轮转只在其上按 provider 交错；无证据时排序比较器与旧版一致，轮转只在同一 provider 有多条路由时产生交错（每 provider 1 条路由时与旧版等价）。排序与轮转只影响兜底轮，不改变配置链语义。
+- **兜底轮次上限 `fallbackMaxAttempts`**：新增 volatile 配置（默认 32、上限 500），限制单次请求在配置链耗尽后最多尝试多少条已发现路由；非有限值 / 0 / 负数回落默认 32（不是关闭兜底），小数向下取整，超过 500 按 500 硬顶。真实账本中两次风暴各让一轮兜底走过 300 条路由（已发现 305 条、5 条被过滤），耗时 58.1s / 58.6s（约 194–195ms/跳）；按 32 的上限，同样一轮收敛到 32 跳（约 6s）。
+- **同类失败签名跨 provider 早停**：兜底轮内同一失败签名出现在 ≥4 个不同 provider 上即提前结束该轮，保留最后一个失败作为最终错误。签名 = 失败码 + 上游 message（message 截 160 字符；message 为空时等价 code-only）——只看 code 会在 4 个仅共享 `RATE_LIMIT`、message 各不相同的 provider 上误停，那不是请求级签名。早停只作用于兜底轮，配置链仍逐跳尝试；`ABORTED`（用户取消）与已发出可见内容后的失败不计入早停。
+- **测试**：新增 `test/fallback-intelligence.test.mjs`（20 条：纯账本/归一化 2 条 + SmartAdapter 行为 18 条），并注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单（Electron-only 套件在纯 Node 下自跳过，全量门禁必跑全部 20 条）。
+
+### 修复
+
+- **兜底轮无上限空转**：修复配置链耗尽后的兜底轮没有轮次预算、单个请求级失败会走完全部已发现路由（真实账本两次风暴各 300 跳、约 58s）的问题；现在受 `fallbackMaxAttempts` 约束，并按同类失败签名跨 provider 早停。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：33 个测试文件 / tests 467 / pass 467 / fail 0 / skipped 0，退出码 0（2026-11-30 实测）。
+- `node scripts/run-tests.mjs --unit`：19 个测试文件 / tests 338 / pass 316 / fail 0 / skipped 22，退出码 0（2026-11-30 实测；`fallback-intelligence` 进入 --unit 子集：纯逻辑 2 条通过、adapter 18 条在纯 Node 下自跳过）。
+- Electron 子套件复跑：`fallback-intelligence` 20/20、`account-pool` + `fallback-intelligence` 57/57、四个 wiring 套件 18/18、`config` + `loading` 10/10，均退出码 0。
+- 版本四处一致 `2.15.0`（package.json / client.js / FX3-5 测试 / CHANGELOG）。
+
 ## 2.14.0
 
 功能版本（2.13.0 → 2.14.0，2026-11-29）：新增虚拟模型链差异化与账本 token 配比择优、可靠性与时长长尾证据进选路评分、账本真实零成本样本升级为实测免费信号，并修复设置页账号健康表残缺行；按语义 minor 递增。
