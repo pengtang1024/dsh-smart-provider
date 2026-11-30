@@ -161,13 +161,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.22.9 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.23.0 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.22.9')
-  assert.match(client, /const PLUGIN_VERSION = '2\.22\.9'/)
+  assert.equal(pkg.version, '2.23.0')
+  assert.match(client, /const PLUGIN_VERSION = '2\.23\.0'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.22\.9$/m)
-  assert.ok(changelog.indexOf('## 2.22.9') < changelog.indexOf('## 2.22.8'))
+  assert.match(changelog, /^## 2\.23\.0$/m)
+  assert.ok(changelog.indexOf('## 2.23.0') < changelog.indexOf('## 2.22.9'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -524,4 +524,50 @@ test('P2-9/P2-6: injected() probes once and the dead constants are gone', () => 
   assert.doesNotMatch(client, /cfg\.cost\b/, 'the schema-less cfg.cost fallback must be removed')
   // Generated candidate lists stay: the generator/validator marker block owns them.
   assert.match(client, /CUSTOM_PROVIDERS/, 'CUSTOM_PROVIDERS is generator-managed, keep it')
+})
+
+test('ADV-1: advanced settings card exposes the five volatile keys with safe writes', () => {
+  const at = client.indexOf('function AdvancedSettingsCard(')
+  assert.notEqual(at, -1, 'an advanced settings card must exist')
+  const end = client.indexOf('// ---- accounts + ranking', at)
+  const card = client.slice(at, end)
+  const keysSrc = client.match(/ADVANCED_VOLATILE_KEYS = \[([^\]]+)\]/)[1]
+  const keys = [...keysSrc.matchAll(/'([^']+)'/g)].map(m => m[1])
+  assert.deepEqual(keys.sort(), ['costDir', 'costEnabled', 'fallbackBudgetMs', 'fallbackMaxAttempts', 'timeoutMs'],
+    'the allowlist must be exactly the five schema volatile keys')
+
+  // Every write goes through the guarded single-key mutation.
+  assert.match(card, /ADVANCED_VOLATILE_KEYS\.includes\(key\)/)
+  const targets = [...card.matchAll(/saveValue\('([^']+)'/g)].map(m => m[1])
+  for (const target of targets) assert.ok(keys.includes(target), 'unexpected write target: ' + target)
+  assert.equal((card.match(/path: \[key\]/g) ?? []).length, 1,
+    'all writes share one path:[key] mutation (no extra host keys)')
+
+  // Blank / invalid numbers write nothing; out-of-range values are clamped.
+  assert.match(card, /if \(raw === ''\) return/)
+  assert.match(card, /if \(!Number\.isFinite\(n\)\) return/)
+  assert.match(card, /commitNumber\('timeoutMs', draft\.timeoutMs, 1, Number\.MAX_SAFE_INTEGER\)/)
+  assert.match(card, /commitNumber\('fallbackMaxAttempts', draft\.fallbackMaxAttempts, 1, 500\)/)
+  assert.match(card, /commitNumber\('fallbackBudgetMs', draft\.fallbackBudgetMs, 1000, Number\.MAX_SAFE_INTEGER\)/)
+  assert.match(card, /Math\.min\(max, Math\.max\(min, n\)\)/, 'out-of-range values are clamped')
+  // Blank costDir writes nothing; a real path is written.
+  assert.match(card, /if \(!value\) return/)
+  assert.match(card, /saveValue\('costDir', value\)/)
+  // costEnabled is a default-on switch.
+  assert.match(card, /checked: c\.costEnabled !== false/)
+  assert.match(card, /saveValue\('costEnabled', e\.target\.checked\)/)
+
+  // Mounted in the routing tab, using the volatile mutate/revision props.
+  assert.match(client, /h\(AdvancedSettingsCard, \{ t, config, revision, mutate \}\)/)
+
+  // i18n: every advancedParams.* key exists in all seven dictionaries; the
+  // component itself carries no hardcoded CJK string literal (comments excluded).
+  const i18nKeys = [...new Set([...client.matchAll(/'(advancedParams\.[A-Za-z]+)'/g)].map(m => m[1]))]
+  assert.equal(i18nKeys.length, 18, '18 advancedParams i18n keys expected')
+  for (const key of i18nKeys) {
+    for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
+  }
+  const codeLines = card.split('\n').filter(line => !/^\s*\/\//.test(line))
+  assert.doesNotMatch(codeLines.join('\n'), /[\u4e00-\u9fff]/,
+    'no hardcoded Chinese in the rendered advanced card code')
 })

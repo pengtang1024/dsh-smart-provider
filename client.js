@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.22.9'
+    const PLUGIN_VERSION = '2.23.0'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -1508,6 +1508,103 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             onClick: () => setGroups(p => [...p, { model: 'smart', hops: [{ provider: provOpts[0]?.v, model: modelOpts[0]?.v }] }]),
           }, t('action.addChain')),
         ),
+      )
+    }
+
+
+    // Volatile advanced parameters (schema.js): timeout / fallback cap+budget /
+    // cost ledger dir+enabled. They live at the config ROOT, not under
+    // ranking.routing — this card writes them through mutate() (volatile: apply
+    // immediately, no restart). Blank or invalid input writes nothing so the
+    // schema default stays in charge; no key outside this allowlist is touched.
+    const ADVANCED_VOLATILE_KEYS = ['timeoutMs', 'fallbackMaxAttempts', 'fallbackBudgetMs', 'costDir', 'costEnabled']
+    function AdvancedSettingsCard({ t, config, revision, mutate }) {
+      const c = obj(config)
+      const [busy, setBusy] = useState(false)
+      const [msg, setMsg] = useState(null)
+      const [draft, setDraft] = useState(() => ({
+        timeoutMs: Number.isFinite(Number(c.timeoutMs)) ? String(c.timeoutMs) : '',
+        fallbackMaxAttempts: Number.isFinite(Number(c.fallbackMaxAttempts)) ? String(c.fallbackMaxAttempts) : '',
+        fallbackBudgetMs: Number.isFinite(Number(c.fallbackBudgetMs)) ? String(c.fallbackBudgetMs) : '',
+        costDir: str(c.costDir),
+      }))
+      useEffect(() => {
+        setDraft({
+          timeoutMs: Number.isFinite(Number(c.timeoutMs)) ? String(c.timeoutMs) : '',
+          fallbackMaxAttempts: Number.isFinite(Number(c.fallbackMaxAttempts)) ? String(c.fallbackMaxAttempts) : '',
+          fallbackBudgetMs: Number.isFinite(Number(c.fallbackBudgetMs)) ? String(c.fallbackBudgetMs) : '',
+          costDir: str(c.costDir),
+        })
+      }, [config])
+      const saveValue = useCallback(async (key, value) => {
+        if (!ADVANCED_VOLATILE_KEYS.includes(key) || busy) return
+        setBusy(true)
+        let ok = false
+        try {
+          const res = await mutate([{ op: 'set', path: [key], value }], revision)
+          ok = res?.ok === true
+        } catch { ok = false }
+        setBusy(false)
+        setMsg({ ok, msg: ok ? t('advancedParams.saved') : t('advancedParams.saveFailed') })
+      }, [busy, mutate, revision, t])
+      // Blank / non-numeric input writes nothing (schema default stays).
+      const commitNumber = (key, raw, min, max) => {
+        if (raw === '') return
+        const n = Number(raw)
+        if (!Number.isFinite(n)) return
+        const value = Math.min(max, Math.max(min, n))
+        void saveValue(key, value)
+      }
+      const commitCostDir = () => {
+        const value = draft.costDir.trim()
+        if (!value) return // blank = default dir, never write ''
+        void saveValue('costDir', value)
+      }
+      return h('div', { style: S.card, 'data-advanced': 'true' },
+        h('div', { style: S.sectionTitle }, t('advancedParams.title')),
+        h('div', { style: { ...S.muted, marginBottom: 8 } }, t('advancedParams.help')),
+        h(Field, { label: t('advancedParams.timeoutLabel'), help: t('advancedParams.timeoutHelp') },
+          h('input', {
+            type: 'number', min: 1, step: 1000,
+            value: draft.timeoutMs,
+            placeholder: t('advancedParams.timeoutPh'),
+            onChange: e => setDraft(d => ({ ...d, timeoutMs: e.target.value })),
+            onBlur: () => commitNumber('timeoutMs', draft.timeoutMs, 1, Number.MAX_SAFE_INTEGER),
+            style: S.input, 'aria-label': t('advancedParams.timeoutLabel'),
+          })),
+        h(Field, { label: t('advancedParams.attemptsLabel'), help: t('advancedParams.attemptsHelp') },
+          h('input', {
+            type: 'number', min: 1, max: 500, step: 1,
+            value: draft.fallbackMaxAttempts,
+            placeholder: t('advancedParams.attemptsPh'),
+            onChange: e => setDraft(d => ({ ...d, fallbackMaxAttempts: e.target.value })),
+            onBlur: () => commitNumber('fallbackMaxAttempts', draft.fallbackMaxAttempts, 1, 500),
+            style: S.input, 'aria-label': t('advancedParams.attemptsLabel'),
+          })),
+        h(Field, { label: t('advancedParams.budgetLabel'), help: t('advancedParams.budgetHelp') },
+          h('input', {
+            type: 'number', min: 1000, step: 1000,
+            value: draft.fallbackBudgetMs,
+            placeholder: t('advancedParams.budgetPh'),
+            onChange: e => setDraft(d => ({ ...d, fallbackBudgetMs: e.target.value })),
+            onBlur: () => commitNumber('fallbackBudgetMs', draft.fallbackBudgetMs, 1000, Number.MAX_SAFE_INTEGER),
+            style: S.input, 'aria-label': t('advancedParams.budgetLabel'),
+          })),
+        h(Field, { label: t('advancedParams.costDirLabel'), help: t('advancedParams.costDirHelp') },
+          h('input', {
+            type: 'text',
+            value: draft.costDir,
+            placeholder: t('advancedParams.costDirPh'),
+            onChange: e => setDraft(d => ({ ...d, costDir: e.target.value })),
+            onBlur: commitCostDir,
+            style: S.input, 'aria-label': t('advancedParams.costDirLabel'),
+          })),
+        h(Field, { label: t('advancedParams.costEnabledLabel'), help: t('advancedParams.costEnabledHelp') },
+          h('input', {
+            type: 'checkbox', checked: c.costEnabled !== false,
+            onChange: e => { void saveValue('costEnabled', e.target.checked) },
+          })),
+        msg ? h('div', { style: msg.ok ? S.ok : S.err }, msg.msg) : null,
       )
     }
 
@@ -3387,6 +3484,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h(PositionCard, { t, costService: activeCostService }),
           h(ChainsTab, { t, form, revision, mutate, config, pi, onDirty: v => reportDirty('chains', v) }),
           h(AccountsTab, { t, config, revision, mutate, applyPreset, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), availProjection, probeVerdicts }),
+          h(AdvancedSettingsCard, { t, config, revision, mutate }),
         ) : null,
         tab === 'cost' ? h(CostHealthTab, { t, localConfig: config, remote, costService: activeCostService, costDiag: `mountRetries=${costReady ? 'ready' : 'pending'} mount=${mountDiag ?? '?'}`, availProjection }) : null,
       )
@@ -3494,6 +3592,24 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'routingPreset.custom.label': '自定义', 'routingPreset.custom.desc': '自己设定档位规则（高级）',
       'costPill.noChannel': '统计通道不可用（statsSince 未挂载），插件可能未完全加载。',
       'costPill.refreshed': '已刷新', 'costPill.refreshing': '刷新中…',
+      'advancedParams.title': '高级参数',
+      'advancedParams.help': '改完立即生效，无需重启；留空表示使用默认值。',
+      'advancedParams.timeoutLabel': '单次请求超时（毫秒）',
+      'advancedParams.timeoutHelp': '一次尝试最多等多久；超时按上游抖动处理并继续下一个模型。',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': '兜底最多尝试几个路由',
+      'advancedParams.attemptsHelp': '配置链用尽后最多再试多少个已发现路由；1~500，超出按边界处理。',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': '兜底总预算（毫秒）',
+      'advancedParams.budgetHelp': '第一轮兜底开始后的总时限；至少 1000 毫秒。',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': '账本目录',
+      'advancedParams.costDirHelp': '成本账本 cost.jsonl 的位置；留空使用默认目录。',
+      'advancedParams.costDirPh': '默认 ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': '启用成本统计',
+      'advancedParams.costEnabledHelp': '关闭后不再写入成本账本；默认开启。',
+      'advancedParams.saved': '已保存，立即生效',
+      'advancedParams.saveFailed': '保存失败，请重试',
       'virtualEffort.auto': '自动', 'virtualEffort.off': '关闭', 'virtualEffort.low': '低',
       'virtualEffort.medium': '中', 'virtualEffort.high': '高', 'virtualEffort.max': '极高',
       'defaultEffort.title': '虚拟模型思考强度', 'defaultEffort.label': '默认强度',
@@ -3717,6 +3833,24 @@ const en = {
       'routingPreset.custom.label': 'Custom', 'routingPreset.custom.desc': 'Define tier rules yourself (advanced).',
       'costPill.noChannel': 'Stats channel unavailable (statsSince is not mounted) — the plugin may not be fully loaded.',
       'costPill.refreshed': 'Refreshed', 'costPill.refreshing': 'Refreshing…',
+      'advancedParams.title': 'Advanced parameters',
+      'advancedParams.help': 'Applies immediately, no restart; leave blank to use the default.',
+      'advancedParams.timeoutLabel': 'Per-attempt timeout (ms)',
+      'advancedParams.timeoutHelp': 'How long one attempt may wait; a timeout counts as upstream jitter and falls through to the next model.',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': 'Fallback attempt cap',
+      'advancedParams.attemptsHelp': 'How many discovered routes may be tried after the configured chain; 1–500, clamped to the bounds.',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': 'Fallback wall-clock budget (ms)',
+      'advancedParams.budgetHelp': 'Total time allowed once the fallback round starts; at least 1000 ms.',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': 'Ledger directory',
+      'advancedParams.costDirHelp': 'Where cost.jsonl lives; leave blank for the default directory.',
+      'advancedParams.costDirPh': 'Default ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': 'Enable cost tracking',
+      'advancedParams.costEnabledHelp': 'When off, no cost ledger rows are written; on by default.',
+      'advancedParams.saved': 'Saved — applied immediately',
+      'advancedParams.saveFailed': 'Save failed, please retry',
       'virtualEffort.auto': 'Auto', 'virtualEffort.off': 'Off', 'virtualEffort.low': 'Low',
       'virtualEffort.medium': 'Medium', 'virtualEffort.high': 'High', 'virtualEffort.max': 'Max',
       'defaultEffort.title': 'Virtual model reasoning effort', 'defaultEffort.label': 'Default effort',
@@ -3978,6 +4112,24 @@ const de = {
       'routingPreset.custom.label': 'Benutzerdefiniert', 'routingPreset.custom.desc': 'Stufenregeln selbst festlegen (fortgeschritten).',
       'costPill.noChannel': 'Statistik-Kanal nicht verfügbar (statsSince nicht eingebunden) – das Plugin ist evtl. nicht vollständig geladen.',
       'costPill.refreshed': 'Aktualisiert', 'costPill.refreshing': 'Aktualisiere…',
+      'advancedParams.title': 'Erweiterte Parameter',
+      'advancedParams.help': 'Wirkt sofort, kein Neustart nötig; leer lassen für den Standard.',
+      'advancedParams.timeoutLabel': 'Timeout pro Versuch (ms)',
+      'advancedParams.timeoutHelp': 'Wie lange ein Versuch warten darf; ein Timeout gilt als Upstream-Jitter und geht zum nächsten Modell.',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': 'Obergrenze für Fallback-Versuche',
+      'advancedParams.attemptsHelp': 'Wie viele gefundene Routen nach der Konfigurationskette versucht werden dürfen; 1–500, auf die Grenzen begrenzt.',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': 'Zeitbudget für Fallback (ms)',
+      'advancedParams.budgetHelp': 'Gesamtzeit ab Beginn der Fallback-Runde; mindestens 1000 ms.',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': 'Ledger-Verzeichnis',
+      'advancedParams.costDirHelp': 'Ablage von cost.jsonl; leer lassen für das Standardverzeichnis.',
+      'advancedParams.costDirPh': 'Standard ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': 'Kostenstatistik aktivieren',
+      'advancedParams.costEnabledHelp': 'Wenn aus, werden keine Kostensätze geschrieben; standardmäßig an.',
+      'advancedParams.saved': 'Gespeichert – sofort wirksam',
+      'advancedParams.saveFailed': 'Speichern fehlgeschlagen, bitte erneut versuchen',
       'virtualEffort.auto': 'Automatisch', 'virtualEffort.off': 'Aus', 'virtualEffort.low': 'Niedrig',
       'virtualEffort.medium': 'Mittel', 'virtualEffort.high': 'Hoch', 'virtualEffort.max': 'Maximal',
       'defaultEffort.title': 'Denkaufwand des virtuellen Modells', 'defaultEffort.label': 'Standardaufwand',
@@ -4286,6 +4438,24 @@ const es = {
       'routingPreset.custom.label': 'Personalizado', 'routingPreset.custom.desc': 'Define tú las reglas de nivel (avanzado).',
       'costPill.noChannel': 'Canal de estadísticas no disponible (statsSince no montado): el plugin puede no estar cargado del todo.',
       'costPill.refreshed': 'Actualizado', 'costPill.refreshing': 'Actualizando…',
+      'advancedParams.title': 'Parámetros avanzados',
+      'advancedParams.help': 'Se aplica al instante, sin reiniciar; deja vacío para usar el valor predeterminado.',
+      'advancedParams.timeoutLabel': 'Tiempo de espera por intento (ms)',
+      'advancedParams.timeoutHelp': 'Cuánto puede esperar un intento; un tiempo agotado cuenta como jitter y pasa al siguiente modelo.',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': 'Límite de intentos de respaldo',
+      'advancedParams.attemptsHelp': 'Cuántas rutas descubiertas se pueden probar tras la cadena configurada; 1–500, ajustado a los límites.',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': 'Presupuesto de tiempo de respaldo (ms)',
+      'advancedParams.budgetHelp': 'Tiempo total permitido desde que empieza la ronda de respaldo; al menos 1000 ms.',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': 'Directorio del registro',
+      'advancedParams.costDirHelp': 'Dónde está cost.jsonl; deja vacío para el directorio predeterminado.',
+      'advancedParams.costDirPh': 'Predeterminado ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': 'Activar el registro de costes',
+      'advancedParams.costEnabledHelp': 'Si se desactiva, no se escriben filas de coste; activado por defecto.',
+      'advancedParams.saved': 'Guardado: se aplica al instante',
+      'advancedParams.saveFailed': 'No se pudo guardar; vuelve a intentarlo',
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desactivado', 'virtualEffort.low': 'Bajo',
       'virtualEffort.medium': 'Medio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
       'defaultEffort.title': 'Nivel de razonamiento del modelo virtual', 'defaultEffort.label': 'Nivel predeterminado',
@@ -4556,6 +4726,24 @@ const es = {
       'routingPreset.custom.label': 'Personnalisé', 'routingPreset.custom.desc': 'Définissez vos règles de niveau (avancé).',
       'costPill.noChannel': 'Canal de statistiques indisponible (statsSince non monté) — le plugin n’est peut-être pas entièrement chargé.',
       'costPill.refreshed': 'Actualisé', 'costPill.refreshing': 'Actualisation…',
+      'advancedParams.title': 'Paramètres avancés',
+      'advancedParams.help': 'Prise en compte immédiate, sans redémarrage ; laissez vide pour la valeur par défaut.',
+      'advancedParams.timeoutLabel': 'Délai par tentative (ms)',
+      'advancedParams.timeoutHelp': 'Combien de temps une tentative peut attendre ; un délai dépassé compte comme jitter et passe au modèle suivant.',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': 'Plafond des tentatives de secours',
+      'advancedParams.attemptsHelp': 'Combien de routes découvertes peuvent être essayées après la chaîne configurée ; 1–500, borné.',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': 'Budget temps de secours (ms)',
+      'advancedParams.budgetHelp': 'Temps total accordé dès le début de la ronde de secours ; au moins 1000 ms.',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': 'Répertoire du registre',
+      'advancedParams.costDirHelp': 'Emplacement de cost.jsonl ; laissez vide pour le répertoire par défaut.',
+      'advancedParams.costDirPh': 'Par défaut ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': 'Activer le suivi des coûts',
+      'advancedParams.costEnabledHelp': 'Désactivé, aucune ligne de coût n’est écrite ; activé par défaut.',
+      'advancedParams.saved': 'Enregistré — appliqué immédiatement',
+      'advancedParams.saveFailed': 'Échec de l’enregistrement, réessayez',
       'virtualEffort.auto': 'Automatique', 'virtualEffort.off': 'Désactivé', 'virtualEffort.low': 'Faible',
       'virtualEffort.medium': 'Moyen', 'virtualEffort.high': 'Élevé', 'virtualEffort.max': 'Maximal',
       'defaultEffort.title': 'Niveau de raisonnement du modèle virtuel', 'defaultEffort.label': 'Niveau par défaut',
@@ -4779,6 +4967,24 @@ const es = {
       'routingPreset.custom.label': 'Personalizado', 'routingPreset.custom.desc': 'Defina as regras de nível você mesmo (avançado).',
       'costPill.noChannel': 'Canal de estatísticas indisponível (statsSince não montado) — o plugin pode não estar totalmente carregado.',
       'costPill.refreshed': 'Atualizado', 'costPill.refreshing': 'A atualizar…',
+      'advancedParams.title': 'Parâmetros avançados',
+      'advancedParams.help': 'Aplica-se imediatamente, sem reiniciar; deixe vazio para usar o padrão.',
+      'advancedParams.timeoutLabel': 'Tempo limite por tentativa (ms)',
+      'advancedParams.timeoutHelp': 'Quanto uma tentativa pode esperar; um tempo esgotado conta como jitter e passa ao próximo modelo.',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': 'Limite de tentativas de recurso',
+      'advancedParams.attemptsHelp': 'Quantas rotas descobertas podem ser tentadas após a cadeia configurada; 1–500, limitado aos extremos.',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': 'Orçamento de tempo de recurso (ms)',
+      'advancedParams.budgetHelp': 'Tempo total permitido desde o início da ronda de recurso; pelo menos 1000 ms.',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': 'Diretório do registo',
+      'advancedParams.costDirHelp': 'Onde fica cost.jsonl; deixe vazio para o diretório padrão.',
+      'advancedParams.costDirPh': 'Padrão ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': 'Ativar registo de custos',
+      'advancedParams.costEnabledHelp': 'Quando desligado, não são escritas linhas de custo; ligado por padrão.',
+      'advancedParams.saved': 'Guardado — aplicado imediatamente',
+      'advancedParams.saveFailed': 'Falha ao guardar, tente novamente',
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desativado', 'virtualEffort.low': 'Baixo',
       'virtualEffort.medium': 'Médio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
       'defaultEffort.title': 'Nível de raciocínio do modelo virtual', 'defaultEffort.label': 'Nível padrão',
@@ -5040,6 +5246,24 @@ const ru = {
       'routingPreset.custom.label': 'Свой', 'routingPreset.custom.desc': 'Самостоятельно задать правила уровней (продвинутое).',
       'costPill.noChannel': 'Канал статистики недоступен (statsSince не подключён) — возможно, плагин загружен не полностью.',
       'costPill.refreshed': 'Обновлено', 'costPill.refreshing': 'Обновление…',
+      'advancedParams.title': 'Дополнительные параметры',
+      'advancedParams.help': 'Применяется сразу, без перезапуска; оставьте пустым для значения по умолчанию.',
+      'advancedParams.timeoutLabel': 'Тайм-аут попытки (мс)',
+      'advancedParams.timeoutHelp': 'Сколько может ждать одна попытка; тайм-аут считается сбоем провайдера и передаётся следующей модели.',
+      'advancedParams.timeoutPh': '30000',
+      'advancedParams.attemptsLabel': 'Предел резервных попыток',
+      'advancedParams.attemptsHelp': 'Сколько найденных маршрутов можно попробовать после цепочки; 1–500, с ограничением по краям.',
+      'advancedParams.attemptsPh': '32',
+      'advancedParams.budgetLabel': 'Бюджет времени резерва (мс)',
+      'advancedParams.budgetHelp': 'Общее время с начала резервного раунда; не менее 1000 мс.',
+      'advancedParams.budgetPh': '60000',
+      'advancedParams.costDirLabel': 'Каталог журнала',
+      'advancedParams.costDirHelp': 'Где лежит cost.jsonl; оставьте пустым для каталога по умолчанию.',
+      'advancedParams.costDirPh': 'По умолчанию ~/.dsh/smart-provider',
+      'advancedParams.costEnabledLabel': 'Включить учёт расходов',
+      'advancedParams.costEnabledHelp': 'Если выключено, строки расходов не пишутся; по умолчанию включено.',
+      'advancedParams.saved': 'Сохранено — действует сразу',
+      'advancedParams.saveFailed': 'Не удалось сохранить, повторите',
       'virtualEffort.auto': 'Авто', 'virtualEffort.off': 'Выключено', 'virtualEffort.low': 'Низкий',
       'virtualEffort.medium': 'Средний', 'virtualEffort.high': 'Высокий', 'virtualEffort.max': 'Максимальный',
       'defaultEffort.title': 'Уровень рассуждений виртуальной модели', 'defaultEffort.label': 'Уровень по умолчанию',
