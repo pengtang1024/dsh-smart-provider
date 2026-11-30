@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.22.6'
+    const PLUGIN_VERSION = '2.22.7'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -648,6 +648,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // SPEC §5/§7: the default chain key is `smart` (default virtual model),
     // not the retired `auto`. ChainsTab also recognizes a legacy `chains.auto`
     // key when rendering an older saved config.
+    // Chain outer keys are the FOUR virtual tier ids the Host accepts
+    // (lib/chains.js VALID_CHAIN_KEYS / migrateChainKeys). Real model ids here
+    // used to be silently dropped on save, and the key dropdown could not even
+    // select the legal tiers. The placeholder default is one `smart` group.
+    const CHAIN_KEY_IDS = ['balanced', 'cost', 'speed', 'smart']
     const STATIC_DEFAULT_CHAINS = {
       smart: [
         { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
@@ -655,9 +660,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         { provider: 'opencode-go', model: 'mimo-v2.6-flash' },
         { provider: 'xiaomi-token-plan-cn', model: 'mimo-v2.6-flash' },
       ],
-      'deepseek-v4.1-flash': [{ provider: 'opencode-go', model: 'deepseek-v4.1-flash' }],
-      'glm-5.3-flash': [{ provider: 'opencode-go', model: 'glm-5.3-flash' }],
-      'mimo-v2.6-flash': [{ provider: 'opencode-go', model: 'mimo-v2.6-flash' }],
     }
 
     // Locale interpolation helper. Uses literal replacement so it works even
@@ -914,8 +916,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     const accountDeclaredOf = config => {
       const out = {}
       for (const a of arr(config?.accounts)) {
-        const mul = obj(a).ranking?.priceMultiplier ?? a?.priceMultiplier
-        const costModel = str(obj(a).costModel ?? a?.costModel)
+        // Host reads ONLY account.ranking.*; a legacy flat value is a read-only
+        // fallback that the next save migrates into the nested block.
+        const ranking = obj(a?.ranking)
+        const mul = ranking.priceMultiplier ?? a?.priceMultiplier
+        const costModel = str(ranking.costModel ?? a?.costModel)
         for (const model of arr(a?.models)) {
           const id = str(model)
           if (!id) continue
@@ -931,7 +936,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     function Overview({ t, localConfig, pi, availProjection, probeVerdicts, probeEnabled, probeDiag, onProbe, applyPreset, working, presetNotice, costService, onOpenCost }) {
       const cfg = obj(localConfig)
       const configuredChains = obj(cfg.chains)
-      const chains = Object.keys(configuredChains).length ? configuredChains : STATIC_DEFAULT_CHAINS
+      const chainCount = Object.keys(configuredChains).length
+      // Unconfigured means the Host auto-discovers; never imply a user chain.
+      const chainsLabel = chainCount > 0 ? chainCount : t('status.autoDiscovery')
       const accounts = arr(cfg.accounts).length
       // 真值只认用户实际写入的 ranking 配置；缺省即"内置均衡默认"，
       // 绝不把代码默认值 balanced 冒充成用户的选择（那是上一版的假状态）。
@@ -1060,7 +1067,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           // 事实与健康摘要并入同一张 hero：一行配置事实 + 一行可点击健康摘要，
           // 不再让 KV 卡与提示行卡各占一屏。数字仍只来自 configForms/真实快照。
           h('div', { style: { ...S.heroText, marginTop: 2 } },
-            fmt(t, 'overview.factLine', { chains: Object.keys(chains).length, accounts, strategy: rankingOn ? strategyName : t('status.builtinDefault') }),
+            fmt(t, 'overview.factLine', { chains: chainsLabel, accounts, strategy: rankingOn ? strategyName : t('status.builtinDefault') }),
           ),
           h('button', {
             type: 'button', onClick: () => onOpenCost?.(),
@@ -1317,6 +1324,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     function ChainsTab({ t, form, revision, mutate, config, pi, onDirty }) {
       const provOpts = providerOptions(pi)
       const modelOpts = modelOptions(pi, t)
+      // Outer chain key = virtual tier id, NEVER a real model id.
+      const chainKeyOpts = CHAIN_KEY_IDS.map(id => ({ v: id, l: t('virtualModel.' + id) }))
       // SPEC §5: host migrates a persisted `chains.auto` to `chains.smart` on
       // read. Normalize here too so an older snapshot cannot resurrect the
       // retired default key on the next save.
@@ -1430,7 +1439,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ...groups.slice(0, 1).map((g, gi) => h('div', { key: gi, style: S.card },
           h('div', { style: S.row },
             h('span', { style: S.label }, t('chains.modelLabel')),
-            select(modelOpts, g.model,
+            select(chainKeyOpts, g.model,
               v => update(gi, x => ({ ...x, model: v })), t('chains.modelLabel')),
             confirmKey === `g${gi}`
               ? h('button', {
@@ -1468,7 +1477,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 return h('div', { key: gi, style: { borderBottom: '1px solid var(--dsw-alias-border-l2)', paddingBottom: 8 } },
                   h('div', { style: S.row },
                     h('span', { style: S.label }, t('chains.modelLabel')),
-                    select(modelOpts, g.model,
+                    select(chainKeyOpts, g.model,
                       v => update(gi, x => ({ ...x, model: v })), t('chains.modelLabel')),
                     confirmKey === `g${gi}`
                       ? h('button', {
@@ -1503,7 +1512,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h('div', { style: S.row },
           h('button', {
             type: 'button', style: S.btn,
-            onClick: () => setGroups(p => [...p, { model: modelOpts[0]?.v, hops: [{ provider: provOpts[0]?.v, model: modelOpts[1]?.v ?? modelOpts[0]?.v }] }]),
+            onClick: () => setGroups(p => [...p, { model: 'smart', hops: [{ provider: provOpts[0]?.v, model: modelOpts[0]?.v }] }]),
           }, t('action.addChain')),
         ),
       )
@@ -1752,27 +1761,34 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // 关键：展开原对象再覆盖 UI 编辑的键 —— 账号里未展示的字段
       // （priceMultiplier / weight / priceOverrides / quotaCost 的历史值…）
       // 必须原样保留，否则一次保存就把它们静默删掉。
+      // The six ranking knobs live INSIDE account.ranking (Host reads only
+      // that block). Reading prefers nested; a legacy flat value is shown and
+      // migrated on the next save, so old configs do not silently reset.
+      const RANKING_ACCOUNT_FIELDS = ['tier', 'speedTier', 'priceTier', 'costModel', 'quotaCost', 'priority']
       const rowsFromConfig = cfgAccounts => arr(cfgAccounts).map(a => {
         const raw = obj(a)
-        const quota = raw.quotaCost === undefined || raw.quotaCost === null || raw.quotaCost === ''
+        const nested = obj(raw.ranking)
+        const pick = key => (nested[key] !== undefined && nested[key] !== null && nested[key] !== '')
+          ? nested[key] : raw[key]
+        const quotaRaw = pick('quotaCost')
+        const quota = quotaRaw === undefined || quotaRaw === null || quotaRaw === ''
           ? ''
-          : (Number.isFinite(Number(raw.quotaCost)) ? Number(raw.quotaCost) : '')
+          : (Number.isFinite(Number(quotaRaw)) ? Number(quotaRaw) : '')
         return {
           ...raw,
           id: str(raw.id),
           provider: str(raw.provider) || provOpts[0]?.v,
           credentialRef: str(raw.credentialRef),
           models: arr(raw.models).length ? arr(raw.models) : [modelOpts[0]?.v],
-          tier: str(raw.tier) || 'standard',
-          speedTier: str(raw.speedTier) || 'normal',
-          priceTier: str(raw.priceTier) || 'mid',
-          costModel: str(raw.costModel) || 'metered',
+          tier: str(pick('tier')) || 'standard',
+          speedTier: str(pick('speedTier')) || 'normal',
+          priceTier: str(pick('priceTier')) || 'mid',
+          costModel: str(pick('costModel')) || 'metered',
           quotaCost: quota,
-          priority: Number.isFinite(Number(raw.priority)) ? Math.trunc(Number(raw.priority)) : 0,
-          // NF3: priceMultiplier lives INSIDE ranking (lib/account-pool.js:67-80).
-          // Keep the whole ranking block spread so weight/priceOverrides survive.
-          priceMultiplier: Number.isFinite(raw.ranking?.priceMultiplier)
-            ? raw.ranking.priceMultiplier : undefined,
+          priority: Number.isFinite(Number(pick('priority'))) ? Math.trunc(Number(pick('priority'))) : 0,
+          // priceMultiplier is nested too; keep the block so weight/overrides survive.
+          priceMultiplier: Number.isFinite(nested.priceMultiplier)
+            ? nested.priceMultiplier : undefined,
         }
       })
       // 模型多选的搜索 / 只看免费状态（按账号行索引；不进 config）。
@@ -1889,20 +1905,24 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (!id && provider) { problems[i] = fmt(t, 'accounts.errNoName', { n: i + 1 }); return }
           if (!id) return
           // 只在用户真的填了引用名时才写 credentialRef（留空 = 用 DSH 已登录账号）。
-          const row = { ...obj(r), id, provider, models: r.models, tier: r.tier }
+          const row = { ...obj(r), id, provider, models: r.models }
           if (r.credentialRef) row.credentialRef = r.credentialRef
           else delete row.credentialRef
-          // 计费与等级细节：都是 Host 已支持的字段（lib/ranking.js
-          // ACCOUNT_RANKING_FIELDS），按 Host 的默认值补全。
-          row.speedTier = str(r.speedTier) || 'normal'
-          row.priceTier = str(r.priceTier) || 'mid'
-          row.costModel = str(r.costModel) || 'metered'
-          // NF3: priceMultiplier is a NESTED ranking field. Merge into the
+          // The Host only reads account.ranking.* (lib/account-pool.js). Write
+          // ALL ranking knobs there and delete the legacy flat copies so a save
+          // cannot recreate the silently-ignored shape.
+          const ranking = obj(row.ranking)
+          for (const key of RANKING_ACCOUNT_FIELDS) delete row[key]
+          ranking.tier = str(r.tier) || 'standard'
+          ranking.speedTier = str(r.speedTier) || 'normal'
+          ranking.priceTier = str(r.priceTier) || 'mid'
+          ranking.costModel = str(r.costModel) || 'metered'
+          ranking.priority = Number.isFinite(Number(r.priority)) ? Math.trunc(Number(r.priority)) : 0
+          // NF3: priceMultiplier is a NESTED ranking field too. Merge into the
           // existing ranking sub-object so weight/priceOverrides/other keys
           // are never overwritten. Blank = default 1; only finite numbers >=0
           // are accepted (0 is legal); '0'/negative/NaN fall back to 1 AND
           // surface a visible per-row warning (never a silent reset).
-          const ranking = obj(row.ranking)
           const rawMul = r.priceMultiplier
           const parsedMul = rawMul === '' || rawMul === undefined || rawMul === null
             ? 1 : Number(rawMul)
@@ -1914,12 +1934,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               + fmt(t, 'account.priceMultiplierInvalid', { value: str(rawMul) })
           }
           // 额度消耗代价只对订阅制有意义；不订阅就不写这个键。
-          if (row.costModel === 'subscription' && r.quotaCost !== '' && Number.isFinite(Number(r.quotaCost))) {
-            row.quotaCost = Math.min(1, Math.max(0, Number(r.quotaCost)))
+          if (ranking.costModel === 'subscription' && r.quotaCost !== '' && Number.isFinite(Number(r.quotaCost))) {
+            ranking.quotaCost = Math.min(1, Math.max(0, Number(r.quotaCost)))
           } else {
-            delete row.quotaCost
+            delete ranking.quotaCost
           }
-          row.priority = Number.isFinite(Number(r.priority)) ? Math.trunc(Number(r.priority)) : 0
+          row.ranking = ranking
           out.push(row)
         })
         setRowErrors(problems)
@@ -3377,7 +3397,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'overview.healthNoChannel': '读不到账号健康（没有数据通道）—— 点这里去「花费与健康」看诊断',
       'overview.healthLine': '账号 {accounts} 个 · 冷却中 {cooling} 个 —— 点这里查看账号健康',
       'overview.factLine': '链路 {chains} · 账号 {accounts} · {strategy}',
-      'status.builtinDefault': '内置均衡默认',
+      'status.builtinDefault': '内置均衡默认', 'status.autoDiscovery': '自动发现',
       'star.link': 'Star on GitHub',
       'pi.loading': '正在读取你已配置的模型…',
       'pi.empty': '暂时没读到已配置的模型，可在「设置 → 模型」页添加。',
@@ -3582,7 +3602,7 @@ const en = {
       'overview.healthNoChannel': 'Account health unavailable (no data channel) — open Cost & health for diagnostics',
       'overview.healthLine': '{accounts} accounts · {cooling} cooling down — open account health',
       'overview.factLine': '{chains} chains · {accounts} accounts · {strategy}',
-      'status.builtinDefault': 'built-in balanced default',
+      'status.builtinDefault': 'built-in balanced default', 'status.autoDiscovery': 'auto-discovery',
       'star.link': 'Star on GitHub',
       'pi.loading': 'Reading your configured models…',
       'pi.empty': 'No configured models found yet — add one on Settings → Models.',
@@ -3819,7 +3839,7 @@ const de = {
       'overview.healthNoChannel': 'Kontozustand nicht verfügbar (kein Datenkanal) – öffnen Sie „Kosten & Zustand“ für Diagnose',
       'overview.healthLine': '{accounts} Konten · {cooling} in Abkühlung – Kontozustand öffnen',
       'overview.factLine': '{chains} Ketten · {accounts} Konten · {strategy}',
-      'status.builtinDefault': 'integrierter Ausgleichsstandard',
+      'status.builtinDefault': 'integrierter Ausgleichsstandard', 'status.autoDiscovery': 'automatische Erkennung',
       'star.link': 'GitHub-Stern vergeben',
       'pi.loading': 'Ihre konfigurierten Modelle werden gelesen…',
       'pi.empty': 'Noch keine konfigurierten Modelle gefunden – fügen Sie eines unter Einstellungen → Modelle hinzu.',
@@ -4109,7 +4129,7 @@ const es = {
       'overview.healthNoChannel': 'Estado de cuentas no disponible (sin canal de datos): abre «Coste y estado» para diagnosticar',
       'overview.healthLine': '{accounts} cuentas · {cooling} en enfriamiento: abrir estado de cuentas',
       'overview.factLine': '{chains} cadenas · {accounts} cuentas · {strategy}',
-      'status.builtinDefault': 'equilibrado integrado',
+      'status.builtinDefault': 'equilibrado integrado', 'status.autoDiscovery': 'detección automática',
       'star.link': 'Dar una estrella en GitHub',
       'pi.loading': 'Leyendo tus modelos configurados…',
       'pi.empty': 'Aún no hay modelos configurados: añade uno en Ajustes → Modelos.',
@@ -4367,7 +4387,7 @@ const es = {
       'overview.healthNoChannel': 'État des comptes indisponible (aucun canal de données) — ouvrez « Coûts et santé » pour le diagnostic',
       'overview.healthLine': '{accounts} comptes · {cooling} en refroidissement — ouvrir l’état des comptes',
       'overview.factLine': '{chains} chaînes · {accounts} comptes · {strategy}',
-      'status.builtinDefault': 'option équilibrée intégrée',
+      'status.builtinDefault': 'option équilibrée intégrée', 'status.autoDiscovery': 'détection automatique',
       'star.link': 'Star sur GitHub',
       'pi.loading': 'Lecture de vos modèles configurés…',
       'pi.empty': 'Aucun modèle configuré pour le moment — ajoutez-en un dans Paramètres → Modèles.',
@@ -4572,7 +4592,7 @@ const es = {
       'overview.healthNoChannel': 'Estado das contas indisponível (sem canal de dados) — abra Custos e saúde para diagnosticar',
       'overview.healthLine': '{accounts} contas · {cooling} em resfriamento — abrir estado das contas',
       'overview.factLine': '{chains} cadeias · {accounts} contas · {strategy}',
-      'status.builtinDefault': 'padrão equilibrado integrado',
+      'status.builtinDefault': 'padrão equilibrado integrado', 'status.autoDiscovery': 'detecção automática',
       'star.link': 'Star no GitHub',
       'pi.loading': 'Lendo seus modelos configurados…',
       'pi.empty': 'Nenhum modelo configurado encontrado — adicione um em Configurações → Modelos.',
@@ -4809,7 +4829,7 @@ const ru = {
       'overview.healthNoChannel': 'Состояние аккаунтов недоступно (нет канала данных) — откройте «Расходы и состояние» для диагностики',
       'overview.healthLine': '{accounts} аккаунтов · {cooling} на охлаждении — открыть состояние аккаунтов',
       'overview.factLine': '{chains} цепочек · {accounts} аккаунтов · {strategy}',
-      'status.builtinDefault': 'встроенный сбалансированный режим',
+      'status.builtinDefault': 'встроенный сбалансированный режим', 'status.autoDiscovery': 'автообнаружение',
       'star.link': 'Поставить звезду на GitHub',
       'pi.loading': 'Чтение ваших настроенных моделей…',
       'pi.empty': 'Настроенные модели пока не найдены — добавьте одну в «Настройки → Модели».',

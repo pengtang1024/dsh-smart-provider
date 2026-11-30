@@ -74,10 +74,15 @@ test('FX3-2: all three freeSignal call sites pass account multiplier and cost mo
     assert.match(body, /const tagged = freeTagOf\(/,
       anchor + ' must prefer the Host tag')
   }
-  // Account declarations read both the canonical nested ranking field and the
-  // legacy flat alias, otherwise a saved multiplier never reaches the calls.
-  assert.match(declaredOf, /ranking\?\.priceMultiplier\s*\?\?\s*a\?\.priceMultiplier/)
-  assert.match(declaredOf, /obj\(a\)\.costModel\s*\?\?\s*a\?\.costModel/)
+  // Account declarations read the canonical nested ranking block first, with
+  // the legacy flat alias as a read-only fallback; otherwise a saved value
+  // never reaches the calls (the audit's fake-green assertion checked flat twice).
+  assert.match(declaredOf, /const ranking = obj\(a\?\.ranking\)/,
+    'the canonical nested ranking block is read first')
+  assert.match(declaredOf, /ranking\.priceMultiplier\s*\?\?\s*a\?\.priceMultiplier/,
+    'the nested multiplier must win over the flat legacy alias')
+  assert.match(declaredOf, /ranking\.costModel\s*\?\?\s*a\?\.costModel/,
+    'the nested cost model must win over the flat legacy alias')
 })
 
 test('FX3-3: health panel consumes availProjection and renders a pricing column', () => {
@@ -155,13 +160,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.22.6 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.22.7 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.22.6')
-  assert.match(client, /const PLUGIN_VERSION = '2\.22\.6'/)
+  assert.equal(pkg.version, '2.22.7')
+  assert.match(client, /const PLUGIN_VERSION = '2\.22\.7'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.22\.6$/m)
-  assert.ok(changelog.indexOf('## 2.22.6') < changelog.indexOf('## 2.22.5'))
+  assert.match(changelog, /^## 2\.22\.7$/m)
+  assert.ok(changelog.indexOf('## 2.22.7') < changelog.indexOf('## 2.22.6'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -284,4 +289,67 @@ test('FREE-LEDGER: a measured-free ledger tag resolves to the ledger-specific ke
   assert.equal(tagText(stubT, { free: true, level: 'measured', source: 'unknown' }),
     'health.freeMeasured',
     'unknown source must still fall back to the generic label')
+})
+
+test('P1-1: account ranking knobs are written nested and match the Host field names', async () => {
+  const { normalizeAccountRanking } = await import('../lib/ranking.js')
+  const declared = client.match(/RANKING_ACCOUNT_FIELDS = \[([^\]]+)\]/)
+  assert.ok(declared, 'client must declare the nested ranking field list')
+  const fields = declared[1].split(',').map(part => part.trim().replace(/^'|'$/g, '')).filter(Boolean)
+  assert.deepEqual(fields.slice().sort(),
+    ['costModel', 'priceTier', 'priority', 'quotaCost', 'speedTier', 'tier'])
+
+  // Host normalizeAccountRanking owns exactly these names.
+  const host = normalizeAccountRanking({
+    tier: 'premium', speedTier: 'fast', priceTier: 'free',
+    costModel: 'subscription', quotaCost: 0.35, priority: 2,
+  })
+  for (const field of fields) {
+    assert.ok(Object.hasOwn(host, field), 'Host normalizeAccountRanking must own ' + field)
+  }
+
+  // Save writes the nested block and deletes the legacy flat copies.
+  assert.match(accounts, /for \(const key of RANKING_ACCOUNT_FIELDS\) delete row\[key\]/)
+  assert.match(accounts, /ranking\.tier = str\(r\.tier\)/)
+  assert.match(accounts, /ranking\.costModel = str\(r\.costModel\)/)
+  assert.match(accounts, /ranking\.quotaCost = Math\.min\(1, Math\.max\(0, Number\(r\.quotaCost\)\)\)/)
+  assert.match(accounts, /row\.ranking = ranking/)
+  assert.doesNotMatch(accounts, /row\.(tier|speedTier|priceTier|costModel|quotaCost|priority)\s*=/,
+    'no ranking knob may be written at the account top level')
+
+  // Read prefers nested and keeps the flat value only as a migration fallback.
+  assert.match(accounts, /const nested = obj\(raw\.ranking\)/)
+  assert.match(accounts, /pick\('costModel'\)/)
+  assert.match(accounts, /str\(pick\('tier'\)\) \|\| 'standard'/)
+})
+
+test('P1-2: chain outer keys are Host-valid virtual tiers, never real model ids', () => {
+  const chainsSrc = readFileSync(join(PKG, 'lib', 'chains.js'), 'utf8')
+  const hostMatch = chainsSrc.match(/CHAIN_MODEL_KEYS = new Set\(\[([^\]]+)\]\)/)
+  assert.ok(hostMatch, 'Host chain-key whitelist must exist')
+  const hostKeys = [...hostMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1])
+  assert.deepEqual(hostKeys.slice().sort(), ['balanced', 'cost', 'smart', 'speed'])
+
+  const idsMatch = client.match(/CHAIN_KEY_IDS = \[([^\]]+)\]/)
+  assert.ok(idsMatch, 'client must declare the virtual chain-key ids')
+  const clientKeys = [...idsMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1])
+  assert.deepEqual(clientKeys.slice().sort(), hostKeys.slice().sort(),
+    'client chain keys must be exactly the Host VALID_CHAIN_KEYS')
+
+  const staticChains = region('const STATIC_DEFAULT_CHAINS = {')
+  const staticKeys = [...staticChains.matchAll(/^\s{6}'?([A-Za-z*-]+)'?:\s*\[/gm)].map(m => m[1])
+  assert.ok(staticKeys.length > 0, 'the placeholder default chains must have at least one key')
+  for (const key of staticKeys) {
+    assert.ok(hostKeys.includes(key),
+      `default chain key "${key}" is not Host-valid and would be dropped silently`)
+  }
+
+  // The key dropdown offers the four tiers (not model ids), in both group rows.
+  assert.match(client, /const chainKeyOpts = CHAIN_KEY_IDS\.map\(id => \(\{ v: id, l: t\('virtualModel\.' \+ id\) \}\)\)/)
+  assert.equal((client.match(/select\(chainKeyOpts, g\.model/g) ?? []).length, 2,
+    'both the first and the collapsed group rows must use the tier dropdown')
+  assert.match(client, /model: 'smart', hops: /,
+    'a newly added group defaults to the smart tier')
+  assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/,
+    'an unconfigured Overview must say auto-discovery, not a bogus chain count')
 })
