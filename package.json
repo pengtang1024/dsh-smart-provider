@@ -1,7 +1,7 @@
 {
   "name": "dsh-smart-provider",
   "displayName": "DSH 智能模型路由（Smart Provider）",
-  "version": "2.22.4",
+  "version": "2.22.5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pengtang1024/dsh-smart-provider.git"

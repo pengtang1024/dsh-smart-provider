@@ -2,6 +2,25 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.22.5
+
+补丁版本（2.22.4 → 2.22.5，2026-11-30）：健康层请求级去噪（实时 + 冷启动回放）+ pricing 测试基建去 home 依赖；按语义 patch 递增。
+
+### 修复
+
+- **实时健康写入去噪**：adapter 新增 `isRequestLevelFailure`（复用早停签名与阈值 4）；finish / catch 分支对请求级失败跳过 `#noteAttemptOutcome` / `#setCooldown`，签名照常记录、早停照常触发；前 3 次无法判定仍写（有界）。实测 6 provider 风暴：cooldowns / L1 / L2 只含前 3 个，第 4 个不写。
+- **冷启动回放去噪**：`hydrateHealthEvidence` 在 `timeout_truncated` 过滤后调用 `dropRequestLevelFailures`，风暴组不再回放（日志 `request-level-skipped=N`）；与 ranking 证据同函数同阈值。
+- **pricing 测试基建**：`findYamlPackage` 从 `process.execPath` / `DSH_NODE_EXECUTABLE` 推导 app root（asar / unpacked / 已知安装根），删除 passwd 真实 home 依赖；asar 内 yaml 复制到临时 fixture + `createRequire` 校验；不可用时 `t.skip('yaml package not available')`。本机实测命中 `/opt/DSH NEXT/resources/app.asar/node_modules/yaml`，真实 / 空 HOME 均 skipped=0。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- 全量（真实 HOME）：36 个测试文件 / tests 529 / pass 529 / fail 0 / skipped 0，退出码 0（2026-11-30 实测，独立跑 2 次一致）。
+- 全量（空临时 HOME）：36 个测试文件 / tests 529 / pass 529 / fail 0 / skipped 0，退出码 0（独立跑 3 次一致，关键证据）。
+- `node scripts/run-tests.mjs --unit`：22 个测试文件 / tests 398 / pass 360 / fail 0 / skipped 38，退出码 0（2026-11-30 实测）。
+- 套件：`fallback-intelligence` 33、`persistence` 22、`pricing` 12。
+- 风暴实时 / 回放合成验证：6 provider 实时只写前 3 家健康；冷启动回放 `request-level-skipped` 生效、风暴组不回放；yaml 包锚定命中 app.asar、空 HOME 不 skip。
+
 ## 2.22.4
 
 补丁版本（2.22.3 → 2.22.4，2026-11-30）：测试 hermetic 化 + 健康命令改读权威源 + 两处死代码清理；按语义 patch 递增。
