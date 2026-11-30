@@ -56,15 +56,52 @@ function fakeRuntime(scripts) {
   }
 }
 
-/** A fake meter that mirrors CostMeter's accountId -> account_id field mapping. */
+/** A fake meter that mirrors CostMeter's accountId -> account_id mapping and
+ *  derives the ledger's duration_ms from the attempt's latency timeline, so
+ *  budget-truncation tests can assert on the real per-attempt duration. */
 function fakeMeter() {
   const rows = []
   return {
     rows,
-    record: ({ accountId, failureCode, ...row }) =>
-      rows.push({ ...row, account_id: accountId, failure_code: failureCode }),
+    record: ({ accountId, failureCode, latency, ...row }) => {
+      const startedAt = Number(latency?.startedAt)
+      const finishedAt = Number(latency?.finishedAt)
+      const durationMs = Number.isFinite(startedAt) && Number.isFinite(finishedAt)
+        ? finishedAt - startedAt
+        : undefined
+      rows.push({
+        ...row,
+        account_id: accountId,
+        failure_code: failureCode,
+        ...(durationMs === undefined ? {} : { duration_ms: durationMs }),
+        latency,
+      })
+    },
     close: async () => {},
   }
+}
+
+/**
+ * Sleep that settles at `ms`, or rejects with the abort reason when the
+ * per-attempt AbortSignal fires — mirroring a real host adapter that settles
+ * promptly on cancellation. Plain timers only: no mock timers, no dependency.
+ */
+function delayWithSignal(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('aborted'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason ?? new Error('aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function failureChunk(code, message = code) {
@@ -107,15 +144,16 @@ function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'm
   Object.assign(scripts, scriptOverrides)
   const warnings = []
   const baseRuntime = fakeRuntime(scripts)
-  // Wall-clock budget tests need a real (small) delay: no fake timers, no new
-  // dependency, and the adapter's per-attempt timeout stays far above 50-80ms.
+  // Wall-clock budget tests need a real (small) delay and a real AbortSignal
+  // response: no fake timers, no new dependency. When the adapter truncates an
+  // attempt's deadline to the remaining budget, this rejects at that deadline.
   const runtime = delayMs > 0
     ? {
         ...baseRuntime,
         stream(options) {
           const inner = baseRuntime.stream(options)
           return (async function* () {
-            await new Promise(resolve => setTimeout(resolve, delayMs))
+            await delayWithSignal(delayMs, options.signal)
             for await (const chunk of inner) yield chunk
           })()
         },
@@ -339,11 +377,78 @@ test('wall-clock budget stops the fallback round before the cap is exhausted', a
   assert.ok(fallbackCalls.length < 3, 'the whole 3-hop round was NOT run (budget really fired)')
   assert.equal(meter.rows.length, 1 + fallbackCalls.length, 'configured hop + fallback attempts are metered')
   assert.equal(chunks.at(-1).reason.kind, 'error')
-  assert.equal(chunks.at(-1).reason.failure.code,
-    ['SERVER', 'RATE_LIMIT', 'TIMEOUT'][fallbackCalls.length - 1],
-    'the last attempted hop failure is kept as the final error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'SERVER',
+    'the last attempt was cut at the remaining budget, so its timeout (SERVER) is the final error')
   assert.ok(warnings.some(w => w.includes('fallback budget exhausted') && w.includes(`${BUDGET_MS}ms`)),
     'the warn names the budget that fired')
+})
+
+test('remaining budget truncates the last fallback attempt deadline', adapterOnly, async () => {
+  // 160ms per attempt, 240ms budget: the 1st fallback hop fails at 160ms; the
+  // 2nd is dispatched with only ~80ms left, so ITS deadline fires at ~80ms
+  // (not the scripted 160ms) and it is classified as a SERVER timeout.
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 3,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT'],
+    delayMs: BUDGET_DELAY_MS,
+    config: { fallbackBudgetMs: BUDGET_MS },
+  })
+
+  const started = Date.now()
+  const chunks = await collect(adapter)
+  const totalMs = Date.now() - started
+
+  assert.equal(runtime.calls[0], CONFIGURED_HOP, 'the configured hop runs first, outside the budget')
+  const fallbackCalls = runtime.calls.slice(1)
+  // >=2 calls = configured hop + at least one fallback attempt. An extreme
+  // scheduler stall can consume the whole budget inside the 1st fallback hop,
+  // in which case the 2nd dispatch is legitimately skipped and the truncation
+  // evidence below is unavailable by construction.
+  assert.ok(runtime.calls.length >= 2 && runtime.calls.length <= 3,
+    `configured hop + 1..2 fallback hops (got ${runtime.calls.length})`)
+  assert.equal(meter.rows.length, runtime.calls.length)
+
+  if (fallbackCalls.length === 2) {
+    // Normal path: the 2nd fallback hop was cut to the remaining budget.
+    const firstFallback = meter.rows[1]
+    const truncated = meter.rows[2]
+    assert.ok(firstFallback.duration_ms >= 120, 'the 1st fallback hop ran its full 160ms')
+    assert.ok(truncated.duration_ms >= 50 && truncated.duration_ms < 140,
+      `the 2nd fallback hop was cut to the remaining budget (~80ms), got ${truncated.duration_ms}ms`)
+    assert.equal(truncated.failure_code, 'SERVER', 'the cut attempt is classified as a timeout (SERVER)')
+
+    const fallbackRoundMs = truncated.latency.finishedAt - firstFallback.latency.startedAt
+    assert.ok(fallbackRoundMs >= 180 && fallbackRoundMs < 320,
+      `the fallback round stops near the 240ms budget, not budget + a full timeout (got ${fallbackRoundMs}ms)`)
+    // Total includes the configured hop's own 160ms delay.
+    assert.ok(totalMs < BUDGET_DELAY_MS + 320,
+      `total wait ≈ configured hop + budget, not + an extra full timeout (got ${totalMs}ms)`)
+  }
+
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'SERVER')
+  assert.ok(warnings.some(w => w.includes('fallback budget exhausted') && w.includes(`${BUDGET_MS}ms`)),
+    'the budget warn still fires before the would-be 3rd hop')
+})
+
+test('a budget far above the round does not truncate any attempt', adapterOnly, async () => {
+  const { runtime, meter, adapter, warnings } = makeAdapter({
+    routeCount: 3,
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT'],
+    delayMs: 50,
+    config: { fallbackBudgetMs: 500 },
+  })
+
+  await collect(adapter)
+
+  assert.equal(runtime.calls.length, 4, 'configured hop + all 3 fallback hops')
+  assert.equal(meter.rows.length, 4)
+  for (const row of meter.rows) {
+    assert.ok(row.duration_ms >= 30 && row.duration_ms < 150,
+      `no attempt was cut to the remaining budget (~50ms each), got ${row.duration_ms}ms`)
+  }
+  assert.equal(meter.rows.at(-1).failure_code, 'TIMEOUT', 'the last scripted failure is the final error')
+  assert.ok(!warnings.some(w => w.includes('fallback budget exhausted')), 'the budget never fired')
 })
 
 test('wall-clock budget never applies to the configured chain', adapterOnly, async () => {
@@ -382,7 +487,7 @@ test('cap and budget are independent: whichever fires first ends the round, no d
   assert.equal(new Set(capFirst.runtime.calls).size, capFirst.runtime.calls.length, 'no hop is retried')
   assert.ok(!capFirst.warnings.some(w => w.includes('fallback budget')), 'the budget did not fire')
 
-  // Budget wins: the cap allows 6, but the 3rd hop would start past 150ms.
+  // Budget wins: the cap allows 6, but the 3rd hop would start past 240ms.
   const budgetFirst = makeAdapter({
     routeCount: 6,
     fallbackCodes: ['SERVER', 'RATE_LIMIT'],
