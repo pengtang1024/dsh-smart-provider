@@ -11,6 +11,7 @@ import {
   normalizeRankingConfig, normalizeAccountRanking, resolveEffectivePrice,
   estimateTypicalCost, scoreAccounts, explainScore, rankAccountsForHop,
   resolveWeights, observedTokenMix, observedReliability, observedSpeed, measuredSpeedScore,
+  DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -392,6 +393,23 @@ const REL_ROW = (accountId, failureCode, durationMs) => ({
   duration_ms: durationMs,
   input_tokens: 10,
   output_tokens: 10,
+})
+
+test('resolveEvidenceWindowDays clamps configured days and defaults anything unusable', () => {
+  assert.equal(DEFAULT_EVIDENCE_WINDOW_DAYS, 3)
+  // Unconfigured / unusable -> default 3 days (never "no window").
+  for (const raw of [undefined, null, '', 'abc', 0, -5, NaN, Infinity, -Infinity, {}]) {
+    assert.equal(resolveEvidenceWindowDays(raw), 3, `${String(raw)} must fall back to the default`)
+  }
+  // Finite positive values are floored, then clamped to [1, 365].
+  assert.equal(resolveEvidenceWindowDays(1), 1)
+  assert.equal(resolveEvidenceWindowDays('7'), 7)
+  assert.equal(resolveEvidenceWindowDays(1.9), 1)
+  assert.equal(resolveEvidenceWindowDays(0.4), 1, 'floor(0.4)=0 is clamped up to 1, not defaulted')
+  assert.equal(resolveEvidenceWindowDays(30), 30)
+  assert.equal(resolveEvidenceWindowDays(365), 365)
+  assert.equal(resolveEvidenceWindowDays(366), 365)
+  assert.equal(resolveEvidenceWindowDays(10_000), 365)
 })
 
 test('observedReliability aggregates failRate over successes and slowRate over successes only', () => {

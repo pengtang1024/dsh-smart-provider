@@ -47,6 +47,7 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   }
   const reconfigureCalls = []
   const warnings = []
+  const infos = []
   const runtime = {
     registerAdapter(_names, adapter) {
       const original = adapter.reconfigure.bind(adapter)
@@ -67,9 +68,13 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     effect(fn) { fn(); return () => {} },
     get() { return undefined },
     reflect: { provide() {} },
-    logger: { info() {}, warn: (...args) => warnings.push(format(...args)), error() {} },
+    logger: {
+      info: (...args) => infos.push(format(...args)),
+      warn: (...args) => warnings.push(format(...args)),
+      error() {},
+    },
   }
-  return { ctx, reconfigureCalls, emit, warnings }
+  return { ctx, reconfigureCalls, emit, warnings, infos }
 }
 
 /**
@@ -314,6 +319,66 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       'an empty user SLA must not suppress the ledger calibration')
     assert.equal(emptyUser.warnings.filter(w => w.includes('invalid ranking.speedSla')).length, 0,
       'an empty user SLA is "not configured" and must stay silent')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('evidence window: configurable days gate reliability/speed, and window=0 stops the last-200 cut', electronOnly, async () => {
+  const DAY = 86_400_000
+  const now = Date.now()
+  const row = (accountId, at, ttftMs, tps, durationMs) => ({
+    timestamp: new Date(at).toISOString(),
+    account_id: accountId, failure_code: null,
+    duration_ms: durationMs, ttft_ms: ttftMs, tokens_per_second: tps,
+    input_tokens: 10, output_tokens: 100,
+  })
+  const storm = Array.from({ length: 220 }, (_, i) => row('acc-storm', now - 60_000 - i, 500, 100, 500))
+  // The 20 main-route rows come AFTER the storm: the legacy last-200 slice
+  // would drop every one of them; window: 0 must keep them.
+  const main = Array.from({ length: 20 }, (_, i) => row('acc-main', now - 30_000 - i, 300, 120, 400))
+  const old = Array.from({ length: 20 }, (_, i) => row('acc-old', now - 2 * DAY - i, 900, 50, 800))
+  const dir = mkdtempSync(join(tmpdir(), 'evidence-window-'))
+  try {
+    writeFileSync(join(dir, 'cost.jsonl'),
+      [...storm, ...main, ...old].map(line => JSON.stringify(line)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+
+    // 1. Configured 1-day window: only today's rows are evidence.
+    const one = makeHarness()
+    apply(one.ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+      ranking: { evidenceWindowDays: 1 },
+    })
+    await flush(); await flush()
+    const tight = one.reconfigureCalls.at(-1)?.ranking
+    assert.equal(tight.reliabilityEvidence['acc-old'], undefined,
+      'a 1-day window must exclude rows from 2 days ago')
+    assert.equal(tight.speedEvidence['acc-old'], undefined)
+    assert.deepEqual(tight.reliabilityEvidence['acc-main'], { failRate: 0, slowRate: 0, samples: 20 },
+      'window: 0 keeps the 20 main-route rows the last-200 slice would have dropped')
+    assert.deepEqual(tight.speedEvidence['acc-main'], { ttftMs: 300, tokensPerSecond: 120, samples: 20 })
+    assert.equal(tight.reliabilityEvidence['acc-storm'].samples, 220,
+      'all recent rows count, not just the last 200')
+    assert.ok(one.infos.some(line => line.includes('last 1d')), 'the log names the configured window')
+
+    // 2. Default (no evidenceWindowDays): the 3-day window includes both batches.
+    const dflt = makeHarness()
+    apply(dflt.ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+    })
+    await flush(); await flush()
+    const wide = dflt.reconfigureCalls.at(-1)?.ranking
+    assert.deepEqual(wide.reliabilityEvidence['acc-old'], { failRate: 0, slowRate: 0, samples: 20 },
+      'the default 3-day window includes the older batch')
+    assert.equal(wide.speedEvidence['acc-old'].ttftMs, 900)
+    assert.deepEqual(wide.reliabilityEvidence['acc-main'], { failRate: 0, slowRate: 0, samples: 20 },
+      'the main route stays visible with window: 0 in the default path too')
+    assert.ok(dflt.infos.some(line => line.includes('last 3d')), 'the default log says 3d')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
