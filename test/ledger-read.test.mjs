@@ -161,3 +161,24 @@ test('CostMeter.closeSync flushes the queued batch and ignores later records', a
     assert.equal(after.length, 3, 'records after closeSync are ignored')
   })
 })
+
+test('CostMeter writes non-finite token counts as 0, never null', async () => {
+  await withDir(async dir => {
+    const meter = new CostMeter({ dir, batchSize: 10 })
+    meter.record({
+      outerModel: 'auto', actualProvider: 'p', actualModel: 'm', accountId: 'a', hopIndex: 0,
+      usage: {
+        inputTokens: NaN,
+        outputTokens: Infinity,
+        cacheReadTokens: 'not-a-number',
+        cacheWriteTokens: -5,
+      },
+    })
+    await meter.close()
+    const row = JSON.parse(readFileSync(join(dir, 'cost.jsonl'), 'utf8').trim())
+    assert.equal(row.input_tokens, 0, 'NaN -> 0')
+    assert.equal(row.output_tokens, 0, 'Infinity -> 0')
+    assert.equal(row.cache_read_tokens, 0, 'string -> 0')
+    assert.equal(row.cache_write_tokens, 0, 'negative -> 0')
+  })
+})

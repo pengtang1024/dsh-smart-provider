@@ -40,6 +40,7 @@ import {
   resolveEvidenceWindowDays, // clamp ranking.evidenceWindowDays to a sane day count
   dropRequestLevelFailures, // remove request-level failure rows before evidence re-read
   observedCacheShare, // D3: per-account cache-read share of prompt tokens
+  publicRankingView, // smart-status: strip internal evidence maps before JSON
 } from './lib/ranking.js'
 
 /**
@@ -866,7 +867,7 @@ export function apply(ctx, config = Config({})) {
           providerCount,
           chains: Object.keys(adapter.chains),
           accounts: adapter.accountPool.byId.size,
-          ranking: adapter.ranking,
+          ranking: publicRankingView(adapter.ranking),
           cooldowns: [...adapter.cooldowns.entries()].map(([id, v]) => ({ id, ...v })),
         }),
       }

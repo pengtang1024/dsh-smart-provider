@@ -13,7 +13,7 @@ import {
   resolveWeights, observedTokenMix, observedReliability, observedSpeed, measuredSpeedScore,
   observedOutcomes,
   DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays, dropRequestLevelFailures,
-  observedCacheShare,
+  observedCacheShare, failureSignature, publicRankingView, filterRecentRows,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -589,6 +589,77 @@ test('observedReliability skips timeout_truncated rows (our own deadline is not 
   assert.equal(result.acc.samples, 30, 'marked rows are not samples')
   assert.equal(result.acc.failRate, 10 / 30, 'failRate only counts real failures')
   assert.equal(result.acc.slowRate, 0, 'a marked slow success must not raise slowRate')
+})
+
+test('failureSignature shares the ledger bound and is idempotent', () => {
+  const long = 'a'.repeat(400)
+  const expected = `SERVER\u0000${'a'.repeat(300)}…[truncated]`
+  assert.equal(failureSignature('SERVER', long), expected)
+  // Already-sanitized ledger text is bounded the same way (no double marker).
+  assert.equal(failureSignature('SERVER', `${'a'.repeat(300)}…[truncated]`), expected)
+  // 160-char prefix equality is NOT signature equality any more.
+  assert.notEqual(failureSignature('SERVER', `${'b'.repeat(160)}X`),
+    failureSignature('SERVER', `${'b'.repeat(160)}Y`))
+  assert.equal(failureSignature(null, null), 'UNKNOWN\u0000')
+})
+
+test('dropRequestLevelFailures uses the bounded signature from the early stop', () => {
+  // 300+ marker: the exact text the ledger stores. Four providers, one request.
+  const message = `${'x'.repeat(300)}…[truncated]`
+  const rows = ['p1', 'p2', 'p3', 'p4'].map(provider => ({
+    request_id: 'req-long', actual_provider: provider,
+    failure_code: 'SERVER', failure_message: message,
+  }))
+  assert.equal(dropRequestLevelFailures(rows).length, 0,
+    'the bounded long signature is request-level -> all four dropped')
+
+  // Same first 160 chars, different tails -> two signatures x 2 providers.
+  const prefix = 'y'.repeat(160)
+  const split = ['p1', 'p2', 'p3', 'p4'].map((provider, i) => ({
+    request_id: 'req-split', actual_provider: provider, failure_code: 'SERVER',
+    failure_message: prefix + (i % 2 === 0 ? 'A' : 'B'),
+  }))
+  assert.equal(dropRequestLevelFailures(split).length, 4,
+    'prefix-only equality must not be treated as one signature')
+})
+
+test('filterRecentRows drops far-future rows but keeps recent and undated ones', () => {
+  const now = Date.UTC(2026, 0, 10)
+  const HOUR = 60 * 60 * 1000
+  const rows = [
+    { id: 'future-2h', timestamp: new Date(now + 2 * HOUR).toISOString() },
+    { id: 'future-5m', timestamp: new Date(now + 5 * 60 * 1000).toISOString() },
+    { id: 'undated' },
+    { id: 'old', timestamp: new Date(now - 4 * 24 * HOUR).toISOString() },
+    { id: 'now', timestamp: new Date(now).toISOString() },
+  ]
+  assert.deepEqual(filterRecentRows(rows, { now }).map(row => row.id),
+    ['future-5m', 'undated', 'now'])
+  // The bound is configurable; 0 drops anything in the future.
+  assert.deepEqual(filterRecentRows(rows, { now, maxFutureMs: 0 }).map(row => row.id),
+    ['undated', 'now'])
+})
+
+test('publicRankingView strips internal evidence and keeps user-visible fields', () => {
+  const ranking = {
+    enabled: true,
+    strategy: 'balanced',
+    tokenMix: { input: 10, output: 1 },
+    tokenMixExplicit: false,
+    effectiveMix: { input: 1 },
+    reliabilityEvidence: { a: {} },
+    speedEvidence: { a: {} },
+    outcomeEvidence: { a: {} },
+    speedSlaEvidence: { a: {} },
+    cacheShareEvidence: { a: {} },
+    speedSla: { fastMs: 1 },
+  }
+  const view = publicRankingView(ranking)
+  assert.deepEqual(Object.keys(view).sort(),
+    ['enabled', 'speedSla', 'strategy', 'tokenMix'])
+  assert.equal(view.tokenMix.input, 10, 'user fields survive untouched')
+  assert.deepEqual(publicRankingView(null), {})
+  assert.deepEqual(publicRankingView('ranking'), {})
 })
 
 test('observedOutcomes keys explicit-account rows by hop (adapter contract)', () => {

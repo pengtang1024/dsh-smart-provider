@@ -29,7 +29,9 @@ test('keeps rows inside the 3-day window and drops older ones (boundary inclusiv
     { account_id: 'one-day', timestamp: iso(NOW - DAY) },
     { account_id: 'four-days', timestamp: iso(NOW - 4 * DAY) },
     { account_id: 'exactly-three-days', timestamp: iso(NOW - 3 * DAY) },
-    { account_id: 'future', timestamp: iso(NOW + DAY) },
+    // Within the 1h clock-skew bound (task-66 P2-9: rows >1h in the future are
+    // dropped; a +24h row is no longer "recent").
+    { account_id: 'future', timestamp: iso(NOW + 5 * 60 * 1000) },
   ]
   assert.deepEqual(
     filterRecentRows(rows, { now: NOW }).map(row => row.account_id),

@@ -28,8 +28,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { observedOutcomes, normalizeRankingConfig } from '../lib/ranking.js'
-import { SmartAdapter } from '../lib/adapter.js'
+import { observedOutcomes, normalizeRankingConfig, dropRequestLevelFailures } from '../lib/ranking.js'
+import { SmartAdapter, sanitizeFailureMessage } from '../lib/adapter.js'
 import { CostMeter } from '../lib/cost-meter.js'
 import { implicitAccountId } from '../lib/account-pool.js'
 
@@ -741,6 +741,76 @@ test('no outcome evidence keeps the exact discovery order (free-first, then inde
 // put 31 of its routes in the first 32 hops: the capped round covered 2/14
 // providers and the early stop / cross-vendor fallback could never trigger.
 // ---------------------------------------------------------------------------
+
+test('early stop and ledger drop share one bounded signature (long messages too)', adapterOnly, async () => {
+  // SIX providers: if the early stop did NOT fire the round would run all 6,
+  // so "attempts < 6" is only possible when the shared signature actually
+  // stopped it (4 was inconclusive: a 4-hop round always runs 4 times).
+  const long = 'z'.repeat(400)
+  const same = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER'],
+    fallbackMessages: [long, long, long, long, long, long],
+  })
+  await collect(same.adapter)
+  const sameAttempts = same.runtime.calls.slice(1)
+  assert.ok(sameAttempts.length < 6,
+    `the early stop must cut the 6-hop round short (attempts=${sameAttempts.length})`)
+  assert.equal(sameAttempts.length, 4,
+    'the 4th distinct provider carries the same 300-char signature -> stop')
+  assert.ok(same.warnings.some(w => w.includes('fallback stopped early')),
+    'the adapter logs the request-level early stop')
+  const sameRows = sameAttempts.map(call => {
+    const [provider, model] = call.split('/')
+    return {
+      request_id: 'req-same', actual_provider: provider, actual_model: model,
+      failure_code: 'SERVER', failure_message: sanitizeFailureMessage(long),
+    }
+  })
+  assert.equal(dropRequestLevelFailures(sameRows).length, 0,
+    'the very same attempted rows are dropped as request-level failures')
+
+  // Identical first 160 chars, different tails: under the OLD 160-char prefix
+  // these were one signature (early stop after 4 of 6); the shared 300-char
+  // signature must keep them split: no early stop, no row dropped.
+  const prefix = 'q'.repeat(160)
+  const split = makeAdapter({
+    routeCount: 6,
+    fallbackCodes: ['SERVER'],
+    fallbackMessages: [`${prefix}A`, `${prefix}B`],
+  })
+  await collect(split.adapter)
+  assert.equal(split.runtime.calls.length - 1, 6,
+    'prefix-only equality must not trigger the early stop (all 6 attempts run)')
+  assert.ok(!split.warnings.some(w => w.includes('fallback stopped early')),
+    'no request-level early stop may be logged')
+  const splitRows = ['prov-0', 'prov-1', 'prov-2', 'prov-3', 'prov-4', 'prov-5'].map((provider, i) => ({
+    request_id: 'req-split', actual_provider: provider, actual_model: `model-${i}`,
+    failure_code: 'SERVER',
+    failure_message: sanitizeFailureMessage(i % 2 === 0 ? `${prefix}A` : `${prefix}B`),
+  }))
+  assert.equal(dropRequestLevelFailures(splitRows).length, 6,
+    'two signatures on three providers each are not request-level')
+})
+
+test('provider rotation runs per layer: a paid route never precedes a free route', adapterOnly, async () => {
+  const { runtime, adapter } = makeAdapter({
+    fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT', 'TRANSPORT'],
+    routes: [
+      { provider: 'p-free-a', model: 'm-free-a1' },
+      { provider: 'p-free-a', model: 'm-free-a2' },
+      { provider: 'p-paid', model: 'm-paid' },
+      { provider: 'p-free-b', model: 'm-free-b' },
+    ],
+  })
+  await collect(adapter)
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'p-free-a/m-free-a1', 'p-free-b/m-free-b', // free layer, provider rotation
+    'p-free-a/m-free-a2',
+    'p-paid/m-paid', // every paid route stays after the whole free layer
+  ])
+})
 
 test('provider rotation: every provider’s first route precedes any provider’s second route', adapterOnly, async () => {
   const routes = []
