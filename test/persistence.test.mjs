@@ -39,6 +39,7 @@ const HOUR = 60 * 60 * 1000
 function ledgerRow({
   provider = 'route-a', model = 'model-x', cost = 0, failure = null,
   message = null, at = Date.now(), account = 'acct-1', priceKnown = false,
+  timeoutTruncated = false,
 } = {}) {
   const row = {
     timestamp: new Date(at).toISOString(),
@@ -54,6 +55,7 @@ function ledgerRow({
     failure_message: message,
   }
   if (priceKnown !== null) row.price_known = priceKnown
+  if (timeoutTruncated) row.timeout_truncated = true
   return JSON.stringify(row)
 }
 
@@ -160,6 +162,58 @@ test('replays a server-jitter streak to DEGRADED and a rename to DEPRECATED', as
     const deprecated = registry[registryKey({ provider: 'route-a', modelId: 'model-x-free' })]
     assert.equal(deprecated.health, HEALTH.DEPRECATED)
     assert.equal(deprecated.billingTier, BILLING_TIER.UNKNOWN, 'a rename voids billing evidence (§4.1)')
+  })
+})
+
+test('cold-start replay skips timeout_truncated rows (our own deadline is not evidence)', async () => {
+  await withTempDir(async dir => {
+    const now = Date.now()
+    const marked = [
+      // One real success keeps the route healthy; the marked SERVER rows are
+      // our own budget deadline and must NOT be replayed as failures.
+      ledgerRow({ at: now - 10_000, priceKnown: true }),
+      ...Array.from({ length: 5 }, (_, i) => ledgerRow({
+        failure: 'SERVER',
+        message: 'smart: attempt timed out after 80ms (fallback budget)',
+        at: now - 5_000 + i,
+        timeoutTruncated: true,
+      })),
+    ]
+    await writeFile(join(dir, 'cost.jsonl'), marked.join('\n') + '\n', 'utf8')
+    const health = buildHealthDeps({})
+    await hydrateHealthEvidence({ dir, health })
+
+    const key = { provider: 'route-a', modelId: 'model-x' }
+    assert.equal(healthOf(health.availabilityRegistry, key).health, HEALTH.HEALTHY,
+      'marked rows must not degrade route health')
+    assert.equal(health.availabilityRegistry[registryKey(key)].samples.failure, 0,
+      'marked rows must not count as L1 failures')
+    const account = getRecord(health.accountHealth, 'acct-1')
+    assert.equal(account.samples.failure, 0, 'marked rows must not count as L2 failures')
+    assert.equal(stateOf(health.accountHealth, 'acct-1', now), ACCOUNT_STATES.ACTIVE,
+      'marked rows must not cool the account')
+
+    // Control: the same SERVER rows WITHOUT the marker do replay as failures.
+    const controlDir = await mkdtemp(join(tmpdir(), 'smart-health-persist-'))
+    try {
+      const control = [
+        ledgerRow({ at: now - 10_000, priceKnown: true }),
+        ...Array.from({ length: 5 }, (_, i) => ledgerRow({
+          failure: 'SERVER', message: 'upstream 502 bad gateway', at: now - 5_000 + i,
+        })),
+      ]
+      await writeFile(join(controlDir, 'cost.jsonl'), control.join('\n') + '\n', 'utf8')
+      const controlHealth = buildHealthDeps({})
+      await hydrateHealthEvidence({ dir: controlDir, health: controlHealth })
+      const controlRoute = healthOf(controlHealth.availabilityRegistry, key)
+      assert.equal(controlHealth.availabilityRegistry[registryKey(key)].samples.failure, 5,
+        'unmarked failures still replay into L1')
+      assert.equal(controlRoute.health, HEALTH.DEGRADED, 'unmarked jitter streak still degrades')
+      assert.equal(getRecord(controlHealth.accountHealth, 'acct-1').samples.failure, 5,
+        'unmarked failures still replay into L2')
+    } finally {
+      await rm(controlDir, { recursive: true, force: true })
+    }
   })
 })
 

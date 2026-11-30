@@ -410,6 +410,20 @@ test('observedReliability aggregates failRate over successes and slowRate over s
   assert.equal(result['acc-b'].slowRate, 0)
 })
 
+test('observedReliability skips timeout_truncated rows (our own deadline is not evidence)', () => {
+  const rows = [
+    ...Array.from({ length: 20 }, () => REL_ROW('acc', null, 500)),
+    ...Array.from({ length: 10 }, () => REL_ROW('acc', 'SERVER', 5000)),
+    ...Array.from({ length: 10 }, () => ({ ...REL_ROW('acc', 'SERVER', 5000), timeout_truncated: true })),
+    // A marked SUCCESS must be skipped too (neither sample nor slow success).
+    { ...REL_ROW('acc', null, 60_000), timeout_truncated: true },
+  ]
+  const result = observedReliability(rows)
+  assert.equal(result.acc.samples, 30, 'marked rows are not samples')
+  assert.equal(result.acc.failRate, 10 / 30, 'failRate only counts real failures')
+  assert.equal(result.acc.slowRate, 0, 'a marked slow success must not raise slowRate')
+})
+
 test('observedReliability never mixes failed-request durations into slowRate (D2 red line)', () => {
   // Every failed row has an enormous duration; if a wrong implementation
   // counted them as slow successes slowRate would be 0.5 instead of 0.

@@ -63,7 +63,7 @@ function fakeMeter() {
   const rows = []
   return {
     rows,
-    record: ({ accountId, failureCode, latency, ...row }) => {
+    record: ({ accountId, failureCode, latency, timeoutTruncated, ...row }) => {
       const startedAt = Number(latency?.startedAt)
       const finishedAt = Number(latency?.finishedAt)
       const durationMs = Number.isFinite(startedAt) && Number.isFinite(finishedAt)
@@ -74,6 +74,8 @@ function fakeMeter() {
         account_id: accountId,
         failure_code: failureCode,
         ...(durationMs === undefined ? {} : { duration_ms: durationMs }),
+        // Mirror CostMeter: the key exists ONLY for budget-truncated rows.
+        ...(timeoutTruncated === true ? { timeout_truncated: true } : {}),
         latency,
       })
     },
@@ -128,7 +130,7 @@ const CONFIGURED_HOP = 'x-opencode-free/hy4-flash-free'
 function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'model',
   chains = CONFIGURED_CHAIN, configuredCode = 'SERVER', configuredMessage,
   fallbackCodes = ['SERVER'], fallbackMessages, scriptOverrides, config, ranking,
-  delayMs = 0 } = {}) {
+  delayMs = 0, health } = {}) {
   const hops = Array.isArray(routes)
     ? routes
     : Array.from({ length: routeCount }, (_, i) => ({ provider: `${prefix}-${i}`, model: `${modelPrefix}-${i}` }))
@@ -167,6 +169,7 @@ function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'm
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
     ...(config === undefined ? {} : { config }),
     ...(ranking === undefined ? {} : { ranking }),
+    ...(health === undefined ? {} : { health }),
   })
   adapter.routes = discovered
   return { runtime, meter, adapter, warnings }
@@ -189,6 +192,19 @@ test('observedOutcomes aggregates ok/fail per account and honors the window', ()
     a: { ok: 2, fail: 1 },
     b: { ok: 0, fail: 1 },
   }, 'null/empty failure_code is success; any code is a failure')
+
+  // A row our own budget-capped deadline produced is NOT route evidence: it
+  // counts as neither success nor failure (the row still exists for cost).
+  const truncated = [
+    { account_id: 'a', failure_code: null },
+    { account_id: 'a', failure_code: 'SERVER' },
+    { account_id: 'a', failure_code: 'SERVER', timeout_truncated: true },
+    { account_id: 'b', failure_code: 'SERVER', timeout_truncated: false },
+  ]
+  assert.deepEqual(observedOutcomes(truncated), {
+    a: { ok: 1, fail: 1 },
+    b: { ok: 0, fail: 1 },
+  }, 'timeout_truncated rows are skipped (neither ok nor fail)')
 
   const windowed = [
     { account_id: 'a', failure_code: null },
@@ -392,6 +408,7 @@ test('remaining budget truncates the last fallback attempt deadline', adapterOnl
     fallbackCodes: ['SERVER', 'RATE_LIMIT', 'TIMEOUT'],
     delayMs: BUDGET_DELAY_MS,
     config: { fallbackBudgetMs: BUDGET_MS },
+    health: { enabled: true },
   })
 
   const started = Date.now()
@@ -423,12 +440,53 @@ test('remaining budget truncates the last fallback attempt deadline', adapterOnl
     // Total includes the configured hop's own 160ms delay.
     assert.ok(totalMs < BUDGET_DELAY_MS + 320,
       `total wait ≈ configured hop + budget, not + an extra full timeout (got ${totalMs}ms)`)
+
+    // Our own deadline must not poison route evidence: no cooldown, no health
+    // failure, and the ledger row carries the truncation marker.
+    const truncatedAccount = implicitAccountId('prov-1', 'model-1')
+    assert.equal(adapter.cooldowns.has(truncatedAccount), false,
+      'a budget-truncated deadline must not cool the account down')
+    assert.equal(adapter.availabilityRegistry['prov-1::model-1'], undefined,
+      'a budget-truncated deadline must not write route health')
+    assert.equal(truncated.timeout_truncated, true,
+      'the ledger row is marked timeout_truncated')
+    // Control: the REAL failure on the 1st fallback hop still writes evidence.
+    assert.ok(adapter.cooldowns.has(implicitAccountId('prov-0', 'model-0')),
+      'a real failure still cools the account down')
+    assert.ok(adapter.availabilityRegistry['prov-0::model-0'],
+      'a real failure still writes route health')
   }
 
   assert.equal(chunks.at(-1).reason.kind, 'error')
   assert.equal(chunks.at(-1).reason.failure.code, 'SERVER')
   assert.ok(warnings.some(w => w.includes('fallback budget exhausted') && w.includes(`${BUDGET_MS}ms`)),
     'the budget warn still fires before the would-be 3rd hop')
+})
+
+test('a normal per-attempt timeout still writes cooldown and health evidence', adapterOnly, async () => {
+  // Budget far above the deadline: the 100ms per-attempt timeout fires, which
+  // is a REAL timeout (not our budget), so it must keep the normal evidence
+  // path and must NOT carry the truncation marker.
+  const { runtime, meter, adapter } = makeAdapter({
+    routeCount: 2,
+    fallbackCodes: ['SERVER'],
+    delayMs: 300,
+    config: { timeoutMs: 100, fallbackBudgetMs: 5000 },
+    health: { enabled: true },
+  })
+
+  await collect(adapter)
+
+  assert.equal(runtime.calls.length, 3, 'configured hop + 2 fallback hops')
+  const fallbackRow = meter.rows[1]
+  assert.equal(fallbackRow.failure_code, 'SERVER')
+  assert.equal(fallbackRow.timeout_truncated, undefined,
+    'an ordinary timeout carries no timeout_truncated marker')
+  const fallbackAccount = implicitAccountId('prov-0', 'model-0')
+  assert.ok(adapter.cooldowns.has(fallbackAccount),
+    'an ordinary timeout still cools the account down')
+  assert.ok(adapter.availabilityRegistry['prov-0::model-0'],
+    'an ordinary timeout still writes route health')
 })
 
 test('a budget far above the round does not truncate any attempt', adapterOnly, async () => {
