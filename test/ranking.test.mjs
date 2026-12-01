@@ -955,3 +955,33 @@ test('reliability penalty combines both factors and clamps explicit values to [0
   const invalidScore = scoreAccounts([A], 'm1', invalid, { domain: [A], usage: new Map() })[0].score
   assert.equal(invalidScore, base, 'invalid evidence must be dropped -> penalty 1')
 })
+
+test('v2.24: normalizeAccountRanking keeps only valid poolStrategy values', () => {
+  for (const value of ['auto', 'rotate', 'failover', 'cost-perf']) {
+    assert.equal(normalizeAccountRanking({ poolStrategy: value }).poolStrategy, value)
+  }
+  for (const value of ['AUTO', 'pool', '', null, 3, {}, ['rotate']]) {
+    assert.equal(Object.hasOwn(normalizeAccountRanking({ poolStrategy: value }), 'poolStrategy'), false,
+      'invalid poolStrategy must be omitted, never thrown: ' + String(value))
+  }
+  assert.equal(Object.hasOwn(normalizeAccountRanking({}), 'poolStrategy'), false,
+    'an unannotated account keeps the byte-identical global path')
+  assert.ok(ACCOUNT_RANKING_FIELDS.some(field => field.id === 'poolStrategy'),
+    'the settings metadata must expose the poolStrategy field')
+})
+
+test('v2.24: poolStrategy does not change the hop comparator itself', () => {
+  const base = [
+    { id: 'a', provider: 'p1', ranking: { speedTier: 'slow' } },
+    { id: 'b', provider: 'p1', ranking: { speedTier: 'fast' } },
+  ]
+  const annotated = base.map(account => ({
+    ...account,
+    ranking: { ...account.ranking, poolStrategy: 'rotate' },
+  }))
+  const cfg = { enabled: true, strategy: 'custom', weights: { cost: 0, speed: 1, tier: 0, load: 0 } }
+  const order = accounts => rankAccountsForHop(accounts, accounts, 'm1', { provider: 'p1', model: 'm1' }, cfg)
+    .map(account => account.id)
+  assert.deepEqual(order(annotated), order(base),
+    'rankAccountsForHop ignores poolStrategy (plan() consumes it)')
+})

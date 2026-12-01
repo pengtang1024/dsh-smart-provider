@@ -58,8 +58,15 @@ function fakeMeter() {
   const rows = []
   return {
     rows,
-    record: ({ accountId, failureCode, ...row }) =>
-      rows.push({ ...row, account_id: accountId, failure_code: failureCode }),
+    record: ({ accountId, failureCode, attemptIndex, retryAfterMs, cooldownUntilMs, ...row }) =>
+      rows.push({
+        ...row,
+        account_id: accountId,
+        failure_code: failureCode,
+        ...(attemptIndex ? { attempt_index: attemptIndex } : {}),
+        ...(retryAfterMs ? { retry_after_ms: retryAfterMs } : {}),
+        ...(cooldownUntilMs ? { cooldown_until_ms: cooldownUntilMs } : {}),
+      }),
     close: async () => {},
   }
 }
@@ -156,6 +163,27 @@ test('A fails (402) then B succeeds — account failover within the same model',
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.deepEqual(meter.rows.map(r => r.account_id), ['acctA', 'acctB'])
   assert.deepEqual(meter.rows.map(r => r.failure_code), ['QUOTA', null])
+})
+
+
+test('v2.24: adapter rows carry attempt_index and the written cooldown', async () => {
+  const runtime = fakeRuntime({
+    'opencode-go/m1': [failureChunk('QUOTA')],
+    'opencode-go-alt/m1': [{ type: 'text-delta', text: 'ok' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({ runtime, chains: POOL_CHAINS, accounts: POOL_ACCOUNTS, meter })
+  await collect(adapter)
+  assert.deepEqual(meter.rows.map(row => row.attempt_index), [1, 2],
+    'attempt_index counts attempts inside one request')
+  assert.equal(meter.rows[0].failure_code, 'QUOTA')
+  assert.ok(Number.isFinite(meter.rows[0].retry_after_ms) && meter.rows[0].retry_after_ms > 0,
+    'failover failures record the retry delay')
+  assert.ok(Number.isFinite(meter.rows[0].cooldown_until_ms) && meter.rows[0].cooldown_until_ms > Date.now(),
+    'failover failures record the cooldown expiry actually written')
+  assert.equal(Object.hasOwn(meter.rows[1], 'retry_after_ms'), false,
+    'success rows omit failure-only dimensions')
+  assert.equal(Object.hasOwn(meter.rows[1], 'cooldown_until_ms'), false)
 })
 
 test('hop 1 stream() throws synchronously — failover still reaches hop 2', async () => {
@@ -992,4 +1020,184 @@ test('timeoutTier object config selects the interactive/background deadline', as
   const background = await collect(makeAdapter(), { timeoutTier: 'background' })
   assert.equal(seen[0].signal.aborted, false, 'background tier uses the long deadline')
   assert.equal(background.at(-1).reason.kind, 'stop')
+})
+
+// ---------------------------------------------------------------------------
+// v2.24 per-account pool strategies
+// ---------------------------------------------------------------------------
+
+const POOL_STRATEGY_CHAIN = { auto: [{ provider: 'p1', model: 'm1' }] }
+const strategyAccount = (id, ranking) => ({ id, provider: 'p1', models: ['m1'], ranking })
+
+function poolWith(accounts, ranking) {
+  return new AccountPool({
+    chains: POOL_STRATEGY_CHAIN,
+    accounts,
+    ...(ranking === undefined ? {} : { ranking }),
+  })
+}
+
+const planIds = pool => pool.plan(POOL_STRATEGY_CHAIN.auto).map(attempt => attempt.account.id)
+
+test('poolStrategy rotate: least-used first, config order breaks ties', () => {
+  const pool = poolWith([
+    strategyAccount('A', { poolStrategy: 'rotate' }),
+    strategyAccount('B', { poolStrategy: 'rotate' }),
+    strategyAccount('C', { poolStrategy: 'rotate' }),
+  ])
+  pool.usage.set('A', 5)
+  pool.usage.set('C', 2)
+  assert.deepEqual(planIds(pool), ['B', 'C', 'A'])
+  const tie = poolWith([
+    strategyAccount('A', { poolStrategy: 'rotate' }),
+    strategyAccount('B', { poolStrategy: 'rotate' }),
+  ])
+  assert.deepEqual(planIds(tie), ['A', 'B'], 'equal usage keeps configuration order')
+})
+
+test('poolStrategy failover: this account priority only, global legacy ignored', () => {
+  const pool = poolWith([
+    strategyAccount('A', { poolStrategy: 'failover', priority: 1 }),
+    strategyAccount('B', { poolStrategy: 'failover', priority: 5 }),
+  ])
+  // Usage would put B first under the legacy comparator; failover must not care.
+  pool.usage.set('A', 99)
+  pool.usage.set('B', 0)
+  assert.deepEqual(planIds(pool), ['A', 'B'])
+})
+
+test('poolStrategy cost-perf: cost-first score desc (quotaCost aware)', () => {
+  const ranking = { enabled: true, strategy: 'legacy' } // global strategy must not decide
+  const pricey = poolWith([
+    strategyAccount('A', { poolStrategy: 'cost-perf', priceMultiplier: 1 }),
+    strategyAccount('B', { poolStrategy: 'cost-perf', priceMultiplier: 0.1 }),
+  ], ranking)
+  assert.deepEqual(planIds(pricey), ['B', 'A'])
+  // Subscription accounts are priced by quotaCost; among them the lower quota
+  // cost wins the cost-first score (both are the same cost model, so the proxy
+  // is compared like-for-like).
+  const quota = poolWith([
+    strategyAccount('EXP', { poolStrategy: 'cost-perf', costModel: 'subscription', quotaCost: 0.9 }),
+    strategyAccount('CHEAP', { poolStrategy: 'cost-perf', costModel: 'subscription', quotaCost: 0.01 }),
+  ])
+  assert.deepEqual(planIds(quota), ['CHEAP', 'EXP'])
+})
+
+test('poolStrategy auto: the full global comparator decides', () => {
+  const ranking = { enabled: true, strategy: 'custom', weights: { cost: 0, speed: 1, tier: 0, load: 0 } }
+  const pool = poolWith([
+    strategyAccount('A', { poolStrategy: 'auto', speedTier: 'slow' }),
+    strategyAccount('B', { poolStrategy: 'auto', speedTier: 'fast' }),
+  ], ranking)
+  assert.deepEqual(planIds(pool), ['B', 'A'], 'auto uses score (measured/manual speed), not config order')
+})
+
+test('poolStrategy grouping: hard priority layers, consecutive groups, config order', () => {
+  const ranking = { enabled: true, strategy: 'legacy', priorityMode: 'hard' }
+  const pool = poolWith([
+    strategyAccount('A', { poolStrategy: 'rotate', priority: 0 }),
+    strategyAccount('B', { poolStrategy: 'rotate', priority: 1 }),
+    strategyAccount('C', { poolStrategy: 'failover', priority: 0 }),
+    strategyAccount('D', { poolStrategy: 'rotate', priority: 0 }),
+  ], ranking)
+  pool.usage.set('A', 2)
+  pool.usage.set('D', 1)
+  // priority 0 layer = A,C,D (config order) -> groups rotate[A], failover[C],
+  // rotate[D] (consecutive same-strategy only) -> A,C,D; then priority 1 -> B.
+  assert.deepEqual(planIds(pool), ['A', 'C', 'D', 'B'])
+  const soft = poolWith([
+    strategyAccount('A', { poolStrategy: 'rotate' }),
+    strategyAccount('B', { poolStrategy: 'rotate', priority: 9 }),
+    strategyAccount('C', { poolStrategy: 'failover' }),
+  ], { enabled: true, strategy: 'legacy', priorityMode: 'soft' })
+  soft.usage.set('A', 4)
+  soft.usage.set('B', 0)
+  // soft mode does not pre-layer: one layer, groups rotate[A], rotate[B]? A and
+  // B are NOT adjacent (C sits between? order is A,B,C) -> rotate group [A,B]
+  // then failover [C]; rotate by usage puts B before A.
+  assert.deepEqual(planIds(soft), ['B', 'A', 'C'])
+})
+
+test('no poolStrategy annotation: plan() stays on the historical path', () => {
+  const accounts = [
+    strategyAccount('A', { speedTier: 'slow' }),
+    strategyAccount('B', { speedTier: 'fast' }),
+  ]
+  const ranked = new AccountPool({
+    chains: POOL_STRATEGY_CHAIN,
+    accounts,
+    ranking: { enabled: true, strategy: 'custom', weights: { cost: 0, speed: 1, tier: 0, load: 0 } },
+  })
+  const legacy = new AccountPool({
+    chains: POOL_STRATEGY_CHAIN,
+    accounts,
+    ranking: { enabled: true, strategy: 'custom', weights: { cost: 0, speed: 1, tier: 0, load: 0 } },
+  })
+  assert.deepEqual(planIds(ranked), planIds(legacy))
+})
+
+test('poolStrategy scope: annotations on NON-hop providers are ignored', () => {
+  const accounts = [
+    strategyAccount('A', {}),
+    { id: 'B', provider: 'p2', models: ['m1'], ranking: { poolStrategy: 'failover', priority: -9 } },
+  ]
+  const annotated = poolWith(accounts)
+  const plain = poolWith(accounts.map(account => ({
+    ...account,
+    ranking: { ...account.ranking, poolStrategy: undefined },
+  })))
+  assert.deepEqual(planIds(annotated), planIds(plain),
+    'p2 annotations must not reorder the p1 hop')
+})
+
+test('poolStrategy scope: reordering the hop subsequence keeps other providers fixed', () => {
+  const chain = { auto: [{ provider: 'p1', model: 'm1' }] }
+  const pool = new AccountPool({
+    chains: chain,
+    accounts: [
+      strategyAccount('A', { poolStrategy: 'rotate' }),
+      { id: 'X', provider: 'p2', models: ['m1'] },
+      strategyAccount('B', { poolStrategy: 'rotate' }),
+      { id: 'Y', provider: 'p3', models: ['m1'] },
+    ],
+  })
+  pool.usage.set('A', 5)
+  // Baseline (legacy): hop provider first, then p2/p3 by usage -> A,B,X,Y.
+  // Only the p1 slots (0,1) may swap; X/Y keep their relative order/positions.
+  assert.deepEqual(pool.plan(chain.auto).map(a => a.account.id), ['B', 'A', 'X', 'Y'])
+  const twin = new AccountPool({
+    chains: chain,
+    accounts: [
+      strategyAccount('A', {}),
+      { id: 'X', provider: 'p2', models: ['m1'] },
+      strategyAccount('B', {}),
+      { id: 'Y', provider: 'p3', models: ['m1'] },
+    ],
+  })
+  twin.usage.set('A', 5)
+  const baseline = twin.plan(chain.auto).map(a => a.account.id)
+  assert.deepEqual(baseline.slice(2), ['X', 'Y'],
+    'control: without annotations the non-hop accounts sit in baseline order')
+  assert.deepEqual(pool.plan(chain.auto).map(a => a.account.id).slice(2), ['X', 'Y'],
+    'the reordered hop subsequence never moves other providers')
+})
+
+test('poolStrategy scope: no annotation on the hop provider -> baseline untouched', () => {
+  const ranking = { enabled: true, strategy: 'custom', weights: { cost: 0, speed: 1, tier: 0, load: 0 } }
+  const account = (id, provider, extra) => ({
+    id, provider, models: ['m1'], ranking: extra,
+  })
+  const withOthers = [
+    account('A', 'p1', { speedTier: 'slow' }),
+    account('B', 'p2', { poolStrategy: 'rotate' }),
+    account('C', 'p1', { speedTier: 'fast' }),
+  ]
+  const control = withOthers.map(item => ({
+    ...item,
+    ranking: { ...item.ranking, poolStrategy: undefined },
+  }))
+  const annotated = new AccountPool({ chains: POOL_STRATEGY_CHAIN, accounts: withOthers, ranking })
+  const baseline = new AccountPool({ chains: POOL_STRATEGY_CHAIN, accounts: control, ranking })
+  assert.deepEqual(planIds(annotated), planIds(baseline),
+    'non-hop annotations alone must not trigger any reordering')
 })

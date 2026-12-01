@@ -161,13 +161,13 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
-test('FX3-5: version is consistently 2.23.2 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.24.0 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.23.2')
-  assert.match(client, /const PLUGIN_VERSION = '2\.23\.2'/)
+  assert.equal(pkg.version, '2.24.0')
+  assert.match(client, /const PLUGIN_VERSION = '2\.24\.0'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.23\.2$/m)
-  assert.ok(changelog.indexOf('## 2.23.2') < changelog.indexOf('## 2.23.1'))
+  assert.match(changelog, /^## 2\.24\.0$/m)
+  assert.ok(changelog.indexOf('## 2.24.0') < changelog.indexOf('## 2.23.2'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
@@ -299,8 +299,9 @@ test('P1-1: account ranking knobs are written nested and match the Host field na
   const fields = declared[1].split(',').map(part => part.trim().replace(/^'|'$/g, '')).filter(Boolean)
   const core = ['tier', 'speedTier', 'priceTier', 'costModel', 'quotaCost', 'priority']
   const legacy = ['priceMultiplier', 'weight', 'priceOverrides']
-  assert.deepEqual(fields.slice().sort(), [...core, ...legacy].sort(),
-    'the deletion list covers the six knobs plus the old flat aliases')
+  const pool = ['poolStrategy']
+  assert.deepEqual(fields.slice().sort(), [...core, ...legacy, ...pool].sort(),
+    'the deletion list covers the six knobs, the old flat aliases and poolStrategy')
   assert.deepEqual(fields.filter(key => core.includes(key)).sort(), core.slice().sort())
 
   // Host normalizeAccountRanking owns exactly these names.
@@ -315,6 +316,8 @@ test('P1-1: account ranking knobs are written nested and match the Host field na
     assert.ok(!fields.includes(field) || Object.hasOwn(host, field),
       'a kept legacy alias must still be Host-normalized: ' + field)
   }
+  assert.ok(Object.hasOwn(normalizeAccountRanking({ poolStrategy: 'rotate' }), 'poolStrategy'),
+    'Host normalizeAccountRanking must accept a valid poolStrategy')
 
   // Save writes the nested block and deletes the legacy flat copies.
   assert.match(accounts, /for \(const key of RANKING_ACCOUNT_FIELDS\) delete row\[key\]/)
@@ -323,7 +326,7 @@ test('P1-1: account ranking knobs are written nested and match the Host field na
   assert.match(accounts, /ranking\.quotaCost = Math\.min\(1, Math\.max\(0, Number\(r\.quotaCost\)\)\)/)
   assert.match(accounts, /row\.ranking = ranking/)
   assert.doesNotMatch(accounts,
-    /row\.(tier|speedTier|priceTier|costModel|quotaCost|priority|priceMultiplier|weight|priceOverrides)\s*=/,
+    /row\.(tier|speedTier|priceTier|costModel|quotaCost|priority|priceMultiplier|weight|priceOverrides|poolStrategy)\s*=/,
     'no ranking knob (incl. legacy flat multiplier/weight/overrides) may be written at the account top level')
 
   // Read prefers nested and keeps the flat value only as a migration fallback.
@@ -631,4 +634,38 @@ test('ADV-2: a blur during an in-flight save is replayed, not dropped', () => {
   // Freshest revision is used for each attempt.
   assert.match(card, /const revisionRef = useRef\(revision\)/)
   assert.match(card, /revisionRef\.current = revision/)
+})
+
+test('v2.24: account card exposes the pool strategy and writes ranking.poolStrategy', () => {
+  const cardStart = client.indexOf("h(Field, { label: t('account.poolStrategy')")
+  assert.notEqual(cardStart, -1, 'the pool strategy select must exist')
+  const card = client.slice(cardStart, cardStart + 900)
+  for (const value of ["v: ''", "v: 'auto'", "v: 'rotate'", "v: 'failover'", "v: 'cost-perf'"]) {
+    assert.ok(card.includes(value), 'missing pool strategy option ' + value)
+  }
+  assert.match(card, /update\(i, x => \(\{ \.\.\.x, poolStrategy: v \}\)\)/,
+    'the select must write the draft poolStrategy')
+
+  // Save maps only the four valid values into account.ranking and removes the
+  // key for follow-global/invalid, so no host-unknown state is written.
+  assert.match(accounts, /POOL_STRATEGY_VALUES = \['auto', 'rotate', 'failover', 'cost-perf'\]/)
+  assert.match(accounts, /if \(POOL_STRATEGY_VALUES\.includes\(poolStrategy\)\) ranking\.poolStrategy = poolStrategy/)
+  assert.match(accounts, /else delete ranking\.poolStrategy/)
+  assert.match(accounts, /poolStrategy: str\(pick\('poolStrategy'\)\)/,
+    'reading prefers the nested ranking value')
+
+  // priority help must describe the hard layer above the total score.
+  for (const loc of LOCALES) {
+    assert.match(dictionaries[loc]['account.priorityHelp'], /hard/i,
+      loc + ' priority help must mention the hard mode layer')
+    assert.doesNotMatch(dictionaries[loc]['account.priorityHelp'], /只影响同等级内部|only orders accounts inside the same tier|ne classe que les comptes d’un même niveau|ordena apenas contas do mesmo nível|solo ordena cuentas dentro del mismo nivel|wirkt nur innerhalb derselben Stufe|влияет только на порядок аккаунтов внутри одного уровня/i,
+      loc + ' priority help must not claim the old same-tier-only semantics')
+  }
+  const poolKeys = ['account.poolStrategy', 'account.poolStrategyHelp', 'account.poolFollowGlobal',
+    'account.poolAuto', 'account.poolRotate', 'account.poolFailover', 'account.poolCostPerf']
+  for (const key of poolKeys) {
+    for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
+  }
+  assert.match(dictionaries.zh['account.poolStrategyHelp'], /quotaCost/,
+    'cost-perf must explain the subscription quotaCost basis')
 })

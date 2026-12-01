@@ -214,3 +214,35 @@ test('CostMeter writes non-finite token counts as 0, never null', async () => {
     assert.equal(row.cache_write_tokens, 0, 'negative -> 0')
   })
 })
+
+test('CostMeter writes pool dimensions only when present (old rows stay readable)', async () => {
+  await withDir(async dir => {
+    const meter = new CostMeter({ dir, batchSize: 1000, flushIntervalMs: 60_000 })
+    const base = {
+      outerModel: 'auto', actualProvider: 'p', actualModel: 'm',
+      accountId: 'a', usage: {}, hopIndex: 0,
+    }
+    meter.record({ ...base, requestId: 'r-ok', attemptIndex: 1 })
+    meter.record({
+      ...base, requestId: 'r-fail', attemptIndex: 2, failureCode: 'QUOTA',
+      failureMessage: 'quota', retryAfterMs: 30000, cooldownUntilMs: 1_700_000_000_000,
+    })
+    meter.closeSync()
+    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map(text => JSON.parse(text))
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0].attempt_index, 1, 'attempt_index is stamped on success rows too')
+    assert.equal(Object.hasOwn(rows[0], 'retry_after_ms'), false, 'success rows omit retry dimensions')
+    assert.equal(Object.hasOwn(rows[0], 'cooldown_until_ms'), false)
+    assert.equal(rows[1].attempt_index, 2)
+    assert.equal(rows[1].retry_after_ms, 30000)
+    assert.equal(rows[1].cooldown_until_ms, 1_700_000_000_000)
+
+    // A row written by an older build (no attempt/cooldown keys) is still read
+    // back unchanged by the ledger reader.
+    const legacy = { seq: 9, failure_code: 'SERVER', failure_message: 'old' }
+    writeFileSync(join(dir, 'cost.jsonl'), JSON.stringify(legacy) + '\n', 'utf8')
+    const out = await readLedgerRows(dir)
+    assert.deepEqual(out.rows, [legacy], 'missing optional dimensions are tolerated')
+  })
+})

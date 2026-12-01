@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.23.2'
+    const PLUGIN_VERSION = '2.24.0'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -1867,7 +1867,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const blankAccount = () => ({
         id: '', provider: provOpts[0]?.v, credentialRef: '', models: [modelOpts[0]?.v],
         tier: 'standard', speedTier: 'normal', priceTier: 'mid', costModel: 'metered', quotaCost: '', priority: 0,
-        priceMultiplier: undefined,
+        poolStrategy: '', priceMultiplier: undefined,
       })
       // 初始化 / config 同步 / dirty 基线共用同一归一化，避免"没动过"被判成脏。
       // 关键：展开原对象再覆盖 UI 编辑的键 —— 账号里未展示的字段
@@ -1881,8 +1881,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // the persisted account keeps exactly one real shape (account.ranking).
       const RANKING_ACCOUNT_FIELDS = [
         'tier', 'speedTier', 'priceTier', 'costModel', 'quotaCost', 'priority',
-        'priceMultiplier', 'weight', 'priceOverrides',
+        'priceMultiplier', 'weight', 'priceOverrides', 'poolStrategy',
       ]
+      // Mirrors lib/ranking.js POOL_STRATEGIES. Empty string = follow global.
+      const POOL_STRATEGY_VALUES = ['auto', 'rotate', 'failover', 'cost-perf']
       const rowsFromConfig = cfgAccounts => arr(cfgAccounts).map(a => {
         const raw = obj(a)
         const nested = obj(raw.ranking)
@@ -1904,6 +1906,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           costModel: str(pick('costModel')) || 'metered',
           quotaCost: quota,
           priority: Number.isFinite(Number(pick('priority'))) ? Math.trunc(Number(pick('priority'))) : 0,
+          poolStrategy: str(pick('poolStrategy')),
           // priceMultiplier is nested too; keep the block so weight/overrides survive.
           // Nested wins; a legacy flat multiplier is still shown so it is not
           // silently lost, and the next save migrates it into ranking.
@@ -2039,6 +2042,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           ranking.priceTier = str(r.priceTier) || 'mid'
           ranking.costModel = str(r.costModel) || 'metered'
           ranking.priority = Number.isFinite(Number(r.priority)) ? Math.trunc(Number(r.priority)) : 0
+          // v2.24 pool strategy: only the four known values are written; an
+          // empty/invalid choice REMOVES the key (= follow the global plan).
+          const poolStrategy = str(r.poolStrategy)
+          if (POOL_STRATEGY_VALUES.includes(poolStrategy)) ranking.poolStrategy = poolStrategy
+          else delete ranking.poolStrategy
           // NF3: priceMultiplier is a NESTED ranking field too. Merge into the
           // existing ranking sub-object so weight/priceOverrides/other keys
           // are never overwritten. Blank = default 1; only finite numbers >=0
@@ -2048,8 +2056,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           const parsedMul = rawMul === '' || rawMul === undefined || rawMul === null
             ? 1 : Number(rawMul)
           const validMul = Number.isFinite(parsedMul) && parsedMul >= 0
-          const priceMultiplier = validMul ? parsedMul : 1
-          row.ranking = { ...ranking, priceMultiplier }
+          ranking.priceMultiplier = validMul ? parsedMul : 1
           if (!validMul && rawMul !== '' && rawMul !== undefined && rawMul !== null) {
             problems[i] = (problems[i] ? problems[i] + ' ' : '')
               + fmt(t, 'account.priceMultiplierInvalid', { value: str(rawMul) })
@@ -2235,6 +2242,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                     onChange: e => update(i, x => ({ ...x, priority: e.target.value === '' ? '' : Number(e.target.value) })),
                     style: S.input, 'aria-label': t('account.priority'),
                   })),
+                h(Field, { label: t('account.poolStrategy'), help: t('account.poolStrategyHelp') },
+                  select([
+                    { v: '', l: t('account.poolFollowGlobal') },
+                    { v: 'auto', l: t('account.poolAuto') },
+                    { v: 'rotate', l: t('account.poolRotate') },
+                    { v: 'failover', l: t('account.poolFailover') },
+                    { v: 'cost-perf', l: t('account.poolCostPerf') },
+                  ], r.poolStrategy ?? '', v => update(i, x => ({ ...x, poolStrategy: v })), t('account.poolStrategy'))),
               ),
             ),
             rowErrors[i] ? h('div', { style: S.err }, rowErrors[i]) : null,
@@ -3555,7 +3570,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'account.priceMultiplierHelp': '留空 = 默认 1；0 表示这个账号免费；0.8 表示八折。只接受 ≥0 的数字，填错会自动按 1 并提示。',
       'account.priceMultiplierPh': '默认 1',
       'account.priceMultiplierInvalid': '价格倍率「{value}」无效，已按 1 保存（只接受 ≥0 的数字）。',
-      'account.priority': '优先级', 'account.priorityHelp': '数字越小越优先（0 最高）；只影响同等级内部的先后。',
+      'account.priority': '优先级', 'account.priorityHelp': '数字越小越优先（0 最高）；hard 模式下它是压在含等级的智能总分之上的硬层（同层内再按池策略排序），不只是同等级内部。',
+      'account.poolStrategy': '池策略（同提供商多账号）',
+      'account.poolStrategyHelp': '只在同一提供商有多个账号时生效：跟随全局=沿用上面的择优；轮换分流=按使用次数轮流；主备=按本账号优先级严格先后；性价比=按成本优先评分，订阅账号用额度消耗代价（quotaCost）折算。',
+      'account.poolFollowGlobal': '跟随全局（默认）', 'account.poolAuto': 'AUTO（全局最佳）',
+      'account.poolRotate': '轮换分流', 'account.poolFailover': '主备', 'account.poolCostPerf': '性价比',
       'account.modelSearch': '搜索模型…', 'account.freeOnly': '只看免费',
       'account.selectedCount': '已选 {n} 个', 'account.selectAll': '全选', 'account.clear': '清空',
       'account.moreModels': '还有 {n} 个没显示，用上面的搜索找',
@@ -3796,7 +3815,11 @@ const en = {
       'account.priceMultiplierHelp': 'Blank = default 1; 0 = free account; 0.8 = 20% off. Only numbers ≥0 are accepted; invalid values fall back to 1.',
       'account.priceMultiplierPh': 'default 1',
       'account.priceMultiplierInvalid': 'Price multiplier "{value}" is invalid — saved as 1 (numbers ≥0 only).',
-      'account.priority': 'Priority', 'account.priorityHelp': 'Lower number wins (0 highest); only orders accounts inside the same tier.',
+      'account.priority': 'Priority', 'account.priorityHelp': 'Lower number wins (0 highest); in hard mode it is a hard layer above the smart total score (including tier), not just ordering inside one tier.',
+      'account.poolStrategy': 'Pool strategy (same provider, many accounts)',
+      'account.poolStrategyHelp': 'Only affects pools with several accounts of one provider: Follow global = keep the ranking above; Rotate = cycle by usage; Failover = strict primary/backup by this account priority; Cost-perf = cost-first score (subscription accounts use quotaCost).',
+      'account.poolFollowGlobal': 'Follow global (default)', 'account.poolAuto': 'AUTO (global best)',
+      'account.poolRotate': 'Rotate', 'account.poolFailover': 'Primary/backup', 'account.poolCostPerf': 'Cost-performance',
       'account.modelSearch': 'Search models…', 'account.freeOnly': 'Free only',
       'account.selectedCount': '{n} selected', 'account.selectAll': 'Select all', 'account.clear': 'Clear',
       'account.moreModels': '{n} more hidden — use the search above',
@@ -4064,7 +4087,11 @@ const de = {
       'account.priceMultiplierPh': 'Standard 1',
       'account.priceMultiplierInvalid': 'Preisfaktor „{value}“ ist ungültig – als 1 gespeichert (nur Zahlen ≥ 0).',
       'account.priority': 'Priorität',
-      'account.priorityHelp': 'Niedrigere Zahl gewinnt (0 am höchsten); wirkt nur innerhalb derselben Stufe.',
+      'account.priorityHelp': 'Niedrigere Zahl gewinnt (0 am höchsten); im hard-Modus eine harte Ebene über der intelligenten Gesamtpunktzahl (inkl. Stufe), nicht nur innerhalb einer Stufe.',
+      'account.poolStrategy': 'Pool-Strategie (gleicher Anbieter, mehrere Konten)',
+      'account.poolStrategyHelp': 'Wirkt nur bei mehreren Konten eines Anbieters: Global folgen = obige Rangfolge; Rotation = nach Nutzung; Primär/Backup = strikt nach Priorität dieses Kontos; Kosten-Performance = Kosten-zuerst-Wertung (Abo-Konten über quotaCost).',
+      'account.poolFollowGlobal': 'Global folgen (Standard)', 'account.poolAuto': 'AUTO (global bestes)',
+      'account.poolRotate': 'Rotation', 'account.poolFailover': 'Primär/Backup', 'account.poolCostPerf': 'Kosten-Performance',
       'account.modelSearch': 'Modelle suchen…',
       'account.freeOnly': 'Nur kostenlose',
       'account.selectedCount': '{n} ausgewählt',
@@ -4390,7 +4417,11 @@ const es = {
       'account.priceMultiplierPh': '1 por defecto',
       'account.priceMultiplierInvalid': 'El multiplicador «{value}» no es válido: se guardó como 1 (solo números ≥ 0).',
       'account.priority': 'Prioridad',
-      'account.priorityHelp': 'Gana el número más bajo (0 es el más alto); solo ordena cuentas dentro del mismo nivel.',
+      'account.priorityHelp': 'Gana el número más bajo (0 es el más alto); en modo hard es una capa dura sobre la puntuación total (incluido el nivel), no solo dentro de un nivel.',
+      'account.poolStrategy': 'Estrategia de grupo (mismo proveedor, varias cuentas)',
+      'account.poolStrategyHelp': 'Solo afecta a grupos con varias cuentas del mismo proveedor: Seguir global = mantiene el orden de arriba; Rotación = por uso; Principal/respaldo = por la prioridad de esta cuenta; Coste-rendimiento = puntuación coste primero (cuentas de suscripción usan quotaCost).',
+      'account.poolFollowGlobal': 'Seguir global (predeterminado)', 'account.poolAuto': 'AUTO (mejor global)',
+      'account.poolRotate': 'Rotación', 'account.poolFailover': 'Principal/respaldo', 'account.poolCostPerf': 'Coste-rendimiento',
       'account.modelSearch': 'Buscar modelos…',
       'account.freeOnly': 'Solo gratis',
       'account.selectedCount': '{n} seleccionados',
@@ -4689,7 +4720,11 @@ const es = {
       'account.priceMultiplierHelp': 'Vide = 1 par défaut ; 0 = compte gratuit ; 0,8 = 20 % de réduction. Seuls les nombres ≥ 0 sont acceptés ; une valeur invalide est remplacée par 1.',
       'account.priceMultiplierPh': '1 par défaut',
       'account.priceMultiplierInvalid': 'Le multiplicateur de prix « {value} » est invalide — enregistré comme 1 (nombres ≥ 0 uniquement).',
-      'account.priority': 'Priorité', 'account.priorityHelp': 'Le nombre le plus bas l’emporte (0 = plus haute priorité) ; ne classe que les comptes d’un même niveau.',
+      'account.priority': 'Priorité', 'account.priorityHelp': 'Le nombre le plus bas l’emporte (0 = plus haute priorité) ; en mode hard, c’est une couche dure au-dessus du score global (niveau compris), pas seulement dans un niveau.',
+      'account.poolStrategy': 'Stratégie de pool (même fournisseur, plusieurs comptes)',
+      'account.poolStrategyHelp': 'Ne s’applique qu’aux pools de plusieurs comptes d’un fournisseur : Suivre le global = garder l’ordre ci-dessus ; Rotation = selon l’usage ; Principal/secours = selon la priorité de ce compte ; Coût-performance = score coût d’abord (comptes abonnés via quotaCost).',
+      'account.poolFollowGlobal': 'Suivre le global (défaut)', 'account.poolAuto': 'AUTO (meilleur global)',
+      'account.poolRotate': 'Rotation', 'account.poolFailover': 'Principal/secours', 'account.poolCostPerf': 'Coût-performance',
       'account.modelSearch': 'Rechercher des modèles…', 'account.freeOnly': 'Gratuits uniquement',
       'account.selectedCount': '{n} sélectionné(s)', 'account.selectAll': 'Tout sélectionner', 'account.clear': 'Effacer',
       'account.moreModels': '{n} autres masqués — utilisez la recherche ci-dessus',
@@ -4930,7 +4965,11 @@ const es = {
       'account.priceMultiplierHelp': 'Em branco = 1 por padrão; 0 = conta gratuita; 0,8 = 20% de desconto. Somente números ≥ 0 são aceitos; valores inválidos voltam a 1.',
       'account.priceMultiplierPh': 'padrão 1',
       'account.priceMultiplierInvalid': 'Multiplicador de preço "{value}" é inválido — salvo como 1 (apenas números ≥ 0).',
-      'account.priority': 'Prioridade', 'account.priorityHelp': 'Menor número vence (0 = mais alto); ordena apenas contas do mesmo nível.',
+      'account.priority': 'Prioridade', 'account.priorityHelp': 'Menor número vence (0 = mais alto); no modo hard é uma camada dura sobre a pontuação total (incluindo nível), não apenas dentro de um nível.',
+      'account.poolStrategy': 'Estratégia de pool (mesmo provedor, várias contas)',
+      'account.poolStrategyHelp': 'Só afeta pools com várias contas do mesmo provedor: Seguir global = mantém a ordem acima; Rotação = pelo uso; Principal/backup = pela prioridade desta conta; Custo-desempenho = pontuação custo primeiro (contas de subscrição usam quotaCost).',
+      'account.poolFollowGlobal': 'Seguir global (padrão)', 'account.poolAuto': 'AUTO (melhor global)',
+      'account.poolRotate': 'Rotação', 'account.poolFailover': 'Principal/backup', 'account.poolCostPerf': 'Custo-desempenho',
       'account.modelSearch': 'Pesquisar modelos…', 'account.freeOnly': 'Apenas gratuitos',
       'account.selectedCount': '{n} selecionado(s)', 'account.selectAll': 'Selecionar todos', 'account.clear': 'Limpar',
       'account.moreModels': '{n} ocultos — use a busca acima',
@@ -5198,7 +5237,11 @@ const ru = {
       'account.priceMultiplierPh': 'по умолчанию 1',
       'account.priceMultiplierInvalid': 'Множитель цены «{value}» некорректен — сохранено как 1 (только числа ≥ 0).',
       'account.priority': 'Приоритет',
-      'account.priorityHelp': 'Меньшее число важнее (0 — наивысший); влияет только на порядок аккаунтов внутри одного уровня.',
+      'account.priorityHelp': 'Меньшее число важнее (0 — наивысший); в режиме hard это жёсткий слой поверх общего балла (включая уровень), а не только порядок внутри уровня.',
+      'account.poolStrategy': 'Стратегия пула (один провайдер, несколько аккаунтов)',
+      'account.poolStrategyHelp': 'Действует только при нескольких аккаунтах одного провайдера: Как глобально = порядок выше; Ротация = по использованию; Основной/резерв = по приоритету этого аккаунта; Цена-качество = оценка «сначала цена» (для подписок через quotaCost).',
+      'account.poolFollowGlobal': 'Как глобально (по умолчанию)', 'account.poolAuto': 'AUTO (лучший глобально)',
+      'account.poolRotate': 'Ротация', 'account.poolFailover': 'Основной/резерв', 'account.poolCostPerf': 'Цена-качество',
       'account.modelSearch': 'Поиск моделей…',
       'account.freeOnly': 'Только бесплатные',
       'account.selectedCount': 'Выбрано: {n}',
