@@ -40,6 +40,7 @@ import {
   resolveEvidenceWindowDays, // clamp ranking.evidenceWindowDays to a sane day count
   dropRequestLevelFailures, // remove request-level failure rows before evidence re-read
   observedCacheShare, // D3: per-account cache-read share of prompt tokens
+  observedAccountAttempts, // v2.24: per-account attempt/429/cooldown dimensions
   publicRankingView, // smart-status: strip internal evidence maps before JSON
 } from './lib/ranking.js'
 
@@ -585,9 +586,14 @@ export function apply(ctx, config = Config({})) {
         // cost estimate price prompt tokens at the route's real hit rate.
         const cacheShare = observedCacheShare(evidenceRows)
         const cacheShareAccounts = Object.keys(cacheShare).length
+        // v2.24 AUTO data basis: per-account attempt/429/cooldown dimensions.
+        // Read-only aggregate over the SAME windowed rows; never changes plans.
+        const accountDimensions = observedAccountAttempts(evidenceRows)
+        const dimensionAccounts = Object.keys(accountDimensions).length
         // Nothing to inject: skip the pointless reconfigure. The sync-era
         // `return () => {}` cleanup was ignored inside this async IIFE.
-        if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0) {
+        if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0
+          && dimensionAccounts === 0) {
           // Never silent again: a ledger that exists but yields no evidence is
           // worth one info line (wrong window / too few samples / all filtered).
           if (rows.length > 0) {
@@ -611,17 +617,19 @@ export function apply(ctx, config = Config({})) {
         if (sla) next = { ...next, speedSlaEvidence: sla }
         if (outcomes) next = { ...next, outcomeEvidence: outcomes }
         if (cacheShareAccounts > 0) next = { ...next, cacheShareEvidence: cacheShare }
+        if (dimensionAccounts > 0) next = { ...next, accountDimensions }
         lateRanking = next
         commitLateState()
         const injected = [
           mix && 'token mix', rel && 'reliability evidence',
           speed && 'speed evidence', sla && 'speed SLA',
           outcomes && 'outcome evidence', cacheShareAccounts > 0 && 'cache-share evidence',
+          dimensionAccounts > 0 && 'account dimensions',
         ].filter(Boolean).join(' + ')
         ctx.logger?.info?.(
-          'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, %d bytes, request-level dropped=%d, cache-share accounts=%d)',
+          'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, %d bytes, request-level dropped=%d, cache-share accounts=%d, dimension accounts=%d)',
           injected, windowDays, recentRows.length, rows.length, bytesRead,
-          recentRows.length - evidenceRows.length, cacheShareAccounts,
+          recentRows.length - evidenceRows.length, cacheShareAccounts, dimensionAccounts,
         )
       } catch (error) {
         if (!cancelled) {

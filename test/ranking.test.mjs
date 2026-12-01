@@ -14,6 +14,7 @@ import {
   observedOutcomes,
   DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays, dropRequestLevelFailures,
   observedCacheShare, failureSignature, publicRankingView, filterRecentRows,
+  observedAccountAttempts,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -656,8 +657,13 @@ test('publicRankingView strips internal evidence and keeps user-visible fields',
   }
   const view = publicRankingView(ranking)
   assert.deepEqual(Object.keys(view).sort(),
-    ['enabled', 'speedSla', 'strategy', 'tokenMix'])
+    ['accountDimensions', 'enabled', 'speedSla', 'strategy', 'tokenMix'])
+  assert.deepEqual(view.accountDimensions, {},
+    'no injected dimensions -> stable empty object (no internal keys leak)')
   assert.equal(view.tokenMix.input, 10, 'user fields survive untouched')
+  const withDims = publicRankingView({ ...ranking, accountDimensions: { a: { attempts: 5, failures: 0 } } })
+  assert.deepEqual(withDims.accountDimensions, { a: { attempts: 5, failures: 0 } })
+  assert.equal(Object.hasOwn(withDims, 'tokenMixExplicit'), false)
   assert.deepEqual(publicRankingView(null), {})
   assert.deepEqual(publicRankingView('ranking'), {})
 })
@@ -984,4 +990,86 @@ test('v2.24: poolStrategy does not change the hop comparator itself', () => {
     .map(account => account.id)
   assert.deepEqual(order(annotated), order(base),
     'rankAccountsForHop ignores poolStrategy (plan() consumes it)')
+})
+
+test('v2.24: observedAccountAttempts aggregates attempts/429/cooldown/retry/success', () => {
+  const rows = [
+    // account a: 5 successes across 5 requests + one 429 failure.
+    { account_id: 'a', failure_code: null, request_id: 'r1', attempt_index: 1 },
+    { account_id: 'a', failure_code: null, request_id: 'r2', attempt_index: 2 },
+    { account_id: 'a', failure_code: null, request_id: 'r3', attempt_index: 3 },
+    { account_id: 'a', failure_code: null, request_id: 'r4', attempt_index: 1 },
+    { account_id: 'a', failure_code: null, request_id: 'r5', attempt_index: 2 },
+    { account_id: 'a', failure_code: '429', request_id: 'r6', attempt_index: 1,
+      cooldown_until_ms: 500, retry_after_ms: 100 },
+    // account e: even count of cooldowns -> median of the two middle values.
+    { account_id: 'e', failure_code: '429', cooldown_until_ms: 100, retry_after_ms: 10 },
+    { account_id: 'e', failure_code: '429', cooldown_until_ms: 300, retry_after_ms: 20 },
+    { account_id: 'e', failure_code: null },
+    { account_id: 'e', failure_code: null },
+    { account_id: 'e', failure_code: null },
+    // account d: every optional value invalid -> dimensions omitted, row counts kept.
+    { account_id: 'd', failure_code: '429', cooldown_until_ms: 'abc', retry_after_ms: 'x' },
+    { account_id: 'd', failure_code: '429', cooldown_until_ms: Number.NaN, retry_after_ms: -5 },
+    { account_id: 'd', failure_code: '429', cooldown_until_ms: -1, retry_after_ms: Number.POSITIVE_INFINITY },
+    { account_id: 'd', failure_code: null, attempt_index: 0 },
+    { account_id: 'd', failure_code: null, attempt_index: 'x' },
+  ]
+  const out = observedAccountAttempts(rows)
+  assert.deepEqual(out.a, {
+    attempts: 6,
+    failures: 1,
+    rate429: 1 / 6,
+    cooldownUntilMs: { median: 500, max: 500 },
+    retryAfterMs: 100,
+    attemptsToSuccess: 2, // median of [1,2,3,1,2]
+    firstTrySuccessRate: 2 / 5,
+  })
+  assert.deepEqual(out.e, {
+    attempts: 5,
+    failures: 2,
+    rate429: 2 / 5,
+    cooldownUntilMs: { median: 200, max: 300 },
+    retryAfterMs: 15,
+  }, 'no successful attempt_index -> success metrics omitted')
+  assert.deepEqual(out.d, {
+    attempts: 5,
+    failures: 3,
+    rate429: 3 / 5,
+  }, 'invalid cooldown/retry/attempt values are dropped, never NaN')
+  assert.equal(Number.isFinite(out.a.attemptsToSuccess), true)
+  // minSamples: default 5 drops the 4-row account; the injection can include it.
+  const short = [
+    { account_id: 'short', failure_code: null },
+    { account_id: 'short', failure_code: null },
+    { account_id: 'short', failure_code: null },
+    { account_id: 'short', failure_code: null },
+  ]
+  assert.deepEqual(observedAccountAttempts(short), {},
+    'below the default minSamples threshold the account is omitted')
+  assert.deepEqual(observedAccountAttempts(short, { minSamples: 4 }).short,
+    { attempts: 4, failures: 0, rate429: 0 })
+})
+
+test('v2.24: observedAccountAttempts handles request grouping, empty and malformed input', () => {
+  const rows = [
+    // Same request answered on attempt 3; the duplicate later row must not
+    // replace the FIRST success attempt for that request.
+    { account_id: 'grp', failure_code: null, request_id: 'same', attempt_index: 3 },
+    { account_id: 'grp', failure_code: null, request_id: 'same', attempt_index: 1 },
+    { account_id: 'grp', failure_code: null, request_id: 'second', attempt_index: 1 },
+    { account_id: 'grp', failure_code: '429', request_id: 'third', attempt_index: 1 },
+    { account_id: 'grp', failure_code: null, request_id: 'fourth', attempt_index: 2 },
+  ]
+  const out = observedAccountAttempts(rows)
+  assert.equal(out.grp.attemptsToSuccess, 2,
+    'per-request first success [3,1,2] -> median 2')
+  assert.equal(out.grp.firstTrySuccessRate, 1 / 3,
+    'only the request whose attempt_index === 1 counts as first-try')
+  assert.equal(out.grp.rate429, 1 / 5)
+
+  assert.deepEqual(observedAccountAttempts([]), {})
+  assert.deepEqual(observedAccountAttempts(null), {})
+  assert.deepEqual(observedAccountAttempts([null, 'x', { failure_code: '429' }]), {},
+    'rows without account_id and malformed entries are skipped')
 })

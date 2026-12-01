@@ -27,7 +27,7 @@ import { spawnSync } from 'node:child_process'
 import { format } from 'node:util'
 import {
   observedReliability, scoreAccounts, rankAccountsForHop,
-  normalizeRankingConfig, observedSpeedSla,
+  normalizeRankingConfig, observedSpeedSla, publicRankingView,
 } from '../lib/ranking.js'
 
 // `process.versions.electron` is the only reliable signal: ELECTRON_RUN_AS_NODE
@@ -60,8 +60,10 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   const reconfigureCalls = []
   const warnings = []
   const infos = []
+  let adapterRef
   const runtime = {
     registerAdapter(_names, adapter) {
+      adapterRef = adapter
       const original = adapter.reconfigure.bind(adapter)
       adapter.reconfigure = arg => {
         reconfigureCalls.push(arg)
@@ -86,7 +88,7 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
       error() {},
     },
   }
-  return { ctx, reconfigureCalls, emit, warnings, infos }
+  return { ctx, reconfigureCalls, emit, warnings, infos, adapter: () => adapterRef }
 }
 
 /**
@@ -485,5 +487,73 @@ test('default costDir resolves to the default ledger dir and injects evidence', 
       'the injection must not be the empty-evidence info path')
   } finally {
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('v2.24 account dimensions are injected read-only from a temp ledger', electronOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'account-dim-'))
+  const cooldownUntil = Date.now() + 60_000
+  const rows = [
+    { account_id: 'acc-dim', failure_code: null, request_id: 'r1', attempt_index: 1 },
+    { account_id: 'acc-dim', failure_code: null, request_id: 'r2', attempt_index: 2 },
+    { account_id: 'acc-dim', failure_code: null, request_id: 'r3', attempt_index: 1 },
+    { account_id: 'acc-dim', failure_code: null, request_id: 'r4', attempt_index: 2 },
+    { account_id: 'acc-dim', failure_code: '429', request_id: 'r5', attempt_index: 1,
+      retry_after_ms: 30_000, cooldown_until_ms: cooldownUntil },
+  ]
+  try {
+    writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+    const { apply } = await import('../index.js')
+    const { ctx, reconfigureCalls } = makeHarness()
+    apply(ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+    })
+    await settle()
+    assert.equal(reconfigureCalls.length, 1, 'dimension injection reconfigures once')
+    const { ranking } = reconfigureCalls[0]
+    assert.deepEqual(ranking?.accountDimensions?.['acc-dim'], {
+      attempts: 5,
+      failures: 1,
+      rate429: 0.2,
+      cooldownUntilMs: { median: cooldownUntil, max: cooldownUntil },
+      retryAfterMs: 30_000,
+      attemptsToSuccess: 1.5,
+      firstTrySuccessRate: 0.5,
+    }, 'per-account aggregation matches the hand-computed ledger numbers')
+    const view = publicRankingView(ranking)
+    assert.deepEqual(view.accountDimensions, ranking.accountDimensions,
+      'smart-status view carries the read-only dimensions')
+    for (const key of Object.keys(view)) {
+      assert.equal(key.endsWith('Evidence'), false, 'no internal evidence key may leak')
+      assert.notEqual(key, 'tokenMixExplicit')
+    }
+    // Selection behavior is untouched: the anonymous chain still plans one hop.
+    assert.equal(typeof ranking.strategy, 'string')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('v2.24 no ledger -> accountDimensions is an empty public object', electronOnly, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'account-dim-empty-'))
+  try {
+    const { apply } = await import('../index.js')
+    const { ctx, reconfigureCalls, adapter, warnings } = makeHarness()
+    apply(ctx, {
+      health: false,
+      costDir: dir,
+      chains: { smart: [{ provider: 'mine', model: 'private' }] },
+    })
+    await settle()
+    assert.equal(reconfigureCalls.length, 0, 'no ledger => no evidence injection/reconfigure')
+    assert.equal(adapter().ranking?.accountDimensions, undefined,
+      'nothing is written onto the live ranking when there is no ledger')
+    assert.deepEqual(publicRankingView(adapter().ranking).accountDimensions, {},
+      'the public view still exposes one stable empty object')
+    assert.equal(warnings.filter(line => /ledger ranking evidence injection failed/.test(line)).length, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
