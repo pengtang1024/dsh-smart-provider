@@ -2,6 +2,23 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.24.2
+
+文档版本（2.24.1 → 2.24.2，2026-12-01）：订阅多开可行性调研报告落库；docs-only patch。
+
+### 文档
+
+- 新增 `docs/调研报告-同提供商多账号与订阅多开可行性.md`：**API-key 型同厂商多账号结构可行已实证**（`providers` 字典以 route key 为唯一身份、双路由各自 `apiKeyEnv`、每请求独立 resolve 并随快照冻结、记录同 scope 可共存）；**OAuth / 订阅型双会话在 `llm-pi-ai` 家族内结构不可行**（登录流只按 catalog provider id 注册、每厂商一个记录地址、第二条路由没有自己的登录流也不复用 catalog 的 oauth auth、重复登录覆盖同一记录、登出真删、手写 grant 无 oauth 方法可挂）；trae / qoder / workbuddy 等厂商专属池插件已内置多开，不经本层；`.credentials.yaml` 文档级锁（`wx` + PID + 指数退避，等待上限 30s）保证双会话刷新串行而非写坏。
+- README §四池策略小节补一句指引：同厂商第二账号 = 第二条 provider 路由 + 两个独立 `credentialRef`，详见调研报告。
+- 路线图「多账号池化二期：订阅登录多开」标记为已调研关闭（llm-pi-ai 家族结构不可行；厂商专属池插件已内置）。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 424 / pass 384 / fail 0 / skipped 40，退出码 0（2026-12-01 实测；本轮 docs-only，未改测试）。
+- 版本四处一致；文档内无 key / token / grant 值（凭据只列 ref 名）。
+- 全量门禁未因 docs 变化重跑；最近一次基线 37 files / 565 tests / 565 pass / 0 fail（task-123，真实 HOME 2 次 + 空 HOME 1 次一致）。
+
 ## 2.24.1
 
 补丁版本（2.24.0 → 2.24.1，2026-12-01）：账号维度聚合 `observedAccountAttempts`（AUTO 数据基座，只读）；按语义 patch 递增。

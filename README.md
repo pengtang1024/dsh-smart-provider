@@ -227,6 +227,8 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv` —— 已
 
 **账号维度聚合（2.24.1）**：`observedAccountAttempts(rows, { minSamples = 5 })` 按账号聚合账本尝试维度：`attempts` / `failures` / `rate429`（429 失败 ÷ attempts）/ `cooldownUntilMs { median, max }`（`cooldown_until_ms` **到期时刻**的中位与最大，非冷却时长）/ `retryAfterMs` 中位 / `attemptsToSuccess`（按 `request_id` 取组内首个可用 `attempt_index` 的中位）/ `firstTrySuccessRate`。`minSamples` 默认 5 可注入；无效值逐指标剔除；样本不足 / 无值省略键；空 / 畸形输入 → `{}`。只读，不改 `plan()` / 选择行为，为 AUTO 策略提供数据基座；接入 `publicRankingView`（恒含 `accountDimensions`，无账本 `{}`，不泄内部键）、evidence 注入（同窗口、仅非空、计入「无证据跳过 reconfigure」与注入日志）与 `smart-status`。真实账本口径：116,243 行 / 70,099,107 bytes，3 天窗口 48,971 行 → 7 个账号；主账号 48,286 attempts / 41 failures / rate429=0。
 
+同厂商要加第二个账号时，不要试图给同一条 route 配两把 key：注册**第二条 provider 路由**，并在 `accounts[]` 里给两个条目各自的 `credentialRef`；池策略只在这条同提供商子序列内生效。订阅 / OAuth 型双开在 `llm-pi-ai` 结构上不可行（登录流按 catalog provider id 唯一注册），详见 `docs/调研报告-同提供商多账号与订阅多开可行性.md`。
+
 ### 配置（可选）
 
 在插件配置里加 `accounts` 数组，每一项即一个账号：
