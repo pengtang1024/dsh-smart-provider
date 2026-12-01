@@ -2,6 +2,25 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.24.1
+
+补丁版本（2.24.0 → 2.24.1，2026-12-01）：账号维度聚合 `observedAccountAttempts`（AUTO 数据基座，只读）；按语义 patch 递增。
+
+### 新增
+
+- **账号维度聚合 `observedAccountAttempts(rows, { minSamples = 5 })`**：按 `account_id` 聚合 `attempts` / `failures` / `rate429`（`failure_code === '429'` ÷ attempts）/ `cooldownUntilMs { median, max }`（`cooldown_until_ms` 到期时刻的中位与最大，**非时长**）/ `retryAfterMs` 中位 / `attemptsToSuccess`（按 `request_id` 取组内首个可用 `attempt_index` 的中位）/ `firstTrySuccessRate`；`minSamples` 默认 5 可注入；无效值逐指标剔除；样本不足 / 无值省略键；空 / 畸形输入 → `{}`。
+- **接线**：`publicRankingView` 恒含 `accountDimensions`（无账本 → `{}`，不泄内部键）；`index.js` evidence 注入同窗口、仅非空写 `ranking.accountDimensions`、计入「无证据跳过 reconfigure」与注入日志；`smart-status` 自动带上。
+- **只读性**：不改 `plan()` / 选择行为，为 AUTO 策略提供数据基座。
+- **真实账本口径**：116,243 行 / 70,099,107 bytes，3 天窗口 48,971 行 → 7 个账号；主账号 48,286 attempts / 41 failures / rate429=0；旧行缺新字段时可选指标省略。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 565 / pass 565 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；真实 HOME 2 次 + 空 HOME 1 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 424 / pass 384 / fail 0 / skipped 40，退出码 0（2026-12-01 实测）。
+- 套件：`ranking` 56、`d1d2-wiring` 10。
+- 聚合数字验证（真实账本口径如上）。
+
 ## 2.24.0
 
 功能版本（2.23.2 → 2.24.0，2026-12-01）：账号池四档策略 `account.ranking.poolStrategy` + 账本维度字段；按语义 minor 递增。
