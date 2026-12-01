@@ -2,6 +2,23 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.24.3
+
+补丁版本（2.24.2 → 2.24.3，2026-12-01）：修复紧凑会话槽位中的消耗显示；按语义 patch 递增。
+
+### 修复
+
+- **消耗显示在紧凑会话槽位中不可见**：宿主 `dsh-client-ui-conversation` 的会话标题栏工具区 / 输入框右侧是紧凑 flex、不换行的单行槽位，原先注入的整排「监控 + 金额 + 多个按钮」横条被挤压/裁切而看不见。现在这两个槽位改为渲染**单个紧凑金额按钮**：显示真实估算金额（带 `$` 前缀，加载中显示 `…`，不伪造数值），`title` 提示统计起点 / 刷新状态 / 错误信息 / 重新统计通知，点击即手动刷新；输入框上方条目（`conversation.input.dock`）仍保留原来的完整横条与全部按钮。仅按挂载点分流渲染，账本读取、估算口径与自动刷新逻辑不变。
+- **7 语 `compactHint` 同步**：zh / en / de / es / fr / pt / ru 全部补齐 `costPill.compactHint`，紧凑按钮的 `title` 提示在各语言下都是本地化文案，不回退成裸键。
+- 新增 **BX2-3** 回归测试（`test/free-ui-chain.test.mjs`）：静态证明 `CostPill` 接受 `compact`、紧凑分支只返回一个 `button`、带 `title` 提示与点击刷新、展示真实金额、标题栏工具区强制紧凑、只有输入框上方条目拿完整横条，且紧凑分支不会产出 `S.costPill.bar/dock` 或 `span` 标签。
+
+### 验证
+
+- `node --check client.js`：EXIT=0。
+- `node --test test/free-ui-chain.test.mjs`：25/25 通过，EXIT=0。
+- `npm test`：37 suites，566/566 pass，0 fail，EXIT=0。
+- `git diff --check`：EXIT=0。
+
 ## 2.24.2
 
 文档版本（2.24.1 → 2.24.2，2026-12-01）：订阅多开可行性调研报告落库；docs-only patch。
