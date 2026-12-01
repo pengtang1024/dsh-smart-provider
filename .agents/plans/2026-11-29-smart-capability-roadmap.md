@@ -8,7 +8,7 @@
 1. **失败恢复**：SERVER 502 长尾平均 96.6 秒、无重试、无备用 hop（v2.12.0 兜底刚上线但尚未被真实故障验证）。
 2. **分层路由名存实亡**：48h 内 cost / speed / auto 三个虚拟模型 100% 落到同一个真实模型 hy4-flash-free，balanced / smart 零请求。
 
-**当前状态（2026-12-01）**：v2.23.1 已提交（6dab92f，本地，未打 tag、未 push），含客户端 P3 清理；本轮 2.23.2「收尾两项」已提交（b9f5450，本地，未 push）并通过复验（GO：全量 37 files / 547 tests / 547 pass / 0 fail / 0 skipped，独立跑 3 次一致），版本 **2.23.2 已提交（b9f5450，本地，未 push）**。
+**当前状态（2026-12-01）**：v2.23.2 已提交（b9f5450，本地，未打 tag、未 push），含收尾两项；本轮 2.24.0「账号池四档策略」已落地工作区并通过复验（GO：全量 37 files / 561 tests / 561 pass / 0 fail / 0 skipped，真实 HOME 2 次 + 空 HOME 1 次一致），版本 **2.24.0 待提交/未推送**。
 
 ## 现状证据（来自三路盘点）
 
@@ -367,6 +367,19 @@
 
 复验结论（task-109 + task-112，2026-12-01）：全量门禁 37 files / 547 tests / 547 pass / 0 fail / 0 skipped 退出码 0（独立跑 3 次一致）；`--unit` 23 files / 416 tests / 378 pass / 0 fail / 38 skipped 退出码 0。结论：**GO**。
 
+## 功能轮（2.24.0）：账号池四档策略（多账号池化一期）
+
+落地内容（工作区已改，2.24.0 待提交/未推送）：
+- **`account.ranking.poolStrategy`**（auto / rotate / failover / cost-perf）：按账号可配，只对同提供商（`provider ===` hop provider）账号子序列生效；hop-provider 无标注逐字节不变；非本 hop 标注对该 hop 无效。
+- **分组与排序**：hard priority 层先行 → 层内按配置出现序分连续组（无标注各自默认组）→ 组内策略排序；`auto` = 全局最佳比较器（AUTO 为插件智能扩展点，一期语义即全局最佳，后续按维度数据演进）、`rotate` = 使用量升序 tie 配置序、`failover` = 本账号 priority 升序忽略全局 strategy/legacy、`cost-perf` = cost-first 评分含 reliability / speed（订阅账号按 quotaCost 折算）。只重排 `plan()` 账号顺序，模型 / hop / 冷却 / 健康 / 首成功语义不变。
+- **账本维度**：`attempt_index`（成功 / 失败、请求内从 1、fallback 累计、新请求复位）、`retry_after_ms` / `cooldown_until_ms`（仅失败行），旧行容忍。
+- **设置页**：池策略枚举 + priority 帮助文案修正（hard 模式 priority 压在含等级总分之上）；i18n 7 语言成对。
+- **测试**：`account-pool` 47、`ranking` 54、`ledger-read` 13、`free-ui-chain` 24（全量 37 / 561）。
+
+已知轻微（不阻塞发布）：hop 子序列内部分标注时，未标注的 hop 账号各自成默认组按配置序；`poolStrategyOrder` 假设 cfg 已归一化（生产路径已归一化）。
+
+复验结论（task-117 + task-121，2026-12-01）：全量门禁 37 files / 561 tests / 561 pass / 0 fail / 0 skipped 退出码 0（真实 HOME 2 次 + 空 HOME 1 次一致）；`--unit` 23 files / 420 tests / 382 pass / 0 fail / 38 skipped 退出码 0。结论：**GO**。
+
 ## 下一批候选（2026-11-30 更新）
 - ✅ **D3 缓存友好度**：已完成（2.22.0：`observedCacheShare` + prompt 权重折算，见「智能决策数据维度扩展」D3 与「本轮（2.22.0）落地」）。
 - **D4 效果/质量维度**（保留，需单独立项）：只能靠行为信号，本期不承诺。
@@ -384,6 +397,7 @@
 - ✅ **客户端契约审计（三）**：已完成（2.22.9：i18n 28+3 键 + cost pill 空态/刷新 + injected 合并 + 死代码清理 + README 入口口径）。
 - ✅ **客户端 P3 清理**：已完成（2.23.1：costDir 清空回退 + notice 4s 自动清除 + locale 镜像同步）。
 - **高级参数 P3（剩余）**：数值实时提交 / 防抖（busy 补存已在 2.23.2 完成）。
+- **多账号池化二期：订阅登录多开**：同一订阅账号的多次登录 / 多凭据并行（当前一条 provider 路由只绑定一个 key），需与宿主身份 / 配额模型对齐后再做。
 - ✅ **截断超时的健康信号去噪**：已完成（2.19.0：`timeout_truncated` 标记 + 冷却/健康/outcome/reliability 全链路跳过；口径差异与维护提示见本轮落地）。
 - **上限与早停阈值标定**：`fallbackMaxAttempts=32` 与「code+message 签名 / 4 个不同 provider」目前由两次 422 风暴证据推导，需更多真实故障样本回放标定。
 - **速度 SLA 标定窗口与样本门槛调优**：当前 effective 数据是 `evidenceWindowDays` 时间窗（默认 3 天），`observedSpeedSla` 自身默认 `window=0` / 200 样本；可评估更长 / 自适应窗口与样本门槛（历史备选 `window=50000` 口径 4195 / 5650 / 8802）。
@@ -398,7 +412,7 @@
 2. P0-2：配 ranking + positionOverrides 的 profile 下，`request.start` 之前的路由决策日志显示 layer-1 参与；回归测试断言 routing.enabled 保持 true。
 3. P1-1：同一任务分别用 cost / speed / smart 跑，48h 统计里 outer_model 与 actual_model 不再是 100% 单一映射；无用户配置时不硬编码任何具体 provider。
 4. P1-2：账本反哺后 estimateTypicalCost 使用 observedMix，用户显式 tokenMix 仍能覆盖。
-5. 全部门禁保持绿（复验实测：全量 37 files / tests 547 / pass 547 / fail 0 / skipped 0，退出码 0；`--unit` 23 files / tests 416 / pass 378 / fail 0 / skipped 38，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
+5. 全部门禁保持绿（复验实测：全量 37 files / tests 561 / pass 561 / fail 0 / skipped 0，退出码 0；`--unit` 23 files / tests 420 / pass 382 / fail 0 / skipped 38，退出码 0），每步按语义 bump + CHANGELOG + 本地提交；发布流程沿用已固化口径。
 
 ## 下一步
-P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源、健康层请求级去噪、成本统计缓存、客户端契约修复（一）、客户端 P2 清理（一）、客户端 P2 清理（二）、设置页高级参数、客户端 P3 清理、收尾两项均已落地；v2.23.1 已提交（6dab92f，本地，未打 tag、未 push），2.23.2 已提交（b9f5450，本地，未 push）并通过复验（GO，独立跑 3 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成。下一步：按既定发布流程推送/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、高级参数 P3 剩余、健康回放前 3 家、pricing yaml 锚定/CI 断言、成本统计增量读取、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。
+P0/P1、D1/D2、D3、兜底轮次智能化、速度 SLA、兜底墙钟预算、预算截断 + 证据 3 天窗口、截断超时去噪、统一证据时间窗、请求级失败剔除、2.21.1 精确化、缓存占比折算、账本读取流式化 + 退出同步落盘、审计 P0/P1 修复、审计 P2 清理（一）、测试 hermetic + 健康命令权威源、健康层请求级去噪、成本统计缓存、客户端契约修复（一）、客户端 P2 清理（一）、客户端 P2 清理（二）、设置页高级参数、客户端 P3 清理、收尾两项、账号池四档策略（多账号池化一期）均已落地；v2.23.2 已提交（b9f5450，本地，未打 tag、未 push），2.24.0 工作区已改并通过复验（GO，真实 HOME 2 次 + 空 HOME 1 次一致），发版收尾（版本 / CHANGELOG / 文档 / 测试注册）已完成，**2.24.0 待提交/未推送**。下一步：按既定发布流程提交/发版 → 从「下一批候选（2026-11-30 更新）」里挑 D4、缓存占比口径调优、账本体积归档、审计 P2 清理（二）、高级参数 P3 剩余、健康回放前 3 家、pricing yaml 锚定/CI 断言、成本统计增量读取、SLA 标定窗口/样本门槛调优，或兜底预算/超时联动标定。本文档只规划，不含任何代码改动。

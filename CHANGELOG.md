@@ -2,6 +2,31 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.24.0
+
+功能版本（2.23.2 → 2.24.0，2026-12-01）：账号池四档策略 `account.ranking.poolStrategy` + 账本维度字段；按语义 minor 递增。
+
+### 新增
+
+- **账号池四档策略 `account.ranking.poolStrategy`**（`auto` / `rotate` / `failover` / `cost-perf`）：按账号可配，只对同提供商（`provider ===` 链跳 provider）的账号子序列生效；hop-provider 无任何标注 → 行为逐字节不变；非本 hop 提供商账号上的标注对该 hop 无效（等它成为 hop 才生效）。分组规则：hard priority 层先行 → 层内按配置出现序分连续组（无标注各自默认组）→ 组内按策略排序：`auto` 全局最佳比较器；`rotate` 使用量升序、tie 配置序；`failover` 本账号 priority 升序、忽略全局 strategy/legacy；`cost-perf` cost-first 评分（含 reliability / speed 证据，订阅账号按 quotaCost 折算）。策略只重排 `plan()` 的账号尝试顺序，模型 / hop 顺序、冷却 / 健康门禁、首个成功即返回语义不变。
+- **AUTO 是插件智能扩展点**：一期语义 = 全局最佳比较器，后续按账本维度数据演进。
+- **账本维度字段**：`attempt_index`（成功 / 失败都写，请求内从 1、fallback 继续累计、新请求复位）、`retry_after_ms` / `cooldown_until_ms`（仅失败行），支撑 429 率、冷却时长分布、「第 N 次才成功」聚合；旧行缺字段容忍。
+- **设置页**：账号 ranking 新增「池策略」枚举（留空 = 跟随全局）；池策略 i18n 7 语言成对。
+
+### 修复
+
+- 设置页两处 `priority` 帮助文案：hard 模式下 priority 是压在含等级总分之上的硬层，不是「只影响同等级内部」。
+- `cost-perf` 对订阅账号按 `quotaCost` 折算的说明补齐。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs`：37 个测试文件 / tests 561 / pass 561 / fail 0 / skipped 0，退出码 0（2026-12-01 实测；真实 HOME 2 次 + 空 HOME 1 次一致）。
+- `node scripts/run-tests.mjs --unit`：23 个测试文件 / tests 420 / pass 382 / fail 0 / skipped 38，退出码 0（2026-12-01 实测）。
+- 套件：`account-pool` 47、`ranking` 54、`ledger-read` 13、`free-ui-chain` 24。
+- 四策略语义验证；无标注逐字节等价。
+- 已知轻微：hop 子序列内部分标注时，未标注的 hop 账号各自成默认组按配置序；`poolStrategyOrder` 假设 cfg 已归一化（生产路径已归一化）。
+
 ## 2.23.2
 
 补丁版本（2.23.1 → 2.23.2，2026-12-01）：`CostMeter.closeSync` 在途 flush 顺序、设置页高级参数 busy 补存；按语义 patch 递增。
