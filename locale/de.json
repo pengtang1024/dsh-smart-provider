@@ -27,6 +27,7 @@
     "monitor": "Überwachung",
     "autoRefresh": "Automatisch aktualisieren",
     "refreshNow": "Jetzt aktualisieren",
+    "compactHint": "Klicken für Details und Aktualisierung",
     "since": "Statistikbeginn: {since}",
     "noSince": "Statistikbeginn: gesamter Verlauf",
     "clear": "Statistik ab jetzt neu starten",

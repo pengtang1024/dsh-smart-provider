@@ -813,6 +813,16 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       costPill: {
         bar: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'var(--dsw-alias-label-primary)', fontSize: 12 },
         dock: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', width: '100%', boxSizing: 'border-box', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)', padding: '6px 10px', background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', fontSize: 12 },
+        // Header utilities is a flex:none, no-wrap row: only ONE tiny control may
+        // live there. Never put the multi-child bar/dock into that container.
+        compact: {
+          cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, lineHeight: '16px',
+          color: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)',
+          background: 'var(--dsw-alias-bg-layer-2)',
+          border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)',
+          padding: '2px 7px', whiteSpace: 'nowrap', flexShrink: 0,
+          fontVariantNumeric: 'tabular-nums',
+        },
         label: { color: 'var(--dsw-alias-label-secondary)' },
         amount: { fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--ds-font-family-code, monospace)', color: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)', fontWeight: 600 },
         muted: { color: 'var(--dsw-alias-label-tertiary)' },
@@ -2922,7 +2932,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // Contribution into the three conversation slots. The service never enters
     // module inject: it is soft-probed per inject() call like other settings
     // components. t comes from the slot's locale seat (NS dictionaries below).
-    function CostPill({ t, form, smartProvider, costService: propCostService }) {
+    function CostPill({ t, form, smartProvider, costService: propCostService, compact }) {
       const costService = smartProvider ?? propCostService
       const readConfig = useCallback(() => {
         let config = {}
@@ -3079,6 +3089,30 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         noticeTimer.current = setTimeout(() => setNotice(null), 4000)
         return () => { if (noticeTimer.current) clearTimeout(noticeTimer.current) }
       }, [notice])
+      // Slot layout contract: header utilities is flex:none/no-wrap and must
+      // receive exactly one tiny control; input.right is likewise a compact
+      // toolbar seat. Only input.dock can hold the full label/buttons bar.
+      const compactMode = compact === true ||
+        cfg.position === 'conversation.session.header.utilities' ||
+        cfg.position === 'conversation.input.right'
+      const amountLabel = '$' + amountText
+      if (compactMode) {
+        const detail = [
+          sinceText,
+          state === 'loading' ? t('costPill.refreshing') : t('costPill.compactHint'),
+          state === 'error' ? t('costPill.error') : '',
+          state === 'unavailable' ? t('costPill.noChannel') : '',
+          notice || '',
+        ].filter(Boolean).join(' · ')
+        return h('button', {
+          type: 'button',
+          style: S.costPill.compact,
+          title: detail,
+          disabled: state === 'loading',
+          'data-slot': 'smart-provider.cost-pill',
+          onClick: () => { void manualRefresh() },
+        }, state === 'loading' ? '…' : amountLabel)
+      }
       return h(wide ? S.costPill.dock : S.costPill.bar, { 'data-slot': 'smart-provider.cost-pill' },
         h('span', { style: S.costPill.label }, t('costPill.monitor')),
         h('span', { style: S.costPill.amount, title: sinceText },
@@ -3758,7 +3792,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'costPill.position': '显示位置', 'costPill.positionHelp': '选择对话页挂载点；默认输入框右侧紧凑位。',
       'costPill.pos.conversation.input.right': '输入框右侧（紧凑）', 'costPill.pos.conversation.session.header.utilities': '会话标题栏工具区', 'costPill.pos.conversation.input.dock': '输入框上方条目',
       'costPill.refreshMs': '自动刷新间隔（毫秒）', 'costPill.refreshMsHelp': '默认 60000 毫秒；填 0 表示不自动刷新，手动刷新按钮常驻。有效最小 1000 毫秒。', 'costPill.refreshInvalid': '请填 0 或不小于 1000 的毫秒数。',
-      'costPill.monitor': '监控', 'costPill.autoRefresh': '定时刷新', 'costPill.refreshNow': '立即刷新',
+      'costPill.monitor': '监控', 'costPill.autoRefresh': '定时刷新', 'costPill.refreshNow': '立即刷新', 'costPill.compactHint': '点击查看统计与刷新',
       'costPill.since': '统计起点：{since}', 'costPill.noSince': '统计起点：全部历史',
       'costPill.clear': '从现在重新统计', 'costPill.clearConfirm': '只设置新统计起点，不删除成本账本。确定继续？',
       'costPill.cleared': '新的统计起点：{since}',
@@ -4003,7 +4037,7 @@ const en = {
       'costPill.position': 'Display position', 'costPill.positionHelp': 'Conversation slot for the pill; compact input-right by default.',
       'costPill.pos.conversation.input.right': 'Input right (compact)', 'costPill.pos.conversation.session.header.utilities': 'Session header utilities', 'costPill.pos.conversation.input.dock': 'Input dock',
       'costPill.refreshMs': 'Auto-refresh interval (ms)', 'costPill.refreshMsHelp': 'Default 60000 ms; enter 0 to disable auto-refresh. Manual refresh stays available. Valid minimum 1000 ms.', 'costPill.refreshInvalid': 'Enter 0 or at least 1000 ms.',
-      'costPill.monitor': 'Monitor', 'costPill.autoRefresh': 'Auto-refresh', 'costPill.refreshNow': 'Refresh now',
+      'costPill.monitor': 'Monitor', 'costPill.autoRefresh': 'Auto-refresh', 'costPill.refreshNow': 'Refresh now', 'costPill.compactHint': 'Click for details and refresh',
       'costPill.since': 'Statistics start: {since}', 'costPill.noSince': 'Statistics start: all history',
       'costPill.clear': 'Restart statistics from now', 'costPill.clearConfirm': 'This only sets a new start marker; the cost ledger is never deleted. Continue?',
       'costPill.cleared': 'New statistics start: {since}',
@@ -4331,7 +4365,7 @@ const de = {
       'costPill.refreshInvalid': '0 oder mindestens 1000 ms eingeben.',
       'costPill.monitor': 'Überwachung',
       'costPill.autoRefresh': 'Automatisch aktualisieren',
-      'costPill.refreshNow': 'Jetzt aktualisieren',
+      'costPill.refreshNow': 'Jetzt aktualisieren', 'costPill.compactHint': 'Klicken für Details und Aktualisierung',
       'costPill.since': 'Statistikbeginn: {since}',
       'costPill.noSince': 'Statistikbeginn: gesamter Verlauf',
       'costPill.clear': 'Statistik ab jetzt neu starten',
@@ -4661,7 +4695,7 @@ const es = {
       'costPill.refreshInvalid': 'Introduce 0 o al menos 1000 ms.',
       'costPill.monitor': 'Supervisión',
       'costPill.autoRefresh': 'Actualización automática',
-      'costPill.refreshNow': 'Actualizar ahora',
+      'costPill.refreshNow': 'Actualizar ahora', 'costPill.compactHint': 'Haz clic para ver detalles y actualizar',
       'costPill.since': 'Inicio de estadísticas: {since}',
       'costPill.noSince': 'Inicio de estadísticas: todo el historial',
       'costPill.clear': 'Reiniciar estadísticas desde ahora',
@@ -4908,7 +4942,7 @@ const es = {
       'costPill.position': 'Position d’affichage', 'costPill.positionHelp': 'Emplacement dans la conversation ; compact à droite de la saisie par défaut.',
       'costPill.pos.conversation.input.right': 'À droite de la saisie (compact)', 'costPill.pos.conversation.session.header.utilities': 'Outils de l’en-tête de session', 'costPill.pos.conversation.input.dock': 'Zone de saisie (pleine largeur)',
       'costPill.refreshMs': 'Intervalle d’actualisation automatique (ms)', 'costPill.refreshMsHelp': '60000 ms par défaut ; saisissez 0 pour désactiver l’actualisation automatique. L’actualisation manuelle reste disponible. Minimum valide : 1000 ms.', 'costPill.refreshInvalid': 'Saisissez 0 ou au moins 1000 ms.',
-      'costPill.monitor': 'Surveillance', 'costPill.autoRefresh': 'Actualisation automatique', 'costPill.refreshNow': 'Actualiser maintenant',
+      'costPill.monitor': 'Surveillance', 'costPill.autoRefresh': 'Actualisation automatique', 'costPill.refreshNow': 'Actualiser maintenant', 'costPill.compactHint': 'Cliquez pour les détails et actualiser',
       'costPill.since': 'Début des statistiques : {since}', 'costPill.noSince': 'Début des statistiques : historique complet',
       'costPill.clear': 'Redémarrer les statistiques maintenant', 'costPill.clearConfirm': 'Cela ne définit qu’un nouveau repère de début ; le registre des coûts n’est jamais supprimé. Continuer ?',
       'costPill.cleared': 'Nouveau début des statistiques : {since}',
@@ -5153,7 +5187,7 @@ const es = {
       'costPill.position': 'Posição de exibição', 'costPill.positionHelp': 'Slot da conversa para o indicador; compacto à direita da entrada por padrão.',
       'costPill.pos.conversation.input.right': 'À direita da entrada (compacto)', 'costPill.pos.conversation.session.header.utilities': 'Utilitários do cabeçalho da sessão', 'costPill.pos.conversation.input.dock': 'Área de entrada (largura total)',
       'costPill.refreshMs': 'Intervalo de atualização automática (ms)', 'costPill.refreshMsHelp': 'Padrão 60000 ms; informe 0 para desativar a atualização automática. A atualização manual continua disponível. Mínimo válido: 1000 ms.', 'costPill.refreshInvalid': 'Informe 0 ou pelo menos 1000 ms.',
-      'costPill.monitor': 'Monitoramento', 'costPill.autoRefresh': 'Atualização automática', 'costPill.refreshNow': 'Atualizar agora',
+      'costPill.monitor': 'Monitoramento', 'costPill.autoRefresh': 'Atualização automática', 'costPill.refreshNow': 'Atualizar agora', 'costPill.compactHint': 'Clique para ver detalhes e atualizar',
       'costPill.since': 'Início das estatísticas: {since}', 'costPill.noSince': 'Início das estatísticas: histórico completo',
       'costPill.clear': 'Reiniciar estatísticas agora', 'costPill.clearConfirm': 'Isso apenas define um novo marcador de início; o registro de custos nunca é apagado. Continuar?',
       'costPill.cleared': 'Novo início das estatísticas: {since}',
@@ -5481,7 +5515,7 @@ const ru = {
       'costPill.refreshInvalid': 'Введите 0 или не менее 1000 мс.',
       'costPill.monitor': 'Мониторинг',
       'costPill.autoRefresh': 'Автообновление',
-      'costPill.refreshNow': 'Обновить сейчас',
+      'costPill.refreshNow': 'Обновить сейчас', 'costPill.compactHint': 'Нажмите для деталей и обновления',
       'costPill.since': 'Начало статистики: {since}',
       'costPill.noSince': 'Начало статистики: вся история',
       'costPill.clear': 'Начать статистику сейчас',
@@ -5605,7 +5639,10 @@ const ru = {
               if (wanted === slotName) {
                 off = ctx.slots.register({
                   name: slotName, id: 'smart-provider.cost-pill', order: 100, locale: NS, inject: injected,
-                }, CostPill)
+                }, props => h(CostPill, {
+                  ...props,
+                  compact: slotName !== 'conversation.input.dock',
+                }))
               }
               previous = next
             }

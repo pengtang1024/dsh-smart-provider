@@ -27,6 +27,7 @@
     "monitor": "Supervisión",
     "autoRefresh": "Actualización automática",
     "refreshNow": "Actualizar ahora",
+    "compactHint": "Haz clic para ver detalles y actualizar",
     "since": "Inicio de estadísticas: {since}",
     "noSince": "Inicio de estadísticas: todo el historial",
     "clear": "Reiniciar estadísticas desde ahora",

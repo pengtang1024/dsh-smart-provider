@@ -27,6 +27,7 @@
     "monitor": "监控",
     "autoRefresh": "定时刷新",
     "refreshNow": "立即刷新",
+    "compactHint": "点击查看统计与刷新",
     "since": "统计起点：{since}",
     "noSince": "统计起点：全部历史",
     "clear": "从现在重新统计",

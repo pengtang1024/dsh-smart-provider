@@ -161,6 +161,27 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
   }
 })
 
+test('BX2-3: header utilities gets one compact button, never the full multi-child bar', () => {
+  const pill = region('function CostPill(')
+  assert.match(pill, /function CostPill\(\{[^)]*compact[^)]*\}\)[\s\S]*?const compactMode/,
+    'CostPill accepts a compact flag and derives the compact layout before returning')
+  assert.match(pill, /if \(compactMode\) \{[\s\S]*?return h\('button'/,
+    'compact mode returns ONE single button element, not a wrapper with children')
+  assert.match(pill, /title: detail[\s\S]{0,120}?onClick: \(\) => \{ void manualRefresh\(\) \}/,
+    'the compact button carries the statistics hint and manual refresh')
+  assert.match(pill, /state === 'loading' \? '…' : amountLabel/,
+    'the compact button shows the real amount (or a loading marker), never fabricated data')
+  assert.match(pill, /compact === true \|\|\s*cfg\.position === 'conversation\.session\.header\.utilities'/,
+    'the header utilities seat is always compact even if the flag is missing')
+  assert.match(client, /compact: slotName !== 'conversation\.input\.dock'/,
+    'only the input dock receives the full multi-child bar')
+
+  // Static proof that no S.costPill.bar/dock root can be produced in compact mode.
+  const compactBranch = pill.slice(pill.indexOf('if (compactMode) {'), pill.indexOf("return h(wide ? S.costPill.dock"))
+  assert.doesNotMatch(compactBranch, /S\.costPill\.(bar|dock)|h\('span'/,
+    'the compact branch must never render the wide bar/dock or span labels')
+})
+
 test('FX3-5: version is consistently 2.24.2 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
   assert.equal(pkg.version, '2.24.2')

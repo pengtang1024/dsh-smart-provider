@@ -27,6 +27,7 @@
     "monitor": "Monitor",
     "autoRefresh": "Auto-refresh",
     "refreshNow": "Refresh now",
+    "compactHint": "Click for details and refresh",
     "since": "Statistics start: {since}",
     "noSince": "Statistics start: all history",
     "clear": "Restart statistics from now",
