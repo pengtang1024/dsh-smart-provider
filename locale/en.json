@@ -52,5 +52,8 @@
     "medium": "Medium",
     "high": "High",
     "max": "Max"
+  },
+  "chains": {
+    "biasHint": "Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order."
   }
 }

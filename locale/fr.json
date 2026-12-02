@@ -52,5 +52,8 @@
     "medium": "Moyen",
     "high": "Élevé",
     "max": "Maximal"
+  },
+  "chains": {
+    "biasHint": "Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli."
   }
 }

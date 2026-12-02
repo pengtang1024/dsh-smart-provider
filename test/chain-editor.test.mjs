@@ -88,11 +88,11 @@ test('CE-1: the one-click button exists in both group heads and reads modelPosit
   assert.match(client, /h\(ChainsTab, \{ t, form, revision, mutate, config, pi, costService: activeCostService,/,
     'the chains call site must pass the live cost service')
 
-  // The button is rendered in both group heads (first group + collapsed rest).
-  const generateUses = (client.match(/renderGenerateBtn\(gi\)/g) ?? []).length
-  assert.equal(generateUses, 2, 'both group heads must offer the generate button')
-  assert.equal((client.match(/renderGroupDelete\(gi\)/g) ?? []).length, 2,
-    'both group heads must keep the delete button')
+  // Single-chain: one generate button in the only chain head; no group delete control.
+  const generateUses = (client.match(/renderGenerateBtn\((gi|chainIndex)\)/g) ?? []).length
+  assert.equal(generateUses, 1, 'single chain head must offer the generate button')
+  assert.doesNotMatch(chains, /deleteGroup|renderGroupDelete/,
+    'single-chain editor must not expose group deletion')
   assert.match(chains, /t\('chains\.generateAll'\)/, 'the button is labelled through i18n')
   assert.match(chains, /canGenerate \? 'pointer' : 'default'/, 'the button style follows availability')
   assert.match(chains, /disabled: !canGenerate/, 'an unavailable data source disables the button')
@@ -229,7 +229,7 @@ test('CE-5: bulk add / bulk delete exist and delete keeps the two-step confirm',
   assert.match(chains, /disabled: selectedCount === 0/, 'an empty selection cannot be deleted')
   // A structural change clears the selection so stale indices never delete the wrong row.
   assert.match(chains, /const clearSelection = \(\) => setSelected\(\{\}\)/)
-  for (const handler of ['moveHop', 'dropHop', 'deleteGroup', 'deleteHop', 'generateHops']) {
+  for (const handler of ['moveHop', 'dropHop', 'deleteHop', 'generateHops']) {
     const at = chains.indexOf('const ' + handler + ' = ')
     assert.notEqual(at, -1, handler + ' must exist')
     const body = chains.slice(at, at + 700)
@@ -281,7 +281,7 @@ test('CE-7: all new chains.* keys exist in the seven inline dictionaries', () =>
     'chains.searchPlaceholder', 'chains.dragHint', 'chains.moveUp', 'chains.moveDown',
     'chains.selectHop', 'chains.selectClear', 'chains.deleteSelected',
     'chains.confirmDeleteSelected', 'chains.batchAdd', 'chains.batchSelectAll',
-    'chains.batchClear', 'chains.batchAddConfirm', 'chains.batchEmpty',
+    'chains.batchClear', 'chains.batchAddConfirm', 'chains.batchEmpty', 'chains.biasHint',
   ]
   for (const loc of LOCALES) {
     assert.ok(dictionaries[loc], loc + ' dictionary must exist')
@@ -305,33 +305,29 @@ test('CE-7: all new chains.* keys exist in the seven inline dictionaries', () =>
       assert.deepEqual(got, want, loc + '.' + key + ' placeholders must match en')
     }
   }
-  // chains.* must NOT be pushed into locale/*.json (they own the inline block).
+  // The single-chain bias hint is mirrored in locale/*.json as well as inline.
   for (const loc of LOCALES) {
     const json = JSON.parse(readFileSync(join(PKG, 'locale', loc + '.json'), 'utf8'))
-    const flat = []
-    const walk = (node, prefix) => {
-      for (const [k, v] of Object.entries(node || {})) {
-        const path = prefix ? prefix + '.' + k : k
-        if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, path)
-        else flat.push(path)
-      }
-    }
-    walk(json, '')
-    assert.deepEqual(flat.filter(k => k.startsWith('chains.')), [],
-      loc + '.json must not own chains.* keys')
+    assert.equal(json?.chains?.biasHint, dictionaries[loc]['chains.biasHint'],
+      loc + '.json chains.biasHint must mirror the inline dictionary')
   }
 })
 
-test('CE-8: validation and the tier dropdown contract are not degraded', () => {
+test('CE-8: single-chain validation, save shape and legacy merge are locked', () => {
   // Empty provider / model / whole hop still block the save.
-  assert.match(chains, /const badHop = g\.hops\.findIndex\(h => !str\(h\.provider\) \|\| !str\(h\.model\)\)/)
-  assert.match(chains, /'chains\.errNoHop'/, 'a hop-less group still blocks')
+  assert.match(chains, /const badHop = chain\.hops\.findIndex\(h => !str\(h\.provider\) \|\| !str\(h\.model\)\)/)
+  assert.match(chains, /'chains\.errNoHop'/, 'a hop-less chain still blocks')
   assert.match(chains, /'chains\.errEmptyHop'/, 'an incomplete hop still blocks')
   assert.match(chains, /if \(bad > 0\) \{[\s\S]{0,220}?setMsg\(\{ ok: false, msg: fmt\(t, 'chains\.errBlocked'/,
     'validation failures stop the save and report red text')
-  // The outer key stays a virtual tier id, in both group heads (P1-2 contract).
-  assert.match(client, /const chainKeyOpts = CHAIN_KEY_IDS\.map\(id => \(\{ v: id, l: t\('virtualModel\.' \+ id\) \}\)\)/)
-  assert.equal((client.match(/select\(chainKeyOpts, g\.model/g) ?? []).length, 2,
-    'both group heads must still render the tier dropdown inline')
-  assert.match(client, /model: 'smart', hops: \[/, 'a new group still defaults to the smart tier')
+  // Exactly one fixed smart chain: no tier selector, no add-group button.
+  assert.doesNotMatch(chains, /chainKeyOpts/, 'tier dropdown must be gone')
+  assert.doesNotMatch(chains, /select\([^\n]*g\.model/, 'chain key must not be editable')
+  assert.doesNotMatch(chains, /t\('action\.addChain'\)/, 'group add button must be gone')
+  assert.match(chains, /h\('span', \{ style: S\.badge \}, t\('virtualModel\.smart'\)\)/, 'smart chain is fixed')
+  assert.match(chains, /const out = \{ smart: chain\.hops\.map/, 'save writes only chains.smart')
+  assert.match(chains, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
+  assert.match(chains, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
+    'legacy tiers are merged smart-first')
+  assert.match(chains, /hops\.some\(existing => sameHop\(existing, normalized\)\)/, 'duplicate hops are skipped')
 })

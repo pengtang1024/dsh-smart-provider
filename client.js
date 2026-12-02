@@ -1457,8 +1457,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const [selected, setSelected] = useState({})
       // 拖拽源 {gi,hi}；掉落在同组内才重排，跨组直接忽略。
       const [drag, setDrag] = useState(null)
-      const selKey = (gi, hi) => `${gi}:${hi}`
-      // 批量添加区：按组折叠 + 搜索词 + 勾选集合（同样不进 groups/dirty）。
+      const selKey = hi => `${hi}`
+      // 批量添加区：折叠 + 搜索词 + 勾选集合（同样不进 groups/dirty）。
       const [batchOpen, setBatchOpen] = useState({})
       const [batchQuery, setBatchQuery] = useState({})
       const [batchPick, setBatchPick] = useState({})
@@ -1468,17 +1468,23 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         const pick = obj(batchPick[gi])
         return batchCandidates(gi).filter(o => pick[o.v] === true)
       }
-      // Outer chain key = virtual tier id, NEVER a real model id.
-      const chainKeyOpts = CHAIN_KEY_IDS.map(id => ({ v: id, l: t('virtualModel.' + id) }))
-      // SPEC §5: host migrates a persisted `chains.auto` to `chains.smart` on
-      // read. Normalize here too so an older snapshot cannot resurrect the
-      // retired default key on the next save.
+      // One chain, one persisted key: the directory exposes only `smart`.
+      // Host still compat-reads legacy tiers, so fold them into this single
+      // editor on load; the next save writes only `chains.smart`.
+      const LEGACY_CHAIN_KEYS = ['balanced', 'cost', 'speed', 'auto']
+      const sameHop = (a, b) => a.provider === b.provider && a.model === b.model
       const normalizeChainKeys = src => {
-        const out = {}
-        for (const [key, hops] of Object.entries(obj(src))) {
-          out[key === 'auto' ? 'smart' : key] = hops
+        const source = obj(src)
+        const hops = []
+        const addHops = key => {
+          for (const hop of arr(source[key])) {
+            const normalized = { provider: str(hop?.provider), model: str(hop?.model) }
+            if (!hops.some(existing => sameHop(existing, normalized))) hops.push(normalized)
+          }
         }
-        return out
+        addHops('smart')
+        for (const key of LEGACY_CHAIN_KEYS) addHops(key)
+        return hops.length ? { smart: hops } : {}
       }
       const configured = normalizeChainKeys(config?.chains)
       const usingDefault = Object.keys(configured).length === 0
@@ -1490,6 +1496,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }))
       const [groups, setGroups] = useState(() => normalize(initial))
       useEffect(() => { setGroups(normalize(Object.keys(configured).length ? configured : STATIC_DEFAULT_CHAINS)) }, [config?.chains])
+      const chain = groups[0] || { model: 'smart', hops: [] }
+      const chainIndex = 0
       // 提示状态是显式 {ok,msg}：早先用正则 /error|失败/i 猜颜色，英文失败
       // 文案（Save failed）匹配不到就显示成绿色"成功"。
       const [msg, setMsg] = useState(null)
@@ -1525,7 +1533,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         clearSelection()
         update(gi, g => ({ ...g, hops: reorderHops(g.hops, from, to) }))
       }
-      const deleteGroup = gi => { clearSelection(); setGroups(p => p.filter((_, i) => i !== gi)) }
       const deleteHop = (gi, hi) => {
         clearSelection()
         update(gi, g => ({ ...g, hops: g.hops.filter((_, i) => i !== hi) }))
@@ -1552,12 +1559,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // 用户的输入静默消失。现在逐行报出原因并阻止保存。
       const validate = () => {
         const problems = {}
-        groups.forEach((g, gi) => {
-          const badHop = g.hops.findIndex(h => !str(h.provider) || !str(h.model))
-          if (!str(g.model)) problems[gi] = fmt(t, 'chains.errNoModel', { n: gi + 1 })
-          else if (!g.hops.length) problems[gi] = fmt(t, 'chains.errNoHop', { n: gi + 1 })
-          else if (badHop >= 0) problems[gi] = fmt(t, 'chains.errEmptyHop', { n: gi + 1, step: badHop + 1 })
-        })
+        const badHop = chain.hops.findIndex(h => !str(h.provider) || !str(h.model))
+        if (!str(chain.model)) problems[0] = t('chains.errNoModel')
+        else if (!chain.hops.length) problems[0] = t('chains.errNoHop')
+        else if (badHop >= 0) problems[0] = fmt(t, 'chains.errEmptyHop', { step: badHop + 1 })
         return problems
       }
       const save = async () => {
@@ -1568,8 +1573,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           setMsg({ ok: false, msg: fmt(t, 'chains.errBlocked', { n: bad }) })
           return
         }
-        const out = {}
-        for (const g of groups) out[g.model] = g.hops.map(h => ({ provider: h.provider, model: h.model }))
+        const out = { smart: chain.hops.map(h => ({ provider: h.provider, model: h.model })) }
         const r = await mutate([{ op: 'set', path: ['chains'], value: out }], revision)
         const ok = r?.ok === true
         // 用户文案短而明确；form/state 这类内部串进折叠诊断（item 5）。
@@ -1585,8 +1589,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
         if (ok) setGroups([])
       }
-      // 组头（模型档下拉 + 一键生成 + 删除）刻意内联在两处渲染点：P1-2 守卫
-      // 断言档位下拉恰好出现 2 次，把它抽成组件会让计数变成 1。
+      // 链头：固定 smart 键 + 一键生成 + 恢复默认；偏差偏置复用现有排名策略控件。
       // 一键按「模型定位」全部模型生成备用顺序：两段确认后仍只是草稿态。
       const renderGenerateBtn = gi => h('button', {
         type: 'button',
@@ -1599,13 +1602,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
         onClick: () => { setConfirmKey(null); generateHops(gi) },
       }, t('chains.generateConfirm'))
-      const renderGroupDelete = gi => (confirmKey === `g${gi}`
-        ? h('button', {
-          type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-          onClick: () => { setConfirmKey(null); deleteGroup(gi) },
-        }, t('action.confirmDelete'))
-        : h('button', { type: 'button', style: S.btn, onClick: () => arm('g' + gi) }, t('action.delete')))
-
       // 批量添加区：可折叠，候选按搜索词过滤；勾选的模型一次加入多个 hop。
       const renderBatch = gi => {
         const picked = pickedOf(gi)
@@ -1753,51 +1749,21 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ),
         // 清空提示与空态合并成一行短句；折叠只改 DOM，不碰 groups/dirty/stableSig。
         h('div', { style: { ...S.muted, fontSize: 11 } }, usingDefault ? t('chains.hintShort') : t('chains.clearHint')),
+        h('div', { style: { ...S.muted, fontSize: 11 } }, t('chains.biasHint')),
         // 一键生成的数据源说明：读不到 modelPositions 时明说并禁用，绝不造顺序。
         canGenerate
           ? h('div', { style: { ...S.muted, fontSize: 11 } }, fmt(t, 'chains.generateHint', { n: allModelHops.length }))
           : h('div', { style: { ...S.muted, fontSize: 11 } },
             posRows.status === 'loading' ? t('chains.generateLoading') : t('chains.generateDisabled')),
         msg && msg.detail ? h(DiagDetails, { t, lines: [`save: ${msg.detail}`], failed: true }) : null,
-        // 默认只展开第一组，其余收进「其他链路（N）」；groups 状态与顺序完全不变。
-        ...groups.slice(0, 1).map((g, gi) => h('div', { key: gi, style: S.card },
+        h('div', { style: S.card },
           h('div', { style: S.row },
             h('span', { style: S.label }, t('chains.modelLabel')),
-            select(chainKeyOpts, g.model,
-              v => update(gi, x => ({ ...x, model: v })), t('chains.modelLabel')),
-            confirmKey === `gen${gi}` ? renderGenerateConfirm(gi) : renderGenerateBtn(gi),
-            renderGroupDelete(gi),
+            h('span', { style: S.badge }, t('virtualModel.smart')),
+            confirmKey === `gen${chainIndex}` ? renderGenerateConfirm(chainIndex) : renderGenerateBtn(chainIndex),
           ),
-          renderHops(gi, g),
-          rowErrors[gi] ? h('div', { style: S.err }, rowErrors[gi]) : null,
-        )),
-        groups.length > 1
-          ? h('details', { style: S.card },
-            h('summary', { style: { cursor: 'pointer', fontWeight: 500 } },
-              fmt(t, 'chains.otherGroups', { n: groups.length - 1 })),
-            h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
-              groups.slice(1).map((g, offset) => {
-                const gi = offset + 1
-                return h('div', { key: gi, style: { borderBottom: '1px solid var(--dsw-alias-border-l2)', paddingBottom: 8 } },
-                  h('div', { style: S.row },
-                    h('span', { style: S.label }, t('chains.modelLabel')),
-                    select(chainKeyOpts, g.model,
-                      v => update(gi, x => ({ ...x, model: v })), t('chains.modelLabel')),
-                    confirmKey === `gen${gi}` ? renderGenerateConfirm(gi) : renderGenerateBtn(gi),
-                    renderGroupDelete(gi),
-                  ),
-                  renderHops(gi, g),
-                  rowErrors[gi] ? h('div', { style: S.err }, rowErrors[gi]) : null,
-                )
-              }),
-            ),
-          )
-          : null,
-        h('div', { style: S.row },
-          h('button', {
-            type: 'button', style: S.btn,
-            onClick: () => setGroups(p => [...p, { model: 'smart', hops: [{ provider: provOpts[0]?.v, model: modelOpts[0]?.v }] }]),
-          }, t('action.addChain')),
+          renderHops(chainIndex, chain),
+          rowErrors[chainIndex] ? h('div', { style: S.err }, rowErrors[chainIndex]) : null,
         ),
       )
     }
@@ -3340,7 +3306,20 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (document.hidden) {
             if (timer) { clearTimeout(timer); timer = null }
             if (controller) { controller.abort(); controller = null }
-          } else if (!timer) schedule()
+          } else if (!timer) {
+            // Tab became visible again: refresh immediately instead of waiting a
+            // full interval, then resume the regular cadence. Guard against
+            // double timers by only scheduling when no timer is pending and this
+            // restore is still the latest visibility-triggered refresh.
+            controller?.abort()
+            const myController = new AbortController()
+            controller = myController
+            void (async () => {
+              await refreshRef.current(myController.signal)
+              if (alive && controller === myController && !timer
+                && !(typeof document !== 'undefined' && document.hidden)) schedule()
+            })()
+          }
         }
         schedule()
         if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
@@ -3995,6 +3974,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'defaultEffort.title': '虚拟模型思考强度', 'defaultEffort.label': '默认强度',
       'defaultEffort.help': 'auto=按所选虚拟模型与任务内容动态决定；手动档（关闭/低/中/高/极高）覆盖自动判断。',
       'chains.cardTitle': '链路（模型的备用顺序）',
+      'chains.biasHint': '省钱/速度等偏置由上方「账号池 + 择优」里的排名策略控制，这里只排备用顺序。',
       'chains.plainTitle': '模型的备用顺序',
       'chains.plainExplain': '智能路由会按下面的顺序尝试：从上到下，不行就自动换下一个。这些都是你已经在 DSH 里配置好的模型，不用另外设置。',
       'accounts.cardTitle': '账号池 + 择优',
@@ -4259,6 +4239,7 @@ const en = {
       'defaultEffort.title': 'Virtual model reasoning effort', 'defaultEffort.label': 'Default effort',
       'defaultEffort.help': 'Auto = decided dynamically from the selected virtual model and task content; a manual level overrides it.',
       'chains.cardTitle': 'Chains (model fallback order)',
+      'chains.biasHint': 'Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order.',
       'chains.plainTitle': 'Model fallback order',
       'chains.plainExplain': 'Smart routing tries these in order: top to bottom, switching automatically if one fails. These are models you already configured in DSH — nothing extra to set.',
       'accounts.cardTitle': 'Accounts + ranking',
@@ -4422,9 +4403,9 @@ const de = {
       'status.yes': 'Ja',
       'status.no': 'Nein',
       'advanced.title': '⚙ Detaileinstellungen (hier feinjustieren – alles Dropdowns und Schaltflächen, kein Code)',
-      'action.delete': 'Entfernen',
-      'action.addHop': '+ Fallback hinzufügen',
       'action.addChain': '+ Modellgruppe hinzufügen',
+'action.delete': 'Entfernen',
+      'action.addHop': '+ Fallback hinzufügen',
       'action.addAccount': '+ Konto hinzufügen',
       'chains.modelLabel': 'Dieses Modell:',
       'field.accountName': 'Name:',
@@ -4561,6 +4542,7 @@ const de = {
       'defaultEffort.title': 'Denkaufwand des virtuellen Modells', 'defaultEffort.label': 'Standardaufwand',
       'defaultEffort.help': 'Automatisch = dynamische Entscheidung anhand des gewaehlten virtuellen Modells und des Aufgabeninhalts; eine manuelle Stufe ueberschreibt die automatische Entscheidung.',
       'chains.cardTitle': 'Ketten (Reihenfolge der Modell-Fallbacks)',
+      'chains.biasHint': 'Kosten-/Geschwindigkeits-Präferenz wird über die Ranking-Strategie in „Kontopool + Auswahl“ oben gesteuert; hier wird nur die Fallback-Reihenfolge festgelegt.',
       'chains.plainTitle': 'Reihenfolge der Modell-Fallbacks',
       'chains.plainExplain': 'Smart-Routing probt diese Modelle in der Reihenfolge von oben nach unten und wechselt bei Ausfall automatisch. Es handelt sich um Modelle, die Sie bereits in DSH konfiguriert haben – nichts weiter einzustellen.',
       'accounts.cardTitle': 'Kontopool + Rangfolge',
@@ -4771,11 +4753,11 @@ const es = {
       'status.yes': 'Sí',
       'status.no': 'No',
       'advanced.title': '⚙ Ajustes detallados (ajusta aquí: todo son menús y botones, sin código)',
-      'action.delete': 'Eliminar',
-      'action.addHop': '+ Añadir alternativa',
+'action.delete': 'Eliminar',
       'action.addChain': '+ Añadir grupo de modelos',
+      'action.addHop': '+ Añadir alternativa',
       'action.addAccount': '+ Añadir cuenta',
-      'chains.modelLabel': 'Este modelo:',
+'chains.modelLabel': 'Este modelo:',
       'field.accountName': 'Nombre:',
       'field.accountNamePh': 'Ponle un nombre, p. ej. Principal',
       'field.provider': 'Proveedor:',
@@ -4910,6 +4892,7 @@ const es = {
       'defaultEffort.title': 'Nivel de razonamiento del modelo virtual', 'defaultEffort.label': 'Nivel predeterminado',
       'defaultEffort.help': 'Automático = se decide dinámicamente según el modelo virtual elegido y el contenido de la tarea; un nivel manual sustituye la decisión automática.',
       'chains.cardTitle': 'Cadenas (orden de respaldo de modelos)',
+      'chains.biasHint': 'El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo.',
       'chains.plainTitle': 'Orden de respaldo de modelos',
       'chains.plainExplain': 'El enrutamiento inteligente prueba estos modelos de arriba abajo y cambia automáticamente si uno falla. Son modelos que ya configuraste en DSH: no hay nada más que ajustar.',
       'accounts.cardTitle': 'Grupo de cuentas + orden',
@@ -5221,6 +5204,7 @@ const es = {
       'defaultEffort.title': 'Niveau de raisonnement du modèle virtuel', 'defaultEffort.label': 'Niveau par défaut',
       'defaultEffort.help': 'Automatique = décidé dynamiquement selon le modèle virtuel choisi et le contenu de la tâche ; un niveau manuel remplace la décision automatique.',
       'chains.cardTitle': 'Chaînes (ordre de repli des modèles)',
+      'chains.biasHint': 'Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli.',
       'chains.plainTitle': 'Ordre de repli des modèles',
       'chains.plainExplain': 'Le routage intelligent essaie ces modèles de haut en bas et bascule automatiquement en cas d’échec. Ce sont des modèles déjà configurés dans DSH — rien de plus à régler.',
       'accounts.cardTitle': 'Comptes et classement',
@@ -5379,7 +5363,8 @@ const es = {
       'tab.switchAnyway': 'Trocar (descartar alterações)',
       'tab.stayHere': 'Permanecer nesta página', 'status.yes': 'Sim', 'status.no': 'Não',
       'advanced.title': '⚙ Configurações avançadas (ajuste aqui — apenas listas suspensas e botões, sem código)',
-      'action.delete': 'Remover', 'action.addHop': '+ Adicionar alternativa', 'action.addChain': '+ Adicionar grupo de modelos', 'action.addAccount': '+ Adicionar conta',
+      'action.delete': 'Remover', 'action.addHop': '+ Adicionar alternativa', 'action.addAccount': '+ Adicionar conta',
+      'action.addChain': '+ Adicionar grupo de modelos',
       'chains.modelLabel': 'Este modelo:',
       'field.accountName': 'Nome:', 'field.accountNamePh': 'Dê um nome, p. ex. Conta principal',
       'field.provider': 'Provedor:', 'field.credential': 'Qual chave usar:',
@@ -5485,6 +5470,7 @@ const es = {
       'defaultEffort.title': 'Nível de raciocínio do modelo virtual', 'defaultEffort.label': 'Nível padrão',
       'defaultEffort.help': 'Automático = decidido dinamicamente pelo modelo virtual escolhido e pelo conteúdo da tarefa; um nível manual substitui a decisão automática.',
       'chains.cardTitle': 'Cadeias (ordem de alternância dos modelos)',
+      'chains.biasHint': 'A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância.',
       'chains.plainTitle': 'Ordem de alternância dos modelos',
       'chains.plainExplain': 'O roteamento inteligente tenta estes modelos de cima para baixo e troca automaticamente se um falhar. São modelos que você já configurou no DSH — nada mais a ajustar.',
       'accounts.cardTitle': 'Contas e classificação',
@@ -5648,9 +5634,9 @@ const ru = {
       'status.yes': 'Да',
       'status.no': 'Нет',
       'advanced.title': '⚙ Подробные настройки (настраивайте здесь — только списки и кнопки, без кода)',
-      'action.delete': 'Удалить',
-      'action.addHop': '+ Добавить резерв',
       'action.addChain': '+ Добавить группу моделей',
+'action.delete': 'Удалить',
+      'action.addHop': '+ Добавить резерв',
       'action.addAccount': '+ Добавить аккаунт',
       'chains.modelLabel': 'Эта модель:',
       'field.accountName': 'Название:',
@@ -5787,6 +5773,7 @@ const ru = {
       'defaultEffort.title': 'Уровень рассуждений виртуальной модели', 'defaultEffort.label': 'Уровень по умолчанию',
       'defaultEffort.help': 'Авто = определяется динамически по выбранной виртуальной модели и содержимому задачи; ручной уровень переопределяет автоматический выбор.',
       'chains.cardTitle': 'Цепочки (порядок резервирования моделей)',
+      'chains.biasHint': 'Смещение по стоимости/скорости задаётся стратегией ранжирования в разделе «Пул аккаунтов + выбор» выше; здесь указывается только порядок резервирования.',
       'chains.plainTitle': 'Порядок резервирования моделей',
       'chains.plainExplain': 'Умная маршрутизация пробует их по порядку: сверху вниз, автоматически переключаясь при отказе. Это модели, уже настроенные вами в DSH — ничего дополнительно настраивать не нужно.',
       'accounts.cardTitle': 'Аккаунты и ранжирование',

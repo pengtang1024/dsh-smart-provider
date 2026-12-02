@@ -363,26 +363,25 @@ test('P1-2: chain outer keys are Host-valid virtual tiers, never real model ids'
   const hostKeys = [...hostMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1])
   assert.deepEqual(hostKeys.slice().sort(), ['balanced', 'cost', 'smart', 'speed'])
 
-  const idsMatch = client.match(/CHAIN_KEY_IDS = \[([^\]]+)\]/)
-  assert.ok(idsMatch, 'client must declare the virtual chain-key ids')
-  const clientKeys = [...idsMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1])
-  assert.deepEqual(clientKeys.slice().sort(), hostKeys.slice().sort(),
-    'client chain keys must be exactly the Host VALID_CHAIN_KEYS')
-
+  const chainsSrcTab = region('function ChainsTab(')
   const staticChains = region('const STATIC_DEFAULT_CHAINS = {')
   const staticKeys = [...staticChains.matchAll(/^\s{6}'?([A-Za-z*-]+)'?:\s*\[/gm)].map(m => m[1])
-  assert.ok(staticKeys.length > 0, 'the placeholder default chains must have at least one key')
-  for (const key of staticKeys) {
-    assert.ok(hostKeys.includes(key),
-      `default chain key "${key}" is not Host-valid and would be dropped silently`)
-  }
+  assert.deepEqual(staticKeys, ['smart'],
+    'the default chain set must contain only the smart chain')
 
-  // The key dropdown offers the four tiers (not model ids), in both group rows.
-  assert.match(client, /const chainKeyOpts = CHAIN_KEY_IDS\.map\(id => \(\{ v: id, l: t\('virtualModel\.' \+ id\) \}\)\)/)
-  assert.equal((client.match(/select\(chainKeyOpts, g\.model/g) ?? []).length, 2,
-    'both the first and the collapsed group rows must use the tier dropdown')
-  assert.match(client, /model: 'smart', hops: /,
-    'a newly added group defaults to the smart tier')
+  // Single-chain editor: no tier dropdown, no add-group control, smart fixed.
+  assert.doesNotMatch(chainsSrcTab, /chainKeyOpts/, 'tier dropdown must be gone')
+  assert.doesNotMatch(chainsSrcTab, /select\([^\n]*g\.model/, 'chain key must not be editable')
+  assert.doesNotMatch(chainsSrcTab, /t\('action\.addChain'\)/, 'group add button must be gone')
+  assert.match(chainsSrcTab, /h\('span', \{ style: S\.badge \}, t\('virtualModel\.smart'\)\)/,
+    'the only chain head must be the fixed smart tier')
+  assert.match(chainsSrcTab, /const out = \{ smart: chain\.hops\.map/,
+    'save must write exactly { chains: { smart: hops } }')
+  assert.match(chainsSrcTab, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
+  assert.match(chainsSrcTab, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
+    'legacy tiers merge smart-first')
+  assert.match(chainsSrcTab, /hops\.some\(existing => sameHop\(existing, normalized\)\)/,
+    'duplicate legacy hops are skipped')
   assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/,
     'an unconfigured Overview must say auto-discovery, not a bogus chain count')
 })
@@ -534,6 +533,22 @@ test('P2-7: cost pill has an explicit unavailable state and refresh feedback', (
   for (const key of ['costPill.noChannel', 'costPill.refreshed', 'costPill.refreshing']) {
     for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
   }
+})
+
+test('P2-8: visibility restore refreshes immediately before resuming the interval', () => {
+  const pillStart = client.indexOf('function CostPill(')
+  const pill = client.slice(pillStart, client.indexOf('function SmartSettingsSection('))
+  const visStart = pill.indexOf('const onVis = () => {')
+  assert.notEqual(visStart, -1, 'CostPill must handle visibility changes')
+  const vis = pill.slice(visStart, pill.indexOf('schedule()', visStart + 800) + 20)
+  assert.match(vis, /document\.hidden[\s\S]{0,120}?clearTimeout\(timer\)[\s\S]{0,120}?controller\.abort\(\)/,
+    'hidden tab pauses the interval and aborts in-flight refresh')
+  assert.match(vis, /else if \(!timer\) \{[\s\S]{0,500}?refreshRef\.current\(myController\.signal\)[\s\S]{0,300}?schedule\(\)/,
+    'visible restore must refresh immediately, then reschedule the next interval')
+  assert.doesNotMatch(vis, /else if \(!timer\) schedule\(\)/,
+    'visible restore must not wait a full interval before refreshing')
+  assert.match(vis, /controller === myController && !timer/,
+    'a stale visibility refresh must not schedule a duplicate timer')
 })
 
 test('P2-9/P2-6: injected() probes once and the dead constants are gone', () => {

@@ -52,5 +52,8 @@
     "medium": "Médio",
     "high": "Alto",
     "max": "Máximo"
+  },
+  "chains": {
+    "biasHint": "A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância."
   }
 }

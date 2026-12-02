@@ -52,5 +52,8 @@
     "medium": "Medio",
     "high": "Alto",
     "max": "Máximo"
+  },
+  "chains": {
+    "biasHint": "El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo."
   }
 }
