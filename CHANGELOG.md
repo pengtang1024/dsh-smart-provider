@@ -2,6 +2,12 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## Unreleased（文档同步）
+
+### 新增
+
+- **文档统一为单一 smart 模型与偏向语义**：README、规格契约与多语言 DETAIL 文档同步现行口径——虚拟目录只暴露一个 `smart` 模型；均衡、省钱、效率等旧名称是 `ranking.strategy` 偏向而非模型；`chains` 只编辑/保存 `smart` 键，旧四键配置仍向后兼容可读。设置/健康面板文案明确区分加载中、正常、错误三种状态，缺失值使用「—」，不把空值、零值与读取失败混为一谈。
+
 ## 2.26.2
 
 bugfix 版本（2.26.1 → 2.26.2，2026-12-03）：修复 Smart Gateway 在模型选择器里加载失败、无法选模型的问题。
@@ -610,7 +616,7 @@ bugfix 版本（2.26.0 → 2.26.1，2026-12-02）：修复 account-layer 失败�
 
 ### 新增
 
-- **虚拟模型链差异化并按账本 token 配比择优**：4 个虚拟模型面向不同目标给出差异化路由链，账本样本充足时按真实 token 配比估算成本，让智能路由在成本与质量间的取舍更贴近实际用量。
+- **虚拟模型链差异化并按账本 token 配比择优（历史版本说明）**：当时按均衡、省钱、效率、智能四类目标给出差异化路由链，账本样本充足时按真实 token 配比估算成本。当前目录与链路已收敛为单一 `smart`，旧四类名称只作为偏向/兼容标识保留。
 - **可靠性和时长长尾证据进选路评分**：选路评分纳入账号可靠性与耗时长尾证据，减少偶发抖动或长期偏慢的路由被选中，提升请求稳定性。
 - **账本真实零成本样本升级为实测免费信号**：免费路由判定不再依赖推测，只有带已知价格且非估算的真实零成本样本或明确免费的账单来源才计入免费证据，样本充足后升级为实测免费信号；付费硬证据仍优先，避免误把付费路由当免费推荐，设置页与宿主展示保持同步。
 
@@ -683,7 +689,7 @@ bugfix 版本（2.26.0 → 2.26.1，2026-12-02）：修复 account-layer 失败�
 
 ### 新增
 
-- **智能虚拟模型排在模型列表首位**：模型选择器按 `smart → balanced → cost → speed` 顺序展示，用户打开选择器第一项即为默认智能虚拟模型；`MODEL_TIERS` 契约不变，不影响既有配置与内部解析。
+- **智能虚拟模型排在模型列表首位（历史版本说明）**：当时模型选择器依次展示智能、均衡、省钱、效率，智能项居首；现行目录只列 `smart`，其余旧标识不再作为模型展示。
 
 ### 修复
 
@@ -745,7 +751,7 @@ bugfix 版本（2.26.0 → 2.26.1，2026-12-02）：修复 account-layer 失败�
 
 ### 变更
 
-- **虚拟模型 / 思考强度规格反转（2026-11-27，以 `SPEC-2026-11-27-smart-provider.md` 为唯一契约）**：旧设计稿「3 模型档 × 3 强度 = 9 组合 id / 否决第 4 档与 auto 强度 / 中文只放自由文本不进 locale」的定稿结论被取代。新契约：虚拟模型 **4 个**（均衡 `balanced` / 省钱 `cost` / 效率 `speed` / 智能 `smart`，**默认智能**）；思考强度 **6 档**（`auto` 默认 + 关闭 `off` / 低 `low` / 中 `medium` / 高 `high` / 极高 `max`），`medium` 中文改为「中」，「均衡」只指 `balanced` 模型，消除撞名。host 目录**只列 4 个单段模型**，强度改由新增设置项 `defaultEffort` 独立选择，`<model>/<effort>` 的 24 组合 id（如 `smart/auto`）**仅作内部解析与历史兼容**、不再是 catalog 条目；`auto` 是按虚拟模型 + 任务内容**动态决定偏向**、非硬绑定映射，`classifyTask` 的智能判断保留，用户手动选档时完全覆盖 auto；4 模型名与 6 强度名全部走 i18n（`virtualModel.*` / `virtualEffort.*`，zh / en / de / es / fr / pt / ru 七语），缺键回退 en、仍缺回退原始 id，不再回退中文自由文本。旧默认模型 `auto` 别名迁移到 `smart`，历史组合 id 后缀继续解析，`chains.auto` 需迁移为 `chains.smart`。同步纠正「已设为默认模型」的过期声明：**插件内默认智能**，**宿主会话默认已落盘为智能虚拟模型**：`agent-default-model` 现为 `provider: smart` / `model: smart`（单段 catalog id），强度由 `defaultEffort` 决定、默认 `auto`，`smart/auto` 只是内部组合 id、不是 profile 里填的值。README / CHANGELOG / marketplace 中英描述同步新口径。
+- **虚拟模型 / 思考强度规格反转（2026-11-27，历史版本说明）**：旧设计稿「3 模型档 × 3 强度 = 9 组合 id / 否决第 4 模型档与 auto 强度 / 中文只放自由文本不进 locale」的定稿结论曾被规格反转取代；当前产品口径见 `SPEC-2026-11-27-smart-provider.md` §0：虚拟目录只列单一 `smart` 模型（provider `smart`），旧四类目标退为 `ranking.strategy` 偏向，链路只编辑/保存 `chains.smart`。思考强度保留 `auto` 默认 + 关闭 `off` / 低 `low` / 中 `medium` / 高 `high` / 极高 `max` 六档，`defaultEffort` 独立选择、不进模型目录，历史 `<model>/<effort>` 组合 id 仅供内部解析与兼容。强度名走 `virtualEffort.*` 七语 i18n（zh/en/de/es/fr/pt/ru），模型名走 `virtualModel.smart`；旧 `virtualModel` 别名键仅兼容保留。宿主会话默认 `provider: smart` / `model: smart`，`smart/auto` 不是 profile 值。
 
 ---
 

@@ -1,6 +1,8 @@
 # dsh-smart-provider（DSH 智能模型路由）
 
-`smart` 是一个 DSH 元提供商：它本身不调用任何大模型 API，而是在你**已配置的供应商路由**之间按序故障转移，并提供离线成本统计。它是**通用智能路由**，不是某一个账号的「省钱脚本」——四个目标是省钱 / 高性能 / 高能力 / 复合（智能），由每个用户按自己的需要选；**代码默认是中立的**（均衡权重 .25，不偏向任何单一目标），「省钱优先」是用户自己的 config 值（`cost-first` 策略），不是出厂默认。
+`smart` 是一个 DSH 元提供商：它本身不调用任何大模型 API，而是在你**已配置的供应商路由**之间按序故障转移，并提供离线成本统计。它是**通用智能路由**，不是某一个账号的「省钱脚本」。虚拟目录只暴露一个智能模型 `smart`。
+
+旧别名（`balanced`、`cost`、`speed`）是智能路线下的偏向，不作为独立目录条目。偏向入口是现有 `ranking.strategy`：`cost-first` 用真实价格证据把免费 hop 置前，`speed-first` 按已测 TTFT 升序、未测量排后，其余保持中性池顺序。
 
 简体中文 → [docs/DETAIL.md](docs/DETAIL.md)
 English → [docs/DETAIL.en.md](docs/DETAIL.en.md)
@@ -42,7 +44,7 @@ Português → [docs/DETAIL.pt.md](docs/DETAIL.pt.md)
 
 ### 现行规范与历史过程文档
 
-- **唯一现行规范**：`SPEC-2026-11-27-smart-provider.md`（4 虚拟模型 + 6 强度 + i18n 硬约束的锁定契约；标题下标注「✅ 现行规范（CURRENT SPEC）」）。凡与下方历史过程稿冲突之处，以该 SPEC 为准。
+- **唯一现行规范**：`SPEC-2026-11-27-smart-provider.md`（标题下标注「✅ 现行契约（CURRENT SPEC）」；§0 为现行契约覆盖声明：虚拟目录只暴露 `smart` 一个模型，`balanced` / `cost` / `speed` 是偏向而非目录条目，链路为一条 `smart` 链）。凡与下方历史过程稿冲突之处，以该 SPEC 的 §0 为准。
 - **历史过程稿 / 只读调研，不代表现行口径**：上方早期设计简报（`meta-provider-设计方案.md` / `多账号池设计方案.md` / `方案盲点审查.md` / `可用性自动管理设计.md` / `账号池自动管理深化设计.md` / `落地规格.md`）、`.agents/plans/2026-11-27-*.md` 四份设计稿、`diagnosis.md`、`docs/规格反转前置对照报告.md`、`docs/设计简报-模型定位与探测分组.md`、`docs/两层智能路由设计.md`、`docs/模型能力数据通路调研报告.md`、`docs/现状调研报告-模型定位只读展示.md`、`docs/免费模型探测分组可行性调研报告.md`、`docs/样式问题调研报告-账号池表格.md`、`docs/根因分析-第二次打开设置页空白.md` 等。它们保留作为决策来龙去脉的只读记录；具体行为与默认值一律以现行 SPEC 和本文正文为准。
 
 **本项目开发环境实测状态（非所有用户的普适声明）：插件已安装并启用、插件状态 ACTIVE，宿主会话已落盘为智能虚拟模型；新安装用户请以自身 profile 为准。** 插件内默认虚拟模型为「智能」（`smart`），默认思考强度为 `auto`。历史上已落盘的宿主会话为智能虚拟模型：profile 的 `agent-default-model` 现为 `provider: smart` / `model: smart`（单段 catalog id）；思考强度由 `defaultEffort` 设置项决定，默认 `auto`；`smart/auto` 只是内部组合 id，不是 profile 里填的值。智能路由默认生效，省钱链路、配置页真读写、P1（资源自适应 / 中立默认 / 动态链）、P2（两层智能路由）、三层健康自动管理（默认开启）均已落地并独立验收。详见下文与 `docs/DETAIL.md`。
@@ -71,23 +73,24 @@ Português → [docs/DETAIL.pt.md](docs/DETAIL.pt.md)
 - **配置页真读写（2.2.0 起为三个 Tab：总览 / 路由设置 / 花费与健康）。** 设置页展示来自 pi-ai 的真实资源（当前约 49 provider / 58 model，数量随你的 DSH 实时注册表变化）、真实凭据名与账号健康，并可写回插件配置；「花费与健康」走 `@Remote` 真账通道（`lib/cost-stats.js` 读真实 `cost.jsonl` + `lib/remote.js` 暴露 `smartProvider.cost()` / `costDetail()`），明细带 ttft 与 tok/s 两列，不再依赖硬编码或空壳状态。保存按钮常驻卡片头、有「未保存」标记、切 Tab 会拦住未保存草稿；删除一律二次确认；加载 / 空 / 错三态分家，诊断信息收进默认折叠区。详见 §六末的设置页结构说明。
 - **P1（资源自适应）。** `chains` 动态生成（`discoverAutoChain()` 从实时注册表按 provider/model 名排序建中立 `smart` 链，不内置任何具体用户的模型 id）；内置默认链刻意为空 `DEFAULT_CHAINS={smart:[]}`，没配时使用用户当前真实拥有的路由；老配置（`chains` / `accounts` / `custom-routes.user.yaml`）原样保留、不覆盖；定价表缺失字段有降级回退（reasoning / cacheOutput 回退到 output，cacheRead / cacheWrite 回退到 input）；策略默认中立 `.25`（`balanced`）。
 - **三层健康自动管理默认开启。** 模型层（L1 `availability.js`）、账号层（L2 `account-health.js`）、拓扑层（L2a `provider-topology.js`）分开记账，注册表与设置页首屏共享同一对象引用。关键纠偏：参数不兼容/缺 header 的 4xx **不再连累模型健康**；冷却到期只变 `HALF_OPEN`，要一次真实请求成功才回到 `ACTIVE`（没有证据就没有恢复）；自带账号池的路由不会被再套一层。默认开启、可显式 opt-out，关闭后逐字节回 legacy。详见 §六。
-- **P2（两层智能路由）。** `lib/routing.js` 四个纯函数：`classifyTask`（请求分类）、`derivePosition`（模型位置标签）、`selectTiers`（层一候选层选择）、`resolveRoutingPolicy`（预设解析）。**默认启用、中立等权（`balanced`）；可显式关闭**：`ranking.routing.enabled=false` 时该代码路径逐字节等于现状（legacy），不选路、不加评分；默认开启时也不偏向省钱 / 速度，四因子等权 .25。支持的策略预设共 8 种：`balanced` / `cost-first` / `speed-first` / `reasoning-first` / `longctx-first` / `vision-first` / `legacy` / `custom`。
+- **P2（两层智能路由）。** `lib/routing.js` 四个纯函数：`classifyTask`（请求分类）、`derivePosition`（模型位置标签）、`selectTiers`（层一候选层选择）、`resolveRoutingPolicy`（预设解析）。**默认启用、中性排序**；`ranking.routing.enabled=false` 时走 legacy 路径。`ranking.strategy` 是偏向入口：`cost-first` 用真实价格证据把免费 hop 置前，`speed-first` 按已测 TTFT 升序、未测量排后，其余（`balanced` / `legacy` / `tier-first` / `custom` 等）保持中性池顺序。
 
-### 虚拟模型与思考强度（2026-11-27 规格反转 · 唯一契约）
+### 虚拟模型与思考强度（现行契约：单一 `smart` 模型 + 排名策略偏向）
 
-> 本节以 `SPEC-2026-11-27-smart-provider.md` 为唯一契约来源，取代旧设计稿「3 档 × 3 强度 = 9 组合 id / 否决第 4 档与 auto 强度 / 中文只放自由文本不进 locale」的定稿结论。
+> 本节以 `SPEC-2026-11-27-smart-provider.md` 与当前实现为唯一契约来源；2026-11-27 的「4 虚拟模型 + 6 强度」规格已被后续产品决策取代，旧设计稿/历史报告仅作追溯。
 
-| 维度 | 新契约 |
+| 维度 | 现行契约 |
 |---|---|
-| 虚拟模型 | **4 个**：均衡 `balanced` / 省钱 `cost` / 效率 `speed` / 智能 `smart`；**默认智能**（`DEFAULT_MODEL_TIER='smart'`） |
-| 思考强度 | **6 档**：`auto`（默认）+ 手动档 关闭 `off` / 低 `low` / 中 `medium` / 高 `high` / 极高 `max`；`medium` 中文是「中」，「均衡」只指 `balanced` 模型，不再撞名 |
-| 目录形态 | host 目录**只列 4 个单段模型**；强度通过 `defaultEffort` 设置项独立选择（枚举 `auto/off/low/medium/high/max`，默认 `auto`）。`<model>/<effort>` 的 24 个组合 id（如 `smart/auto`）**仅作内部解析与历史兼容**，不是 catalog 条目 |
-| `auto` 语义 | 根据所选虚拟模型给出**强度偏向（软权重）**，再叠加 `lib/routing.js::classifyTask()` 的任务内容信号动态裁决，并受链路真实支持的 effort 集合约束；**不是模型→固定强度的死映射**，任务信号可以推翻偏向。用户手动选任意手动档时**完全覆盖** auto 的偏向与任务信号 |
-| 名称本地化 | 模型名 / 强度名走 i18n：`virtualModel.balanced/cost/speed/smart` 与 `virtualEffort.auto/off/low/medium/high/max` 共 10 个键，zh / en / de / es / fr / pt / ru 七语；缺键回退 en，仍缺回退原始 id，**不再回退中文自由文本** |
-| 旧 id 迁移 | 旧默认模型 `auto` 经别名归一到 `smart`（`auto/off`、`auto/medium`、`auto/high` → `smart/*`）；历史组合 id 后缀可继续解析，`parsed.effort ?? config.defaultEffort` 兼顾旧会话与新配置；持久化 `chains.auto` 需迁移为 `chains.smart` |
-| 默认模型两层 | **插件内**：默认虚拟模型智能 + 默认强度 `auto`（走 `defaultEffort`）；**宿主会话**：已落盘为 `agent-default-model` 的 `provider: smart` / `model: smart`（单段 catalog id），强度走 `defaultEffort` 默认 `auto`；`smart/auto` 只是内部组合 id，不是 profile 里填的值 |
-
----
+| 虚拟模型 | **1 个**：智能 `smart`（provider `smart`，lib/tier-ids.js 中 `DEFAULT_MODEL_TIER='smart'`）。旧别名（`balanced`、`cost`、`speed`）是智能路线下的偏向，不作为独立 catalog 条目。 |
+| 思考强度 | **6 档**：`auto`（默认）+ 手动档 关闭 `off` / 低 `low` / 中 `medium` / 高 `high` / 极高 `max`；`medium` 中文是「中」。强度通过 `defaultEffort` 独立选择，不进入模型目录。 |
+| 目录形态 | host 目录**只列 1 个单段模型 `smart`**；`<model>/<effort>` 历史组合 id（如 `smart/auto`）仅作内部解析与向后兼容，不是目录条目。 |
+| 偏向入口 | 现有 `ranking.strategy`（`balanced` / `cost-first` / `speed-first` / `legacy` / `tier-first` / `custom`），不新增下拉控件：`cost-first` → 免费 hop 置前（真实价格证据，不按名字猜）；`speed-first` → 已测 TTFT 升序、未测量排后；其余 → 中性池顺序。 |
+| 链路 | **一条链**：`chains` 配置只编辑/保存 `smart` 键；旧 4 键配置仍向后兼容可读。 |
+| 自动发现 | `discoverAutoChain()` / `refreshDiscoveredChains()` 产出中性池，再按 `ranking.strategy` 偏向排序成单链。 |
+| `auto` 语义 | 按任务内容信号与已解析的偏向动态裁决强度，受链路真实支持的 effort 集合约束；**不是模型→固定强度的死映射**。用户手动选手动档时完全覆盖 auto 的偏向与任务信号。 |
+| 名称本地化 | 模型名走 `virtualModel.smart`；强度名走 `virtualEffort.auto/off/low/medium/high/max`。历史 `virtualModel.balanced/cost/speed` 键仅用于旧配置文案兼容，不代表目录条目；zh/en/de/es/fr/pt/ru 七语，缺键回退 en，再缺回退原始 id。 |
+| 旧 id 迁移 | 旧默认模型 `auto` 经别名归一到 `smart`（`auto/off`、`auto/medium`、`auto/high` → `smart/*`）；历史组合 id 后缀可继续解析，`parsed.effort ?? config.defaultEffort` 兼顾旧会话与新配置；持久化 `chains.auto` 迁移为 `chains.smart`。 |
+| 默认模型两层 | **插件内**：默认虚拟模型 `smart` + 默认强度 `auto`（走 `defaultEffort`）；**宿主会话**：已落盘为 `agent-default-model` 的 `provider: smart` / `model: smart`（单段 catalog id），强度走 `defaultEffort` 默认 `auto`；`smart/auto` 只是内部组合 id，不是 profile 里填的值。 |
 
 ## 二、包结构
 
@@ -172,7 +175,7 @@ dsh-smart-provider/
 
 `SmartAdapter` 覆写了以下方法：
 
-- `listModels()` —— 对外声明 4 个单段虚拟模型（均衡 `balanced` / 省钱 `cost` / 效率 `speed` / 智能 `smart`，默认智能）以及每一条已配置链的 key，让图形界面、ACP 与子代理的模型发现都能选中它；思考强度不进目录，由 `defaultEffort` 设置项选择，`smart/auto` 等组合 id 仅保留内部解析与历史兼容。
+- `listModels()` —— 对外只声明 1 个单段虚拟模型（智能 `smart`，provider `smart`），让图形界面、ACP 与子代理的模型发现都能选中它；`balanced/cost/speed` 是偏向而非目录条目，由 `ranking.strategy` 表达，链路仍是一条 `smart` 链。思考强度不进目录，由 `defaultEffort` 设置项选择，`smart/auto` 等组合 id 仅保留内部解析与历史兼容。
 - `imageRequestPricing()` —— 委托给第一跳真实 hop 的适配器，避免图片请求被 “4 chars/token” 兜底启发式错误计价。
 - `providerRetryPolicy()` —— 返回 P0-1 解析出的零重试策略。
 
@@ -260,7 +263,7 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv` —— 已
 
 ## 五、账号择优 ranking（P1，默认启用 + 中立等权）
 
-`ranking.js` 提供多因子账号评分（成本 / 速度 / 等级 / 负载），**默认启用、中立均衡**（四因子等权 .25，不偏向省钱 / 速度）；显式 `enabled:false` 或 `strategy:'legacy'` 时排序完全保持旧行为（路线优先 + 最少使用）。策略预设：`legacy` / `balanced`（中立 .25）/ `cost-first` / `speed-first` / `tier-first` / `custom`。权重可自定义并在保存时归一化到和 = 1；典型 token 配比仅影响排序、不影响计费；`historical` 账本反哺用最近 N 条真实成本记录校正配比，但**不能反推真实单价**。配置字段清单见 `lib/ranking.js` 的 `RANKING_CONFIG_SCHEMA`。账号级字段见同文件的 `ACCOUNT_RANKING_FIELDS`，其中计费 / 额度相关两项：
+`ranking.js` 提供多因子账号评分（成本 / 速度 / 等级 / 负载），**默认启用、中性排序**；显式 `enabled:false` 或 `strategy:'legacy'` 时排序完全保持旧行为（路线优先 + 最少使用）。策略预设：`legacy` / `balanced` / `cost-first` / `speed-first` / `tier-first` / `custom`；`cost-first` 以真实价格证据把免费 hop 置前，`speed-first` 按已测 TTFT 升序、未测量排后，其余保持中性池顺序。权重可自定义并在保存时归一化到和 = 1；典型 token 配比仅影响排序、不影响计费；`historical` 账本反哺用最近 N 条真实成本记录校正配比，但**不能反推真实单价**。配置字段清单见 `lib/ranking.js` 的 `RANKING_CONFIG_SCHEMA`。账号级字段见同文件的 `ACCOUNT_RANKING_FIELDS`，其中计费 / 额度相关两项：
 
 | 字段 | 标签 | 类型 | 取值 / 范围 | 默认 | 显示条件 | 说明 |
 |---|---|---|---|---|---|---|
@@ -415,7 +418,7 @@ smart health hydrate: cost.jsonl rows=224 replayed(L1)=224 skipped(L1)=0 (malfor
 - **保存入口常驻卡片头**：不展开任何折叠区也看得见；草稿与打开时快照有差异即显示「未保存」。
 - **切 Tab 保护**：路由设置里有未保存草稿时切 Tab 会先确认（「切换（丢弃修改）」/「留在本页」），绝不静默丢改动。
 - **删除二次确认**：删链路组 / 跳次 / 账号，第一次点击变成确认按钮，3 秒不确认自动回退。
-- **加载 / 空 / 错三态分家**：加载中、真的没有数据、通道出错各有各的文案与颜色，不拿空表冒充「没有数据」。
+- **加载 / 空 / 错三态分家（`loading` / `ok` / `error`）**：加载中、真的没有数据、通道出错各有各的文案与颜色，不拿空表冒充「没有数据」；缺值一律显示「—」，空值 / 零值 / 读取失败三者不混说（零就是零、失败就说失败）。
 - **诊断折叠**：`form` / `state` / 错误码这类内部串收进默认折叠的「诊断」，只有失败时默认展开。
 - **对话页预估总额 pill（2.4.0，2.4.1 补齐设置入口）**：三个 volatile 配置项 `costPillEnabled`（默认 `false`，只有显式 `true` 才显示）、`costPillPosition`（默认 `conversation.input.right`；可选 `conversation.session.header.utilities` 会话标题栏工具区 / `conversation.input.dock` 输入框上方条目；非法值回落默认）、`costPillRefreshMs`（默认 60000 毫秒，最小 1000 毫秒）。2.4.1 起总览首屏有「对话页消耗显示」卡片，三个字段都有控件且即时写回，不必再手改配置。显示的是 `@Remote` 真账 `statsSince()` 的两位小数美元累计值与当前统计起点；「立即刷新」按钮常驻，定时刷新只在配置了间隔后运行且页面不可见时暂停。2.22.9 起统计起点缺失时显示「无通道」空态（不再静默早退），手动刷新有 disabled / 刷新中 / 已刷新 / 错误反馈，2.23.1 起提示 4 秒后自动清除（不再常驻）。详见 §六末「对话页预估总额 pill」。
 
@@ -462,7 +465,7 @@ smart health hydrate: cost.jsonl rows=224 replayed(L1)=224 skipped(L1)=0 (malfor
 
 ### 配置方式
 
-routing 配置嵌在 `ranking` 对象下（`schema.js` 的 `routing` 字段声明为 volatile，配置页可改、无需重启）。默认启用、中立等权：完全没有用户 `ranking` 配置时由 `index.js` 注入 `DEFAULT_RANKING_CONFIG.routing`（`enabled:true` / `balanced` / 四因子 .25）；用户显式写了 `ranking.routing` 时以其为准，`null` 或 `enabled !== true` 时该代码路径完全不运行、逐字节回 legacy。字段格式：
+routing 配置嵌在 `ranking` 对象下（`schema.js` 的 `routing` 字段声明为 volatile，配置页可改、无需重启）。默认启用、中性排序：完全没有用户 `ranking` 配置时由 `index.js` 注入 `DEFAULT_RANKING_CONFIG.routing`（`enabled:true` / `balanced`）；用户显式写了 `ranking.routing` 时以其为准，`null` 或 `enabled !== true` 时该代码路径完全不运行、逐字节回 legacy。字段格式：
 
 ```json
 {
@@ -483,7 +486,7 @@ routing 配置嵌在 `ranking` 对象下（`schema.js` 的 `routing` 字段声�
 }
 ```
 
-- `enabled` —— 未显式配置时宿主注入默认 `routing`（`enabled:true` / `balanced` / 四因子 .25）；只有显式 `ranking.routing.enabled !== true`（含 `null`）才逐字节走 legacy。
+- `enabled` —— 未显式配置时宿主注入默认 `routing`（`enabled:true` / `balanced`）；只有显式 `ranking.routing.enabled !== true`（含 `null`）才逐字节走 legacy。
 - `strategy` —— 8 种预设之一：`balanced` / `cost-first` / `speed-first` / `reasoning-first` / `longctx-first` / `vision-first` / `legacy` / `custom`；`balanced` 是中立默认，省钱（cost-first）是显式选择。
 - `tierPolicy` —— 层一强制层（`auto` 不强制；`reasoning-first` / `longctx-first` / `vision-first` 会强制优先选对应位置）。
 - `weights` —— 层二账号评分权重，自定义时归一化；routing 启用时会覆盖 ranking 的权重。
@@ -610,7 +613,7 @@ latency (per route):
 
 默认链在 `lib/chains.js`，内置表刻意为空；未配置时由 `discoverAutoChain()` 从实时 DSH 注册表生成中立 `smart` 链（旧 `chains.auto` 迁移为 `chains.smart`）。插件配置的 `chains` / `accounts` / `ranking.routing` 都是 volatile（配置页改完即时生效，无需重启）。
 
-**链路外层键（2.22.7）**：`chains` 的外层键只接受 4 个虚拟档位 id `balanced` / `cost` / `speed` / `smart`（与宿主 `migrateChainKeys` / `CHAIN_MODEL_KEYS` 一致）；设置页 2.22.7 起下拉与新增组都只用这 4 个档位（新增组默认 `smart`），未配置时 Overview 显示「自动发现」。此前用真实 model id 作外层键会在保存时被宿主静默丢弃。
+**链路外层键（现行契约）**：`chains` 只编辑/保存 1 个外层键 `smart`；旧 4 键配置（`balanced` / `cost` / `speed` / `smart`）仍向后兼容可读，但不作为当前设置目标。未配置 `chains.smart` 时 Overview 显示「自动发现」，由 `discoverAutoChain()` 产出的中性池按 `ranking.strategy` 偏向排成单链。此前用真实 model id 作外层键会在保存时被宿主静默丢弃。
 
 **兜底轮次上限 `fallbackMaxAttempts`（2.15.0）**：配置链耗尽后，适配器会从实时发现的路由里再试最后一轮，该字段限制这一轮最多尝试多少条已发现路由。默认 `32`，取值 1–500：非有限值、0 或负数回落默认 32（不是关闭兜底），小数向下取整，超过 500 按 500 处理。它是 volatile 配置，改完即时生效、无需重启；2.23.0 起设置页路由 Tab「高级参数」有该字段控件（留空不写默认，clamp 1..500），也可通过插件配置表单 / 配置文件修改。作用边界：**只约束「发现路由兜底轮」**，配置链本身的逐跳尝试与语义完全不变。兜底先按「免费/零价优先 → 账本成功历史（有成功记录优先、失败率仅作同成功次数内的次级比较）→ 发现顺序」排序，再按 provider 层内轮转：免费层全部优先，其后是 outcome 层与发现层；层内每个 provider 的最佳路由先于同层该 provider 的第 2 条路由，避免 32 的预算被单一 provider 的几十个模型吃满（实测轮转后前 32 跳覆盖 13/14 个 provider）。排序主键仍是 cost-first（免费/零价先于付费），轮转只在其上按 provider 交错；无证据时排序比较器与旧版一致，轮转只在同一 provider 有多条路由时产生交错（每 provider 1 条路由时与旧版等价）。轮内同一失败签名（`failureSignature`：失败码 + 脱敏 message，300 字符 + `…[truncated]`；message 为空时等价 code-only；与账本请求级剔除共用）出现在 ≥4 个不同 provider 上会提前结束该轮（请求级失败签名，继续空转无收益，保留最后一个失败作为最终错误），`ABORTED` 与已发出可见内容后的失败不计入早停。真实账本中两次风暴各让一轮兜底走过 300 条路由（已发现 305 条、5 条被过滤），耗时 58.1s / 58.6s（约 194–195ms/跳）；32 的上限把 300 跳收敛到 32 跳（约 6s）。2.17.0 起另有墙钟预算 `fallbackBudgetMs`（默认 60s）约束实际等待时长，见下。
 
@@ -734,7 +737,7 @@ DSH_NODE_EXECUTABLE='/opt/DSH NEXT/dsh-desktop-next' node scripts/run-tests.mjs
 
 此前两套门禁并发跑会出现偶发假红：`--unit` 里的探针 TTL 用例用 5ms TTL 卡「刚写完还算新鲜」的边界，与 `appendFile` 的落盘排队竞速（verifier 复现 25 次跑 2 次红）。该用例已改为**注入时钟**推进 —— TTL 判定是纯 `probedAt + ttl > Date.now()` 比较，用例内把 `Date.now` 换成可控值并在 `finally` 还原，过期靠推进时钟而不是睡眠，语义不变、不再依赖真实时序。并发跑也不会再假红；仍建议串行，便于读数对账。
 
-运行时冒烟验证了：`LlmRuntime.prototype.resolveModel` 不存在而 `resolveModelInfo` 存在（task-25 的 bug）；零重试策略；`listModels` 中的虚拟模型（该次冒烟按旧 id 口径记录为 `smart/auto`；2026-11-27 规格反转后目录为 4 个单段模型，默认 `smart`，强度由 `defaultEffort` 决定）；仅在建立前回退（AUTH 切跳、发出内容后的错误不切、ABORTED 永不切）；带 `usage_complete` 的 JSONL 行写入；真实会话中出现的 `plugin:dsh-smart-provider/hop-selected` 记录；以及该记录在会话恢复时被保留。
+运行时冒烟验证了：`LlmRuntime.prototype.resolveModel` 不存在而 `resolveModelInfo` 存在（task-25 的 bug）；零重试策略；`listModels` 中的虚拟模型（该次冒烟按旧 id 口径记录为 `smart/auto`；现行契约下目录只有一个单段模型 `smart`，强度由 `defaultEffort` 决定）；仅在建立前回退（AUTH 切跳、发出内容后的错误不切、ABORTED 永不切）；带 `usage_complete` 的 JSONL 行写入；真实会话中出现的 `plugin:dsh-smart-provider/hop-selected` 记录；以及该记录在会话恢复时被保留。
 
 加载路径的 4 条断言（`test/loading.test.mjs`，需 Electron runtime）锁住两个真实缺陷：`inject` 只能有 `llm`（否则最小 profile 会卡在 `waiting for service`），以及 `lib/remote.js` 能在「profile 没有该包」时经锚点回退拿到 Typert 基类。
 
@@ -791,7 +794,7 @@ ELECTRON_RUN_AS_NODE=1 "$NODE" "$ASAR/lib/desktop-cli.js" --profile headless \
 
 ## English summary (secondary)
 
-`smart` is a DSH meta-provider that fails over across your already-configured provider routes with an offline cost meter. It is a **general intelligent router** (goals: cost / speed / capability / composite), neutral by default in code — saving-first is an opt-in user config. The 2026-11-27 spec reversal defines **4 virtual models** (Balanced `balanced` / Economy `cost` / Efficient `speed` / Smart `smart`, default Smart) and **6 thinking efforts** (`auto` + off/low/medium/high/max, default `auto`); the catalog lists only the 4 single-segment models and effort is configured via `defaultEffort`, while `auto` is a per-model + per-task dynamic bias rather than a fixed mapping, manual efforts fully override it, and all names are localized in 7 languages via `virtualModel.*` / `virtualEffort.*` keys (the 24 `<model>/<effort>` combinations remain for internal parsing and legacy compatibility only). In this project's development environment it is **installed and enabled**; new installers should check their own profile. Inside the plugin the default virtual model is Smart (`smart`) with `auto` effort, while the host-session default has now landed on the Smart virtual model: the profile `agent-default-model` is `provider: smart` / `model: smart` (single-segment catalog id), effort is set by the `defaultEffort` setting (default `auto`), and `smart/auto` is only an internal combined id, not the value filled into the profile. Verified capabilities include: `smart/auto` in real sessions (old-id-era verification), the `x-opencode-free` free first hop (cost=0, 213+ real ledger rows) with 402→paid fallback, a three-tab settings page (overview / routing / cost & health) with real pi-ai resources plus a read-only model-positioning view (the static four-rule task-recognition note promoted out of the collapsed advanced area, and a per-model real positioning table read through the new `@Remote modelPositions()` Host projection that shows each model's tags and source `auto`/`user`/`mixed`, shows an unconfirmed empty state when the per-model data cannot be read, and adds no manual-entry UI — overrides still go through `ranking.routing.positionOverrides` / `registry/position-overrides.user.yaml`), visible save buttons with an unsaved-changes marker, a switch-tab guard, two-step deletes, honest loading/empty/error states, collapsed diagnostics, and an `@Remote` real-ledger cost tab whose detail table carries ttft and tok/s columns and whose degraded payload matches the strict codec field-for-field, P1 resource adaptation (dynamic neutral chains, neutral .25 default, backward-compatible migration), P2 default-on, neutral-equal-weight two-layer routing (explicit `ranking.routing.enabled=false` returns byte-for-byte legacy, 8 presets; tier selection explains every relax with the missing tag, each candidate's real tags, a copy-pasteable positionOverrides snippet in either documented shape, and never blocks the request), and cold-start health hydration that replays cost.jsonl / probe-cache.jsonl into the same L1/L2 registries (read-only, bounded to a 4 MiB / 5000-line tail window, tolerant of missing, corrupt and half-written rows, never overwriting newer live evidence, and now distinguishing declared zero prices from the no-price-table placeholder so an estimated 0 never turns into a free claim), so a reload no longer erases proven health. The test gate auto-discovers every test/*.test.mjs (no registration) and fails when a file under test/ would never run (565 full-suite assertions across 37 suites; 424 whitelist assertions across 23 suites — 384 pass, 40 skipped — measured 2026-12-01, exit 0), and a settings-page "account health / cooldown" panel that renders the live runtime registry over `@Remote` `smartProvider.accountHealth()` (zero samples read "no data yet" in a neutral colour — never "unavailable", never a fabricated green; a disabled health layer says so instead of pretending; cooling and degraded states use the warning colour, never red; refresh is a snapshot timestamp plus a manual button, deliberately not a setInterval). Account-level ranking also defines `costModel` (`metered` / `subscription` / `free`, default `metered`; subscription uses quota cost instead of price) and `quotaCost` (a number in 0–1, shown only when `costModel` is `subscription`). See `docs/DETAIL.md` for the plugin detail page and the design docs under `docs/` for the full design rationale.
+`smart` is a DSH meta-provider that fails over across your already-configured provider routes with an offline cost meter. It is a **general intelligent router**. The current contract exposes **1 virtual model**: `smart` (provider `smart`); `balanced` / `cost` / `speed` are biases on the intelligent route, not models or catalog entries. Bias is configured through the existing `ranking.strategy`: `cost-first` puts free hops first using real price evidence (not name guessing), `speed-first` sorts by measured TTFT ascending with unmeasured hops last, and other strategies keep the neutral pool order. `chains` edits and saves only the `smart` key (old 4-key configs remain readable); `discoverAutoChain()` / `refreshDiscoveredChains()` produce a neutral pool that is sorted into one chain by that bias. There are **6 thinking efforts** (`auto` + off/low/medium/high/max, default `auto`); effort is configured via `defaultEffort`, `auto` is a task-aware dynamic decision rather than a fixed mapping, and manual efforts fully override it. Model/effort names are localized in 7 languages (`virtualModel.smart` and `virtualEffort.*`; historical `virtualModel.balanced/cost/speed` keys remain for legacy text only); historical `<model>/<effort>` combinations remain for internal parsing and legacy compatibility only. In this project's development environment it is **installed and enabled**; new installers should check their own profile. Inside the plugin the default virtual model is Smart (`smart`) with `auto` effort, while the host-session default has now landed on the Smart virtual model: the profile `agent-default-model` is `provider: smart` / `model: smart` (single-segment catalog id), effort is set by the `defaultEffort` setting (default `auto`), and `smart/auto` is only an internal combined id, not the value filled into the profile. Verified capabilities include: `smart/auto` in real sessions (old-id-era verification), the `x-opencode-free` free first hop (cost=0, 213+ real ledger rows) with 402→paid fallback, a three-tab settings page (overview / routing / cost & health) with real pi-ai resources plus a read-only model-positioning view (the static four-rule task-recognition note promoted out of the collapsed advanced area, and a per-model real positioning table read through the new `@Remote modelPositions()` Host projection that shows each model's tags and source `auto`/`user`/`mixed`, shows an unconfirmed empty state when the per-model data cannot be read, and adds no manual-entry UI — overrides still go through `ranking.routing.positionOverrides` / `registry/position-overrides.user.yaml`), visible save buttons with an unsaved-changes marker, a switch-tab guard, two-step deletes, honest loading/empty/error states, collapsed diagnostics, and an `@Remote` real-ledger cost tab whose detail table carries ttft and tok/s columns and whose degraded payload matches the strict codec field-for-field, P1 resource adaptation (dynamic neutral chains, neutral .25 default, backward-compatible migration), P2 default-on, neutral-equal-weight two-layer routing (explicit `ranking.routing.enabled=false` returns byte-for-byte legacy, 8 presets; tier selection explains every relax with the missing tag, each candidate's real tags, a copy-pasteable positionOverrides snippet in either documented shape, and never blocks the request), and cold-start health hydration that replays cost.jsonl / probe-cache.jsonl into the same L1/L2 registries (read-only, bounded to a 4 MiB / 5000-line tail window, tolerant of missing, corrupt and half-written rows, never overwriting newer live evidence, and now distinguishing declared zero prices from the no-price-table placeholder so an estimated 0 never turns into a free claim), so a reload no longer erases proven health. The test gate auto-discovers every test/*.test.mjs (no registration) and fails when a file under test/ would never run (565 full-suite assertions across 37 suites; 424 whitelist assertions across 23 suites — 384 pass, 40 skipped — measured 2026-12-01, exit 0), and a settings-page "account health / cooldown" panel that renders the live runtime registry over `@Remote` `smartProvider.accountHealth()` (zero samples read "no data yet" in a neutral colour — never "unavailable", never a fabricated green; a disabled health layer says so instead of pretending; cooling and degraded states use the warning colour, never red; refresh is a snapshot timestamp plus a manual button, deliberately not a setInterval). Account-level ranking also defines `costModel` (`metered` / `subscription` / `free`, default `metered`; subscription uses quota cost instead of price) and `quotaCost` (a number in 0–1, shown only when `costModel` is `subscription`). See `docs/DETAIL.md` for the plugin detail page and the design docs under `docs/` for the full design rationale.
 
 ---
 
