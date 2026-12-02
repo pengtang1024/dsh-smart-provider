@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.24.4
+
+补丁版本（2.24.3 → 2.24.4，2026-12-02）：修复设置页账号池表格溢出外层卡片、失败分类漏判「模型永久失效」、兜底轮把已证明必死的路由排在前面；按语义 patch 递增。
+
+### 修复
+
+- **设置页账号池表格宽度超出外层卡片**：根因是表格滚动外层的 `overflowX: 'auto'` 写在了 `style` 对象**外面**（React 散落 prop，永不产生 CSS），横向滚动兜底从未生效，叠加 `minWidth: 640` 把外层撑破。修复：新增共享 `S.tableScroll`（`minWidth:0` / `maxWidth:'100%'` / `overflowX:'auto'`）统一账号表 / 路由表 / 成本明细 / 模型定位四处滚动外层；`S.wrap` 与 `S.card` 补 `minWidth:0` / `maxWidth:'100%'` / `boxSizing:'border-box'`；账号表 `minWidth` 640 → 500。headless Chromium 实测 520px / 380px 两档：修复后 `documentElement.scrollWidth == clientWidth`（0 溢出）且表格滚动兜底生效；忠实还原修复前的对照组溢出 +134px / +274px。
+- **失败分类漏掉「模型永久失效」，死路由被反复重试**：`classifyFailure` 的 `MODEL_ABSENT_CODES` 只有 `['404','UNKNOWN_MODEL']`，漏了 410；「模型不在套餐白名单」（`Model X isn't included in <plan>`）也没有任何指纹。这两类真实报文全部落进 P4 `UNKNOWN`（`affectsModelHealth: false`），健康度完全不动，死路由永远留在候选池。真实账本 14.8 万行实测：smart 行级失败率 81.92%（auto 0.21% / speed 0.16%），其中 95.3% 是这类确定性错误（不在套餐 40.97% / ModelDeprecated 21.02% / 缺 session 头 19.24% / 404 14.09%）。修复：`MODEL_ABSENT_CODES` 补 `'410'`；404/410 **不再要求 `ctx.currentIdList`**（无 id 列表也判 OFFLINE，不再掉 UNKNOWN），但文本推断出的 `UNKNOWN_MODEL` 仍保留 id 列表要求（避免把参数不兼容误降成死模型）；新增 `MODEL_GONE_RE`（不在套餐 / 已废弃 / 无权限 / 模型不存在，全部锚定 model 主语或 plan 范围词，避免误伤 `the store parameter has been deprecated` 这类请求形状错误）与 `HTTP_410_RE`（从 message 文本认 410 状态位——真实账本里 410 写在 message 内而 code 字段是 `PI_AI_ERROR`）。全账本回归：17019 条失败从 `UNKNOWN` 正确迁移为 `OFFLINE`，仅 8 个签名变化且 `suspicious=0`，`SESSION_HEADER` / `RATE_LIMIT` / `QUOTA` / `SERVER_JITTER` / `AUTH` 计数全部不变。
+- **兜底轮把已证明必死的路由排在前面**：`#discoveredFallbackHops` 的 `outcomeRank` 只分「有过成功 / 无历史 / 只有失败」三组，组内不区分失败 1 次与失败 5000 次且 0 成功，死路由只要在发现列表里靠前就反复被先试。账本实测：302 条路由 0 成功却被打了 15264 次；smart 的 28848 次尝试里 12885 次（44.67%）落在从未成功过的路由上。修复：新增 `DEAD_ROUTE_MIN_FAILURES = 3`（与 `availability.js` 的 `OFFLINE_THRESHOLD` 同语义；阈值经敏感性实测——取 2 会误杀 279 条只失败 2 次的冷路由，取 3 精准命中 24 条真死路由、覆盖 20.74% 的尝试）；`fail >= 3 && ok === 0` 直接不进候选；「只有失败」组内改按绝对失败数升序；**安全阀**——过滤后若候选为空则回退完整列表，最后兜底永不变成零候选。反事实验证：跳过前两跳后成功请求数不变（5215 → 5215），总尝试 -36.3%，失败行 -44.2%。
+
+### 验证
+
+- `node --check` 五个文件（client.js / index.js / lib/adapter.js / lib/availability.js / scripts/run-tests.mjs）全部退出码 0
+- `node scripts/run-tests.mjs --unit`：tests 447 / pass 399 / fail 0 / skipped 48，退出码 0
+- `node scripts/run-tests.mjs`（全量门禁，含 Electron runtime）：tests 588 / pass 588 / fail 0 / skipped 0，退出码 0
+- `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/fallback-intelligence.test.mjs test/dead-route-skip.test.mjs`：41/41 通过
+- 版本两处一致（package.json / client.js PLUGIN_VERSION）
+
 ## 2.24.3
 
 补丁版本（2.24.2 → 2.24.3，2026-12-01）：修复紧凑会话槽位中的消耗显示；按语义 patch 递增。
