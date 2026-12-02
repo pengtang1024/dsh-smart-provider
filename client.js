@@ -739,7 +739,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
     // ---- styles: only --dsw-alias-* tokens --------------------------------
     const S = {
-      wrap: { display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 0 24px', color: 'var(--dsw-alias-label-primary)', fontSize: 13 },
+      // flex column 的 item 默认 min-width:auto = min-content：卡片会被内层表格
+      // 的 minWidth 撑破外层，内层 overflowX:auto 因此永远不触发。显式 minWidth:0
+      // 才能让它收缩到容器宽度、由 tableScroll 承担横向滚动；boxSizing 保证
+      // padding + border 算在分配宽度之内（否则 border-box 还要再外扩约 30px）。
+      wrap: {
+        display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 0 24px',
+        color: 'var(--dsw-alias-label-primary)', fontSize: 13,
+        minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',
+      },
       tabs: { display: 'flex', gap: 4, borderBottom: '1px solid var(--dsw-alias-border-l2)', paddingBottom: 0, flexWrap: 'wrap' },
       tab: active => ({
         cursor: 'pointer', border: 'none', borderRadius: 'var(--dsw-radius-sm)',
@@ -753,7 +761,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
         padding: 14, background: 'var(--dsw-alias-bg-layer-1)',
         boxShadow: '0 1px 2px var(--dsw-alias-bg-mask-2)',
+        minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',
       },
+      // 表格滚动外层：flex item 必须显式 minWidth:0，否则 min-content 撑破外层。
+      tableScroll: { minWidth: 0, maxWidth: '100%', overflowX: 'auto' },
       sectionTitle: { fontWeight: 600, color: 'var(--dsw-alias-label-primary)', lineHeight: '20px' },
       summary: { cursor: 'pointer', fontWeight: 600, color: 'var(--dsw-alias-label-primary)', padding: '2px 0', lineHeight: '20px' },
       row: { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', flexWrap: 'wrap' },
@@ -1809,7 +1820,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             ? h('div', { style: S.muted }, t('routing.posLoading'))
             : state.status !== 'ok' || state.rows.length === 0
               ? h('div', { style: S.empty }, t('routing.posUnavailable'))
-              : h('div', { style: { overflowX: 'auto' } },
+              : h('div', { style: S.tableScroll },
                 h('table', { style: { ...S.table, minWidth: 670 } },
                   h('thead', null, h('tr', null,
                     h('th', { style: { ...head, minWidth: 200 }, scope: 'col' }, t('routing.posCol.model')),
@@ -2326,7 +2337,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // 老账本行没有延迟字段：两列全缺时整组不渲染（远端 v2.6.2 HIG 交互）。
       const hasLatency = rows.some(r => r?.ttftMs != null || r?.tokensPerSecond != null)
       const columns = ['time', 'model', 'tokens', ...(hasLatency ? ['ttft', 'tps'] : []), 'cost', 'status']
-      const renderRows = list => h('div', { style: { overflowX: 'auto' } },
+      const renderRows = list => h('div', { style: S.tableScroll },
         h('table', { style: { ...S.table, minWidth: hasLatency ? 720 : 540 } },
           h('thead', null, h('tr', null, columns.map(k =>
             h('th', { key: k, style: S.th }, t(`cost.col.${k}`))))),
@@ -2657,8 +2668,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               fmt(t, 'health.accountSummary', { n: accounts.length, k: coolingCount })),
             accounts.length === 0
               ? h('div', { style: { ...S.empty, marginTop: 8 } }, t('health.empty'))
-              : h('div', { style: tableBlock, overflowX: 'auto' },
-                h('table', { style: { ...S.table, minWidth: 640 } },
+              : h('div', { style: { ...S.tableScroll, ...tableBlock } },
+                h('table', { style: { ...S.table, minWidth: 500 } },
                 h('thead', null, h('tr', null,
                   h('th', { style: S.th, scope: 'col' }, t('health.id')),
                   h('th', { style: S.th, scope: 'col' }, t('health.state')),
@@ -2716,7 +2727,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               fmt(t, 'health.routeSummary', { m: routes.length, j: degradedCount })),
             routes.length === 0
               ? h('div', { style: { ...S.empty, marginTop: 8 } }, t('health.empty'))
-              : h('div', { style: tableBlock, overflowX: 'auto' },
+              : h('div', { style: { ...S.tableScroll, ...tableBlock } },
                 h('table', { style: { ...S.table, minWidth: 480 } },
                 h('thead', null, h('tr', null,
                   h('th', { style: S.th, scope: 'col' }, t('health.provider')),
