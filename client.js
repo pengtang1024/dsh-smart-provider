@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.24.4'
+    const PLUGIN_VERSION = '2.25.0'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -875,6 +875,24 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         border: '1px solid var(--dsw-alias-border-l2)',
       },
       arrow: { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, paddingLeft: 4 },
+      // 链路 hop 编辑器的行内元素：拖动把手 / 批量勾选 / 搜索框。颜色只用 token。
+      dragHandle: {
+        cursor: 'grab', color: 'var(--dsw-alias-label-tertiary)', flex: 'none',
+        userSelect: 'none', fontSize: 13, lineHeight: '20px',
+      },
+      stepSearch: { minWidth: 110, maxWidth: 180 },
+      checkLabel: {
+        display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none',
+        color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', cursor: 'pointer',
+      },
+      batchBox: {
+        border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)',
+        padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-1)', minWidth: 0,
+      },
+      batchList: {
+        display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+        gap: 4, maxHeight: 190, overflowY: 'auto', marginTop: 6,
+      },
     }
 
     function Field({ label, children, help }) {
@@ -1309,6 +1327,20 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         .filter(o => o.v)
       return list.length ? list : FALLBACK_MODELS.map(m => ({ v: m, l: modelLabel(m, t) }))
     }
+    // 带 provider 归属的模型目录：链路 hop 的 provider 下拉直接用当前 hop 的
+    // provider 收窄模型候选（同一个 provider 一台机器一套模型），不需要再加一个
+    // 独立的过滤控件。`g` 来自 pi.models[].group；目录缺 group 时保持可见，
+    // 否则 pi 未加载时（FALLBACK_MODELS）所有模型都会被隐藏。
+    const modelCatalog = (pi, t) => {
+      const list = arr(pi?.models)
+        .filter(m => !VIRTUAL_PROVIDERS.has(str(m?.group)))
+        .map(m => {
+          const id = str(m?.id ?? m)
+          return { v: id, l: str(m?.name) || modelLabel(id, t), g: str(m?.group) }
+        })
+        .filter(o => o.v)
+      return list.length ? list : FALLBACK_MODELS.map(m => ({ v: m, l: modelLabel(m, t), g: '' }))
+    }
     // ≥N real success samples = high enough confidence to show an explicit
     // status (design §7 FREE_LEDGER_SAMPLES). Below that = UNKNOWN/unreviewed.
     const AVAIL_HIGH_SAMPLES = 20
@@ -1334,10 +1366,108 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       value, onChange: e => onChange(e.target.value), style: { ...S.input, ...S.select }, 'aria-label': ariaLabel,
     }, opts.map(o => h('option', { key: str(o.v ?? o), value: str(o.v ?? o) }, str(o.l ?? o))))
 
+    // ---- chain hop pure helpers (also evaluated by the regression gate) -----
+    // 下面三个纯函数由 ChainsTab 与 test/chain-editor.test.mjs 共用：测试在 vm
+    // 里真实求值它们做行为断言，而不是只 grep 源码。
+    // 1) 模型搜索：id / 名称大小写不敏感模糊匹配；空查询 = 不过滤。
+    const filterModelOptions = (opts, search) => {
+      const q = str(search).trim().toLowerCase()
+      if (!q) return arr(opts)
+      return arr(opts).filter(o => str(o?.v).toLowerCase().includes(q) || str(o?.l).toLowerCase().includes(q))
+    }
+    // 2) provider 收窄：选中 provider 有已知归属时才裁剪；目录里没有该 provider
+    //    的模型（pi 未加载 / group 缺失）时保持全量，绝不让下拉变空。
+    const narrowByProvider = (opts, provider) => {
+      const p = str(provider)
+      const list = arr(opts)
+      if (!p) return list
+      const owned = list.filter(o => str(o?.g) === p)
+      return owned.length ? owned : list
+    }
+    // 3) 一键生成顺序：modelPositions() 的全部 rows → 按 group 再按 id 确定性
+    //    排序，同 provider+model 只保留一次；空输入 = 空数组（不编造顺序）。
+    const buildAllModelHops = rows => {
+      const out = []
+      const seen = new Set()
+      for (const row of arr(rows)) {
+        const provider = str(row?.group)
+        const model = str(row?.id)
+        if (!provider || !model) continue
+        const key = provider + '\u0000' + model
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push({ provider, model })
+      }
+      out.sort((a, b) => a.provider === b.provider
+        ? (a.model < b.model ? -1 : a.model > b.model ? 1 : 0)
+        : (a.provider < b.provider ? -1 : 1))
+      return out
+    }
+    // 3b) 保底：当前选中的模型即使在过滤后仍留在下拉里，否则 select 的 value
+    //     找不到匹配项会显示成第一项，用户看到的和实际保存值不一致。
+    const withSelected = (opts, value, label) => {
+      const list = arr(opts)
+      const v = str(value)
+      if (!v || list.some(o => str(o?.v) === v)) return list
+      return [...list, { v, l: str(label) || v, g: '' }]
+    }
+    // 4) 拖动排序：把 from 位置的 hop 移到 to 位置；越界或原地 = 原顺序。
+    const reorderHops = (hops, from, to) => {
+      const list = [...arr(hops)]
+      const i = Number(from)
+      const j = Number(to)
+      if (!Number.isInteger(i) || !Number.isInteger(j)) return list
+      if (i < 0 || j < 0 || i >= list.length || j >= list.length || i === j) return list
+      const [moved] = list.splice(i, 1)
+      list.splice(j, 0, moved)
+      return list
+    }
+
     // Structured chain editor: every hop is a pair of dropdowns, never JSON.
-    function ChainsTab({ t, form, revision, mutate, config, pi, onDirty }) {
+    function ChainsTab({ t, form, revision, mutate, config, pi, onDirty, costService }) {
       const provOpts = providerOptions(pi)
-      const modelOpts = modelOptions(pi, t)
+      // 带 group 归属的模型目录：hop 的 provider 直接收窄这一行的模型候选。
+      const modelOpts = modelCatalog(pi, t)
+      // 一键生成的数据源：只认 Host modelPositions()，读不到就禁用按钮。
+      const [posRows, setPosRows] = useState({ status: 'loading', rows: [] })
+      useEffect(() => {
+        let alive = true
+        const load = async () => {
+          let next = { status: 'unavailable', rows: [] }
+          try {
+            const res = await costService?.modelPositions?.()
+            if (res?.ok === true) {
+              const value = obj(res.value)
+              next = value.enabled === true && Array.isArray(value.rows)
+                ? { status: 'ok', rows: value.rows }
+                : { status: 'unavailable', rows: [] }
+            }
+          } catch { next = { status: 'unavailable', rows: [] } }
+          if (alive) setPosRows(next)
+        }
+        void load()
+        return () => { alive = false }
+      }, [costService])
+      const allModelHops = buildAllModelHops(posRows.rows)
+      const canGenerate = posRows.status === 'ok' && allModelHops.length > 0
+      // 每行的模型搜索词（key = gi:hi）。刻意不进 groups：否则草稿态指纹
+      // stableSig(groups) 会被纯搜索词弄脏，用户没改任何顺序也提示未保存。
+      const [hopQuery, setHopQuery] = useState({})
+      // hop 勾选（key = gi:hi）；任何结构变更后清空，避免序号漂移删错行。
+      const [selected, setSelected] = useState({})
+      // 拖拽源 {gi,hi}；掉落在同组内才重排，跨组直接忽略。
+      const [drag, setDrag] = useState(null)
+      const selKey = (gi, hi) => `${gi}:${hi}`
+      // 批量添加区：按组折叠 + 搜索词 + 勾选集合（同样不进 groups/dirty）。
+      const [batchOpen, setBatchOpen] = useState({})
+      const [batchQuery, setBatchQuery] = useState({})
+      const [batchPick, setBatchPick] = useState({})
+      // 批量候选 = 全部模型按该组搜索词过滤；provider 归属随行写入 hop。
+      const batchCandidates = gi => filterModelOptions(modelOpts, batchQuery[gi])
+      const pickedOf = gi => {
+        const pick = obj(batchPick[gi])
+        return batchCandidates(gi).filter(o => pick[o.v] === true)
+      }
       // Outer chain key = virtual tier id, NEVER a real model id.
       const chainKeyOpts = CHAIN_KEY_IDS.map(id => ({ v: id, l: t('virtualModel.' + id) }))
       // SPEC §5: host migrates a persisted `chains.auto` to `chains.smart` on
@@ -1378,14 +1508,46 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }, [])
       useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current) }, [])
       const update = (gi, fn) => setGroups(prev => prev.map((g, i) => i === gi ? fn(g) : g))
-      const moveHop = (gi, hi, dir) => update(gi, g => {
-        const hops = [...g.hops], j = hi + dir
-        if (j < 0 || j >= hops.length) return g
-        ;[hops[hi], hops[j]] = [hops[j], hops[hi]]
-        return { ...g, hops }
-      })
-      const deleteGroup = gi => setGroups(p => p.filter((_, i) => i !== gi))
-      const deleteHop = (gi, hi) => update(gi, g => ({ ...g, hops: g.hops.filter((_, i) => i !== hi) }))
+      // 结构变更（增/删/重排/生成）后清空勾选：序号会漂移，留着会删错行。
+      const clearSelection = () => setSelected({})
+      const moveHop = (gi, hi, dir) => {
+        clearSelection()
+        update(gi, g => {
+          const j = hi + dir
+          if (j < 0 || j >= g.hops.length) return g
+          return { ...g, hops: reorderHops(g.hops, hi, j) }
+        })
+      }
+      const dropHop = (gi, to) => {
+        const from = drag && drag.gi === gi ? drag.hi : -1
+        setDrag(null)
+        if (from < 0) return
+        clearSelection()
+        update(gi, g => ({ ...g, hops: reorderHops(g.hops, from, to) }))
+      }
+      const deleteGroup = gi => { clearSelection(); setGroups(p => p.filter((_, i) => i !== gi)) }
+      const deleteHop = (gi, hi) => {
+        clearSelection()
+        update(gi, g => ({ ...g, hops: g.hops.filter((_, i) => i !== hi) }))
+      }
+      // 批量删除：只删勾选且真的存在的行；走两步确认（confirmKey = `b${gi}`）。
+      const deleteSelected = gi => {
+        update(gi, g => ({ ...g, hops: g.hops.filter((_, i) => !selected[selKey(gi, i)]) }))
+        clearSelection()
+      }
+      // 一键生成：用 modelPositions 的全部模型替换该组 hops（草稿态，需点保存）。
+      const generateHops = gi => {
+        clearSelection()
+        update(gi, g => ({ ...g, hops: allModelHops.map(x => ({ provider: x.provider, model: x.model })) }))
+      }
+      // 批量添加：把勾选的候选模型（按当前搜索词过滤）追加成 hop。
+      const addPicked = gi => {
+        const picked = pickedOf(gi)
+        if (!picked.length) return
+        clearSelection()
+        update(gi, g => ({ ...g, hops: [...g.hops, ...picked.map(o => ({ provider: str(o.g) || provOpts[0]?.v, model: o.v }))] }))
+        setBatchPick(prev => ({ ...prev, [gi]: {} }))
+      }
       // 保存前校验：过去空 hop / 空模型的行被 filter 掉还提示"已保存"，
       // 用户的输入静默消失。现在逐行报出原因并阻止保存。
       const validate = () => {
@@ -1423,6 +1585,149 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
         if (ok) setGroups([])
       }
+      // 组头（模型档下拉 + 一键生成 + 删除）刻意内联在两处渲染点：P1-2 守卫
+      // 断言档位下拉恰好出现 2 次，把它抽成组件会让计数变成 1。
+      // 一键按「模型定位」全部模型生成备用顺序：两段确认后仍只是草稿态。
+      const renderGenerateBtn = gi => h('button', {
+        type: 'button',
+        style: { ...S.btn, opacity: canGenerate ? 1 : 0.6, cursor: canGenerate ? 'pointer' : 'default' },
+        disabled: !canGenerate,
+        title: canGenerate ? fmt(t, 'chains.generateCount', { n: allModelHops.length }) : t('chains.generateDisabled'),
+        onClick: () => { if (canGenerate) arm(`gen${gi}`) },
+      }, t('chains.generateAll'))
+      const renderGenerateConfirm = gi => h('button', {
+        type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
+        onClick: () => { setConfirmKey(null); generateHops(gi) },
+      }, t('chains.generateConfirm'))
+      const renderGroupDelete = gi => (confirmKey === `g${gi}`
+        ? h('button', {
+          type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
+          onClick: () => { setConfirmKey(null); deleteGroup(gi) },
+        }, t('action.confirmDelete'))
+        : h('button', { type: 'button', style: S.btn, onClick: () => arm('g' + gi) }, t('action.delete')))
+
+      // 批量添加区：可折叠，候选按搜索词过滤；勾选的模型一次加入多个 hop。
+      const renderBatch = gi => {
+        const picked = pickedOf(gi)
+        const candidates = batchCandidates(gi)
+        const open = batchOpen[gi] === true
+        return h('div', { style: S.batchBox },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+            h('button', {
+              type: 'button', style: S.btn,
+              onClick: () => setBatchOpen(p => ({ ...p, [gi]: !open })),
+              'aria-expanded': open,
+            }, (open ? '▾ ' : '▸ ') + fmt(t, 'chains.batchAdd', { n: candidates.length })),
+            open
+              ? h('input', {
+                type: 'search', value: str(batchQuery[gi]), style: { ...S.input, minWidth: 140 },
+                'aria-label': t('chains.searchPlaceholder'),
+                placeholder: t('chains.searchPlaceholder'),
+                onChange: e => setBatchQuery(p => ({ ...p, [gi]: e.target.value })),
+              })
+              : null,
+            open ? h('button', {
+              type: 'button', style: S.btn,
+              onClick: () => setBatchPick(p => ({
+                ...p,
+                [gi]: Object.fromEntries(candidates.map(o => [o.v, true])),
+              })),
+            }, t('chains.batchSelectAll')) : null,
+            open ? h('button', {
+              type: 'button', style: S.btn,
+              onClick: () => setBatchPick(p => ({ ...p, [gi]: {} })),
+            }, t('chains.batchClear')) : null,
+            open ? h('button', {
+              type: 'button', style: S.primary, disabled: picked.length === 0,
+              onClick: () => addPicked(gi),
+            }, fmt(t, 'chains.batchAddConfirm', { n: picked.length })) : null,
+          ),
+          open
+            ? h('div', { style: S.batchList },
+              candidates.length
+                ? candidates.map(o => h('label', { key: o.v, style: S.checkLabel },
+                  h('input', {
+                    type: 'checkbox', checked: obj(batchPick[gi])[o.v] === true,
+                    onChange: e => setBatchPick(p => ({
+                      ...p, [gi]: { ...obj(p[gi]), [o.v]: e.target.checked },
+                    })),
+                  }),
+                  h('span', null, o.v),
+                ))
+                : h('div', { style: S.muted }, t('chains.batchEmpty')))
+            : null,
+        )
+      }
+      // hop 编辑行：搜索框 + provider 收窄 + 勾选 + 拖动 + ↑↓ 回退 + 两步删除。
+      const renderHop = (gi, hop, hi, bordered) => {
+        const query = str(hopQuery[selKey(gi, hi)])
+        const rowOpts = withSelected(
+          filterModelOptions(narrowByProvider(modelOpts, hop.provider), query),
+          hop.model,
+          hop.model,
+        )
+        const checked = selected[selKey(gi, hi)] === true
+        return h('div', {
+          key: hi,
+          style: { ...S.step, ...(bordered ? { borderBottom: '1px solid var(--dsw-alias-border-l1)' } : {}) },
+          draggable: true,
+          onDragStart: () => setDrag({ gi, hi }),
+          onDragOver: e => { if (e && e.preventDefault) e.preventDefault() },
+          onDrop: e => { if (e && e.preventDefault) e.preventDefault(); dropHop(gi, hi) },
+          onDragEnd: () => setDrag(null),
+        },
+          h('span', { style: S.dragHandle, title: t('chains.dragHint'), 'aria-hidden': 'true' }, '⠿'),
+          h('input', {
+            type: 'checkbox', checked,
+            'aria-label': fmt(t, 'chains.selectHop', { n: hi + 1 }),
+            onChange: e => setSelected(p => ({ ...p, [selKey(gi, hi)]: e.target.checked })),
+          }),
+          h('span', { style: S.stepNum }, String(hi + 1)),
+          select(provOpts, hop.provider, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, provider: v } : h) })), t('field.provider')),
+          // 搜索只裁剪这一行的模型下拉，不写 groups（不影响 dirty）。
+          h('input', {
+            type: 'search', value: query, style: { ...S.input, ...S.stepSearch },
+            placeholder: t('chains.searchPlaceholder'),
+            'aria-label': t('chains.searchPlaceholder'),
+            onChange: e => setHopQuery(p => ({ ...p, [selKey(gi, hi)]: e.target.value })),
+          }),
+          select(rowOpts, hop.model, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, model: v } : h) })), t('field.model')),
+          h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, -1), title: t('chains.moveUp') }, '↑'),
+          h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, 1), title: t('chains.moveDown') }, '↓'),
+          confirmKey === `h${gi}-${hi}`
+            ? h('button', {
+              type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
+              onClick: () => { setConfirmKey(null); deleteHop(gi, hi) },
+            }, t('action.confirmDelete'))
+            : h('button', { type: 'button', style: S.btn, onClick: () => arm(`h${gi}-${hi}`) }, '×'),
+        )
+      }
+      const renderHops = (gi, g) => {
+        const selectedCount = g.hops.filter((_, hi) => selected[selKey(gi, hi)] === true).length
+        return h('div', null,
+          ...g.hops.map((hop, hi) => renderHop(gi, hop, hi, gi === 0)),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('button', {
+              type: 'button', style: S.btn,
+              onClick: () => update(gi, x => ({ ...x, hops: [...x.hops, { provider: provOpts[0]?.v, model: modelOpts[0]?.v }] })),
+            }, t('action.addHop')),
+            h('button', {
+              type: 'button', style: S.btn, disabled: selectedCount === 0,
+              onClick: () => setSelected({}),
+            }, t('chains.selectClear')),
+            confirmKey === `b${gi}`
+              ? h('button', {
+                type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
+                onClick: () => { setConfirmKey(null); deleteSelected(gi) },
+              }, fmt(t, 'chains.confirmDeleteSelected', { n: selectedCount }))
+              : h('button', {
+                type: 'button', style: S.btn, disabled: selectedCount === 0,
+                onClick: () => { if (selectedCount > 0) arm(`b${gi}`) },
+              }, fmt(t, 'chains.deleteSelected', { n: selectedCount })),
+          ),
+          renderBatch(gi),
+        )
+      }
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
         h('div', { style: S.hero },
           h('div', { style: S.heroTitle }, t('chains.plainTitle')),
@@ -1448,6 +1753,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ),
         // 清空提示与空态合并成一行短句；折叠只改 DOM，不碰 groups/dirty/stableSig。
         h('div', { style: { ...S.muted, fontSize: 11 } }, usingDefault ? t('chains.hintShort') : t('chains.clearHint')),
+        // 一键生成的数据源说明：读不到 modelPositions 时明说并禁用，绝不造顺序。
+        canGenerate
+          ? h('div', { style: { ...S.muted, fontSize: 11 } }, fmt(t, 'chains.generateHint', { n: allModelHops.length }))
+          : h('div', { style: { ...S.muted, fontSize: 11 } },
+            posRows.status === 'loading' ? t('chains.generateLoading') : t('chains.generateDisabled')),
         msg && msg.detail ? h(DiagDetails, { t, lines: [`save: ${msg.detail}`], failed: true }) : null,
         // 默认只展开第一组，其余收进「其他链路（N）」；groups 状态与顺序完全不变。
         ...groups.slice(0, 1).map((g, gi) => h('div', { key: gi, style: S.card },
@@ -1455,30 +1765,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             h('span', { style: S.label }, t('chains.modelLabel')),
             select(chainKeyOpts, g.model,
               v => update(gi, x => ({ ...x, model: v })), t('chains.modelLabel')),
-            confirmKey === `g${gi}`
-              ? h('button', {
-                type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                onClick: () => { setConfirmKey(null); deleteGroup(gi) },
-              }, t('action.confirmDelete'))
-              : h('button', { type: 'button', style: S.btn, onClick: () => arm(`g${gi}`) }, t('action.delete')),
+            confirmKey === `gen${gi}` ? renderGenerateConfirm(gi) : renderGenerateBtn(gi),
+            renderGroupDelete(gi),
           ),
-          ...g.hops.map((hop, hi) => h('div', { key: hi, style: { ...S.step, borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
-            h('span', { style: S.stepNum }, String(hi + 1)),
-            select(provOpts, hop.provider, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, provider: v } : h) })), t('field.provider')),
-            select(modelOpts, hop.model, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, model: v } : h) })), t('field.model')),
-            h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, -1) }, '↑'),
-            h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, 1) }, '↓'),
-            confirmKey === `h${gi}-${hi}`
-              ? h('button', {
-                type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                onClick: () => { setConfirmKey(null); deleteHop(gi, hi) },
-              }, t('action.confirmDelete'))
-              : h('button', { type: 'button', style: S.btn, onClick: () => arm(`h${gi}-${hi}`) }, '×'),
-          )),
-          h('button', {
-            type: 'button', style: S.btn,
-            onClick: () => update(gi, x => ({ ...x, hops: [...x.hops, { provider: provOpts[0]?.v, model: modelOpts[0]?.v }] })),
-          }, t('action.addHop')),
+          renderHops(gi, g),
           rowErrors[gi] ? h('div', { style: S.err }, rowErrors[gi]) : null,
         )),
         groups.length > 1
@@ -1493,30 +1783,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                     h('span', { style: S.label }, t('chains.modelLabel')),
                     select(chainKeyOpts, g.model,
                       v => update(gi, x => ({ ...x, model: v })), t('chains.modelLabel')),
-                    confirmKey === `g${gi}`
-                      ? h('button', {
-                        type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                        onClick: () => { setConfirmKey(null); deleteGroup(gi) },
-                      }, t('action.confirmDelete'))
-                      : h('button', { type: 'button', style: S.btn, onClick: () => arm(`g${gi}`) }, t('action.delete')),
+                    confirmKey === `gen${gi}` ? renderGenerateConfirm(gi) : renderGenerateBtn(gi),
+                    renderGroupDelete(gi),
                   ),
-                  ...g.hops.map((hop, hi) => h('div', { key: hi, style: S.step },
-                    h('span', { style: S.stepNum }, String(hi + 1)),
-                    select(provOpts, hop.provider, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, provider: v } : h) })), t('field.provider')),
-                    select(modelOpts, hop.model, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, model: v } : h) })), t('field.model')),
-                    h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, -1) }, '↑'),
-                    h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, 1) }, '↓'),
-                    confirmKey === `h${gi}-${hi}`
-                      ? h('button', {
-                        type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                        onClick: () => { setConfirmKey(null); deleteHop(gi, hi) },
-                      }, t('action.confirmDelete'))
-                      : h('button', { type: 'button', style: S.btn, onClick: () => arm(`h${gi}-${hi}`) }, '×'),
-                  )),
-                  h('button', {
-                    type: 'button', style: S.btn,
-                    onClick: () => update(gi, x => ({ ...x, hops: [...x.hops, { provider: provOpts[0]?.v, model: modelOpts[0]?.v }] })),
-                  }, t('action.addHop')),
+                  renderHops(gi, g),
                   rowErrors[gi] ? h('div', { style: S.err }, rowErrors[gi]) : null,
                 )
               }),
@@ -1771,7 +2041,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // 置顶只读说明 + 逐台真实定位表。静态说明保持只读（不是可编辑表格）；
     // 逐台数据只认 Host modelPositions()，读不到一律显示「未确认」，绝不造行。
     function PositionCard({ t, costService }) {
+      const PAGE_SIZE = 20
       const [state, setState] = useState({ status: 'loading' })
+      const [page, setPage] = useState(0)
       useEffect(() => {
         let alive = true
         const load = async () => {
@@ -1790,6 +2062,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         void load()
         return () => { alive = false }
       }, [costService])
+      useEffect(() => { setPage(0) }, [state.rows])
 
       // 字面 key：i18n 守卫可静态扫描；未知 tag / source 一律显示「未确认」。
       const tagLabels = {
@@ -1806,6 +2079,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       // 只给本表的表头加 nowrap/minWidth：共享 S.th/S.td 会波及成本表与路由表。
       const head = { ...S.th, whiteSpace: 'nowrap' }
+      const rows = state.status === 'ok' && Array.isArray(state.rows) ? state.rows : []
+      const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+      const safePage = Math.min(page, pages - 1)
+      const pageRows = rows.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
+      useEffect(() => {
+        if (page !== safePage) setPage(safePage)
+      }, [page, safePage])
       return h('div', { style: S.card },
         h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('routing.position')),
         h('div', { style: { ...S.muted, lineHeight: '18px' } }, t('routing.positionHelp')),
@@ -1818,38 +2098,53 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('routing.posTitle')),
           state.status === 'loading'
             ? h('div', { style: S.muted }, t('routing.posLoading'))
-            : state.status !== 'ok' || state.rows.length === 0
+            : state.status !== 'ok' || rows.length === 0
               ? h('div', { style: S.empty }, t('routing.posUnavailable'))
-              : h('div', { style: S.tableScroll },
-                h('table', { style: { ...S.table, minWidth: 670 } },
-                  h('thead', null, h('tr', null,
-                    h('th', { style: { ...head, minWidth: 200 }, scope: 'col' }, t('routing.posCol.model')),
-                    h('th', { style: { ...head, minWidth: 130 }, scope: 'col' }, t('routing.posCol.group')),
-                    h('th', { style: { ...head, minWidth: 240 }, scope: 'col' }, t('routing.posCol.tags')),
-                    h('th', { style: { ...head, minWidth: 100 }, scope: 'col' }, t('routing.posCol.source')),
-                  )),
-                  h('tbody', null, state.rows.map((row, i) => {
-                    const r = obj(row)
-                    const tags = arr(r.tags).map(tag => str(tag))
-                      .filter(tag => Object.prototype.hasOwnProperty.call(tagLabels, tag))
-                    return h('tr', { key: i },
-                      h('td', { style: { ...S.td, minWidth: 200 } },
-                        h('div', null, str(r.name) || str(r.id)),
-                        h('div', { style: { ...S.muted, fontFamily: 'var(--ds-font-family-code, monospace)', fontSize: 11 } }, str(r.id)),
-                      ),
-                      h('td', { style: { ...S.td, minWidth: 130 } }, str(r.group)),
-                      h('td', { style: { ...S.td, minWidth: 240 } },
-                        tags.length
-                          ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
-                            ...tags.map(tag => h('span', { key: tag, style: S.pill(true) }, tagLabels[tag])))
-                          : h('span', { style: S.muted }, t('routing.posUnconfirmed')),
-                      ),
-                      h('td', { style: { ...S.td, minWidth: 100, whiteSpace: 'nowrap' } },
-                        sourceLabels[str(r.source)] ?? t('routing.posUnconfirmed'),
-                      ),
-                    )
-                  })),
+              : h('div', null,
+                h('div', { style: S.tableScroll },
+                  h('table', { style: { ...S.table, minWidth: 670 } },
+                    h('thead', null, h('tr', null,
+                      h('th', { style: { ...head, minWidth: 200 }, scope: 'col' }, t('routing.posCol.model')),
+                      h('th', { style: { ...head, minWidth: 130 }, scope: 'col' }, t('routing.posCol.group')),
+                      h('th', { style: { ...head, minWidth: 240 }, scope: 'col' }, t('routing.posCol.tags')),
+                      h('th', { style: { ...head, minWidth: 100 }, scope: 'col' }, t('routing.posCol.source')),
+                    )),
+                    h('tbody', null, pageRows.map((row, i) => {
+                      const r = obj(row)
+                      const tags = arr(r.tags).map(tag => str(tag))
+                        .filter(tag => Object.prototype.hasOwnProperty.call(tagLabels, tag))
+                      return h('tr', { key: `${safePage}-${i}-${str(r.id)}` },
+                        h('td', { style: { ...S.td, minWidth: 200 } },
+                          h('div', null, str(r.name) || str(r.id)),
+                          h('div', { style: { ...S.muted, fontFamily: 'var(--ds-font-family-code, monospace)', fontSize: 11 } }, str(r.id)),
+                        ),
+                        h('td', { style: { ...S.td, minWidth: 130 } }, str(r.group)),
+                        h('td', { style: { ...S.td, minWidth: 240 } },
+                          tags.length
+                            ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
+                              ...tags.map(tag => h('span', { key: tag, style: S.pill(true) }, tagLabels[tag])))
+                            : h('span', { style: S.muted }, t('routing.posUnconfirmed')),
+                        ),
+                        h('td', { style: { ...S.td, minWidth: 100, whiteSpace: 'nowrap' } },
+                          sourceLabels[str(r.source)] ?? t('routing.posUnconfirmed'),
+                        ),
+                      )
+                    })),
+                  ),
                 ),
+                pages > 1
+                  ? h('div', { style: { ...S.row, marginTop: 8 } },
+                    h('button', {
+                      type: 'button', style: S.btn, disabled: safePage <= 0,
+                      onClick: () => setPage(p => Math.max(0, p - 1)),
+                    }, t('cost.prevPage')),
+                    h('span', { style: S.muted }, ` ${safePage + 1} / ${pages} `),
+                    h('button', {
+                      type: 'button', style: S.btn, disabled: safePage + 1 >= pages,
+                      onClick: () => setPage(p => Math.min(pages - 1, p + 1)),
+                    }, t('cost.nextPage')),
+                  )
+                  : null,
               ),
         ),
       )
@@ -3563,7 +3858,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         // 两张卡都上报 dirty，供切 Tab 前的确认条使用。
         tab === 'routing' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
           h(PositionCard, { t, costService: activeCostService }),
-          h(ChainsTab, { t, form, revision, mutate, config, pi, onDirty: v => reportDirty('chains', v) }),
+          h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService, onDirty: v => reportDirty('chains', v) }),
           h(AccountsTab, { t, config, revision, mutate, applyPreset, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), availProjection, probeVerdicts }),
           h(AdvancedSettingsCard, { t, config, revision, mutate }),
         ) : null,
@@ -3721,6 +4016,25 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'chains.hintShort': '未配置链路时使用内置默认顺序；清空后恢复自动发现。',
       'chains.otherGroups': '其他链路（{n}）',
       'chains.cleared': '已清空自定义链路，改回自动发现（无需重启）',
+      'chains.generateAll': '按全部模型生成顺序',
+      'chains.generateConfirm': '确认覆盖当前顺序？',
+      'chains.generateHint': '一键按「模型定位」里全部模型（{n} 个）重排：先按服务商、再按模型名排序，重复的只保留一次。生成后仍是草稿，点「保存」才生效。',
+      'chains.generateCount': '会用模型定位里的 {n} 个模型覆盖本组顺序',
+      'chains.generateDisabled': '「模型定位」数据不可用（后台未就绪或版本不支持），不能一键生成；请手动添加步骤。',
+      'chains.generateLoading': '正在读取「模型定位」数据…',
+      'chains.searchPlaceholder': '搜索模型',
+      'chains.dragHint': '拖动可调整先后顺序',
+      'chains.moveUp': '上移一位',
+      'chains.moveDown': '下移一位',
+      'chains.selectHop': '选中第 {n} 步',
+      'chains.selectClear': '取消选择',
+      'chains.deleteSelected': '删除所选（{n}）',
+      'chains.confirmDeleteSelected': '确认删除所选 {n} 步？',
+      'chains.batchAdd': '批量添加（{n}）',
+      'chains.batchSelectAll': '全选',
+      'chains.batchClear': '清空',
+      'chains.batchAddConfirm': '加入 {n} 步',
+      'chains.batchEmpty': '没有匹配的模型，换个搜索词试试。',
       'accounts.errNoProvider': '账号「{name}」还没选服务商，保存已取消。',
       'accounts.errNoName': '第 {n} 个账号还没填名字，保存已取消（不想加就点删除）。',
       'accounts.errBlocked': '有 {n} 个账号没填完整（见下方红字），这次没有保存；补齐后再点保存。',
@@ -3966,6 +4280,25 @@ const en = {
       'chains.hintShort': 'No chains configured — built-in default order is used; clearing restores auto-discovery.',
       'chains.otherGroups': 'Other chains ({n})',
       'chains.cleared': 'Custom chains cleared — automatic discovery is active again (no restart)',
+      'chains.generateAll': 'Generate order from all models',
+      'chains.generateConfirm': 'Replace the current order?',
+      'chains.generateHint': 'Rebuilds this chain from every model in “Model positions” ({n}): sorted by provider, then by model id, duplicates dropped. It stays a draft — press Save to persist.',
+      'chains.generateCount': 'Will replace this chain with {n} models from Model positions',
+      'chains.generateDisabled': 'Model positions are unavailable (Host not ready or unsupported version), so one-click generation is disabled. Add steps manually.',
+      'chains.generateLoading': 'Reading model positions…',
+      'chains.searchPlaceholder': 'Search models',
+      'chains.dragHint': 'Drag to reorder',
+      'chains.moveUp': 'Move up',
+      'chains.moveDown': 'Move down',
+      'chains.selectHop': 'Select step {n}',
+      'chains.selectClear': 'Clear selection',
+      'chains.deleteSelected': 'Delete selected ({n})',
+      'chains.confirmDeleteSelected': 'Delete these {n} step(s)?',
+      'chains.batchAdd': 'Bulk add ({n})',
+      'chains.batchSelectAll': 'Select all',
+      'chains.batchClear': 'Clear',
+      'chains.batchAddConfirm': 'Add {n} step(s)',
+      'chains.batchEmpty': 'No matching model — try another search term.',
       'accounts.errNoProvider': 'Account "{name}" has no provider selected — save cancelled.',
       'accounts.errNoName': 'Account #{n} has no name — save cancelled (delete the row if you do not want it).',
       'accounts.errBlocked': '{n} account(s) are incomplete (see the red notes) — nothing was saved. Fix them and save again.',
@@ -4249,6 +4582,25 @@ const de = {
       'chains.hintShort': 'Keine Ketten konfiguriert – integrierte Standardreihenfolge wird verwendet; Löschen stellt die automatische Erkennung wieder her.',
       'chains.otherGroups': 'Weitere Ketten ({n})',
       'chains.cleared': 'Eigene Ketten gelöscht – automatische Erkennung ist wieder aktiv (kein Neustart)',
+      'chains.generateAll': 'Reihenfolge aus allen Modellen erzeugen',
+      'chains.generateConfirm': 'Aktuelle Reihenfolge ersetzen?',
+      'chains.generateHint': 'Baut diese Kette aus allen Modellen der „Modellpositionen“ neu auf ({n}): sortiert nach Anbieter, dann nach Modell-ID, Duplikate entfernt. Es bleibt ein Entwurf – erst „Speichern“ schreibt ihn.',
+      'chains.generateCount': 'Ersetzt diese Kette durch {n} Modelle aus den Modellpositionen',
+      'chains.generateDisabled': 'Modellpositionen nicht verfügbar (Host nicht bereit oder nicht unterstützte Version) – Erzeugen ist deaktiviert. Schritte bitte manuell hinzufügen.',
+      'chains.generateLoading': 'Modellpositionen werden gelesen…',
+      'chains.searchPlaceholder': 'Modelle suchen',
+      'chains.dragHint': 'Zum Umsortieren ziehen',
+      'chains.moveUp': 'Nach oben',
+      'chains.moveDown': 'Nach unten',
+      'chains.selectHop': 'Schritt {n} auswählen',
+      'chains.selectClear': 'Auswahl aufheben',
+      'chains.deleteSelected': 'Auswahl löschen ({n})',
+      'chains.confirmDeleteSelected': 'Diese {n} Schritte löschen?',
+      'chains.batchAdd': 'Sammelhinzufügen ({n})',
+      'chains.batchSelectAll': 'Alle auswählen',
+      'chains.batchClear': 'Leeren',
+      'chains.batchAddConfirm': '{n} Schritt(e) hinzufügen',
+      'chains.batchEmpty': 'Kein passendes Modell – anderer Suchbegriff hilft.',
       'accounts.errNoProvider': 'Konto „{name}“ hat keinen Anbieter ausgewählt – Speichern abgebrochen.',
       'accounts.errNoName': 'Konto #{n} hat keinen Namen – Speichern abgebrochen (löschen Sie die Zeile, wenn Sie es nicht möchten).',
       'accounts.errBlocked': '{n} Konto/Konten sind unvollständig (siehe rote Hinweise) – nichts wurde gespeichert. Beheben Sie das und speichern Sie erneut.',
@@ -4579,6 +4931,25 @@ const es = {
       'chains.hintShort': 'Sin cadenas configuradas: se usa el orden integrado; borrar restaura el descubrimiento automático.',
       'chains.otherGroups': 'Otras cadenas ({n})',
       'chains.cleared': 'Cadenas personalizadas borradas: el descubrimiento automático está activo de nuevo (sin reinicio)',
+      'chains.generateAll': 'Generar orden con todos los modelos',
+      'chains.generateConfirm': '¿Reemplazar el orden actual?',
+      'chains.generateHint': 'Reconstruye esta cadena con todos los modelos de «Posiciones de modelo» ({n}): ordenados por proveedor y luego por id, sin duplicados. Sigue siendo un borrador: pulsa Guardar para aplicarlo.',
+      'chains.generateCount': 'Reemplazará esta cadena por {n} modelos de Posiciones de modelo',
+      'chains.generateDisabled': 'Las posiciones de modelo no están disponibles (Host no listo o versión no compatible), así que la generación está desactivada. Añade los pasos a mano.',
+      'chains.generateLoading': 'Leyendo posiciones de modelo…',
+      'chains.searchPlaceholder': 'Buscar modelos',
+      'chains.dragHint': 'Arrastra para reordenar',
+      'chains.moveUp': 'Subir',
+      'chains.moveDown': 'Bajar',
+      'chains.selectHop': 'Seleccionar paso {n}',
+      'chains.selectClear': 'Quitar selección',
+      'chains.deleteSelected': 'Eliminar seleccionados ({n})',
+      'chains.confirmDeleteSelected': '¿Eliminar estos {n} pasos?',
+      'chains.batchAdd': 'Añadir en lote ({n})',
+      'chains.batchSelectAll': 'Seleccionar todo',
+      'chains.batchClear': 'Vaciar',
+      'chains.batchAddConfirm': 'Añadir {n} paso(s)',
+      'chains.batchEmpty': 'Ningún modelo coincide: prueba otra búsqueda.',
       'accounts.errNoProvider': 'La cuenta «{name}» no tiene proveedor seleccionado: no se guardó.',
       'accounts.errNoName': 'La cuenta n.º {n} no tiene nombre: no se guardó (borra la fila si no la quieres).',
       'accounts.errBlocked': '{n} cuenta(s) están incompletas (ver las notas rojas): no se guardó nada. Corrígelas y guarda de nuevo.',
@@ -4871,6 +5242,25 @@ const es = {
       'chains.hintShort': 'Aucune chaîne configurée — l’ordre par défaut intégré est utilisé ; l’effacement rétablit la détection automatique.',
       'chains.otherGroups': 'Autres chaînes ({n})',
       'chains.cleared': 'Chaînes personnalisées effacées — la détection automatique est de nouveau active (sans redémarrage)',
+      'chains.generateAll': 'Générer l’ordre avec tous les modèles',
+      'chains.generateConfirm': 'Remplacer l’ordre actuel ?',
+      'chains.generateHint': 'Reconstruit cette chaîne avec tous les modèles de « Positions des modèles » ({n}) : triés par fournisseur puis par id, doublons supprimés. Cela reste un brouillon — cliquez sur Enregistrer pour l’appliquer.',
+      'chains.generateCount': 'Remplacera cette chaîne par {n} modèles des positions',
+      'chains.generateDisabled': 'Les positions des modèles sont indisponibles (Host non prêt ou version non prise en charge) : la génération est désactivée. Ajoutez les étapes à la main.',
+      'chains.generateLoading': 'Lecture des positions des modèles…',
+      'chains.searchPlaceholder': 'Rechercher un modèle',
+      'chains.dragHint': 'Glissez pour réordonner',
+      'chains.moveUp': 'Monter',
+      'chains.moveDown': 'Descendre',
+      'chains.selectHop': 'Sélectionner l’étape {n}',
+      'chains.selectClear': 'Vider la sélection',
+      'chains.deleteSelected': 'Supprimer la sélection ({n})',
+      'chains.confirmDeleteSelected': 'Supprimer ces {n} étapes ?',
+      'chains.batchAdd': 'Ajout en lot ({n})',
+      'chains.batchSelectAll': 'Tout sélectionner',
+      'chains.batchClear': 'Vider',
+      'chains.batchAddConfirm': 'Ajouter {n} étape(s)',
+      'chains.batchEmpty': 'Aucun modèle correspondant — essayez un autre terme.',
       'accounts.errNoProvider': 'Le compte « {name} » n’a pas de fournisseur sélectionné — enregistrement annulé.',
       'accounts.errNoName': 'Le compte n°{n} n’a pas de nom — enregistrement annulé (supprimez la ligne si vous ne la souhaitez pas).',
       'accounts.errBlocked': '{n} compte(s) sont incomplets (voir les notes rouges) — rien n’a été enregistré. Corrigez-les puis enregistrez à nouveau.',
@@ -5116,6 +5506,25 @@ const es = {
       'chains.hintShort': 'Nenhuma cadeia configurada — a ordem padrão integrada é usada; limpar restaura a descoberta automática.',
       'chains.otherGroups': 'Outras cadeias ({n})',
       'chains.cleared': 'Cadeias personalizadas limpas — a descoberta automática está ativa novamente (sem reinício)',
+      'chains.generateAll': 'Gerar ordem com todos os modelos',
+      'chains.generateConfirm': 'Substituir a ordem atual?',
+      'chains.generateHint': 'Reconstrói esta cadeia com todos os modelos de “Posições de modelo” ({n}): ordenados por provedor e depois por id, sem duplicatas. Continua um rascunho — clique em Salvar para aplicar.',
+      'chains.generateCount': 'Substituirá esta cadeia por {n} modelos das posições',
+      'chains.generateDisabled': 'As posições de modelo não estão disponíveis (Host não pronto ou versão não suportada), então a geração está desativada. Adicione etapas manualmente.',
+      'chains.generateLoading': 'Lendo posições de modelo…',
+      'chains.searchPlaceholder': 'Pesquisar modelos',
+      'chains.dragHint': 'Arraste para reordenar',
+      'chains.moveUp': 'Mover para cima',
+      'chains.moveDown': 'Mover para baixo',
+      'chains.selectHop': 'Selecionar etapa {n}',
+      'chains.selectClear': 'Limpar seleção',
+      'chains.deleteSelected': 'Excluir selecionados ({n})',
+      'chains.confirmDeleteSelected': 'Excluir estas {n} etapas?',
+      'chains.batchAdd': 'Adicionar em lote ({n})',
+      'chains.batchSelectAll': 'Selecionar tudo',
+      'chains.batchClear': 'Limpar',
+      'chains.batchAddConfirm': 'Adicionar {n} etapa(s)',
+      'chains.batchEmpty': 'Nenhum modelo corresponde — tente outro termo.',
       'accounts.errNoProvider': 'Conta "{name}" não tem provedor selecionado — salvamento cancelado.',
       'accounts.errNoName': 'Conta #{n} não tem nome — salvamento cancelado (exclua a linha se não a desejar).',
       'accounts.errBlocked': '{n} conta(s) estão incompletas (veja os avisos vermelhos) — nada foi salvo. Corrija e salve novamente.',
@@ -5399,6 +5808,25 @@ const ru = {
       'chains.hintShort': 'Цепочки не настроены — используется встроенный порядок по умолчанию; очистка восстанавливает автообнаружение.',
       'chains.otherGroups': 'Другие цепочки ({n})',
       'chains.cleared': 'Пользовательские цепочки очищены — автообнаружение снова активно (без перезапуска)',
+      'chains.generateAll': 'Построить порядок по всем моделям',
+      'chains.generateConfirm': 'Заменить текущий порядок?',
+      'chains.generateHint': 'Пересобирает эту цепочку из всех моделей в «Позициях моделей» ({n}): сортировка по провайдеру, затем по id, дубликаты удаляются. Это по-прежнему черновик — нажмите «Сохранить».',
+      'chains.generateCount': 'Заменит цепочку на {n} моделей из позиций',
+      'chains.generateDisabled': 'Позиции моделей недоступны (хост не готов или версия не поддерживается), поэтому построение отключено. Добавьте шаги вручную.',
+      'chains.generateLoading': 'Чтение позиций моделей…',
+      'chains.searchPlaceholder': 'Поиск моделей',
+      'chains.dragHint': 'Перетащите, чтобы изменить порядок',
+      'chains.moveUp': 'Вверх',
+      'chains.moveDown': 'Вниз',
+      'chains.selectHop': 'Выбрать шаг {n}',
+      'chains.selectClear': 'Снять выделение',
+      'chains.deleteSelected': 'Удалить выбранные ({n})',
+      'chains.confirmDeleteSelected': 'Удалить эти шаги ({n})?',
+      'chains.batchAdd': 'Массовое добавление ({n})',
+      'chains.batchSelectAll': 'Выбрать все',
+      'chains.batchClear': 'Очистить',
+      'chains.batchAddConfirm': 'Добавить шагов: {n}',
+      'chains.batchEmpty': 'Нет подходящих моделей — попробуйте другой запрос.',
       'accounts.errNoProvider': 'У аккаунта «{name}» не выбран провайдер — сохранение отменено.',
       'accounts.errNoName': 'У аккаунта №{n} нет названия — сохранение отменено (удалите строку, если она не нужна).',
       'accounts.errBlocked': '{n} аккаунтов неполные (см. красные примечания) — ничего не сохранено. Исправьте их и сохраните снова.',

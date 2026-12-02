@@ -2,6 +2,30 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.25.0
+
+功能版本（2.24.4 → 2.25.0，2026-12-02）：路由设置的链路编辑器新增「按模型定位一键生成顺序」与整套智能编辑（模型搜索、provider 收窄、批量增删、拖动排序）。
+
+### 新增
+
+- **一键按「模型定位」全部模型生成某档链路的备用顺序**：每个链路分组头部新增按钮，点击后把 `modelPositions()` 返回的**全部** rows 按 `{provider: row.group, model: row.id}` 依次写进该组的 hops。排序是确定性的（先按 `group`、再按 `id` 升序），同 provider + model 只保留一次；空行（缺 group 或 id）直接跳过，不编造。生成结果**仍是草稿态**，必须用户点「保存」才落库（沿用现有 `dirty` / `save` 机制，不自动保存），并走两段式确认避免误覆盖手写顺序。数据源不可用（`costService.modelPositions` 缺失、`res.ok !== true`、`enabled === false` 或抛错）时按钮禁用并给出 `S.muted` 说明，绝不造假数据。
+- **hop 行模型搜索**：每行一个搜索框，实时过滤该行模型下拉的候选项（模型 id / 名称大小写不敏感模糊匹配）。搜索词存在独立的 `hopQuery` 状态，不写进 `groups`，因此纯搜索不会把草稿误判成「未保存」。
+- **按 provider 收窄模型候选**：沿用现有「provider 下拉 + model 下拉」语义，直接用当前 hop 的 provider 值收窄模型候选（`pi.models[].group` 归属），没有新增独立过滤控件；目录里查不到该 provider 的模型时保持全量，避免下拉变空。
+- **批量添加**：可折叠的「批量添加」区域，按当前搜索词过滤出的候选模型列表（checkbox），支持全选 / 清空后一次加入多个 hop，provider 归属随候选一起写入。
+- **批量删除**：hop 行前新增 checkbox + 「删除所选」按钮，仍然走两段式确认（`confirmKey = b{组号}`），任何结构变更后自动清空勾选以免序号漂移删错行。
+- **拖动排序**：hop 行支持 HTML5 `draggable` + `onDragStart` / `onDragOver` / `onDrop` / `onDragEnd` 重排；**保留现有 ↑ ↓ 按钮**作为可访问 / 无拖拽环境的回退。
+- **逐台模型定位表客户端分页**：`PositionCard` 的「逐台模型定位表」超过 20 行时按 `PAGE_SIZE = 20` 客户端分页（上一页 / 下一页），仅数据行 `tbody` 分页，表头、置顶说明与规则区保持不变；数据行变化时回到第 1 页，并有 `safePage` 越界自纠（行数减少不会停在无效页）。文案复用既有 `cost.prevPage` / `cost.nextPage`，首页禁用上一页、末页禁用下一页。纯前端切片，`modelPositions()` 仍一次返回全量 rows，未改 Remote API / 服务端。
+- 新增 5 个纯函数（`filterModelOptions` / `narrowByProvider` / `withSelected` / `buildAllModelHops` / `reorderHops`）与带 provider 归属的 `modelCatalog`；新增 `chains.*` 共 19 个 key 的 7 语（zh/en/de/es/fr/pt/ru）内联字典文案（`chains.*` 现有 33 个 = 原有 14 + 新增 19，七语完全一致），`locale/*.json` 未加入 `chains.*`。
+
+### 验证
+
+- `node --check client.js`：EXIT=0
+- `node scripts/run-tests.mjs`（全量门禁，43 个 suite 含 Electron runtime）：tests 654 / pass 654 / fail 0 / skipped 0，EXIT=0
+- `node --test test/chain-editor.test.mjs`：8/8 通过，EXIT=0
+- `node --test test/free-ui-chain.test.mjs`（既有守卫回归，含 P1-2 / I18N-1..5）：25/25 通过，EXIT=0
+- 版本三处一致：package.json / client.js `PLUGIN_VERSION` / CHANGELOG 均为 2.25.0
+- 独立验证者复跑：全量门禁 654/654 pass, EXIT=0
+
 ## 2.24.4
 
 补丁版本（2.24.3 → 2.24.4，2026-12-02）：修复设置页账号池表格溢出外层卡片、失败分类漏判「模型永久失效」、兜底轮把已证明必死的路由排在前面；按语义 patch 递增。
