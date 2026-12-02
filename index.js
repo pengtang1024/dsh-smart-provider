@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { Config } from './schema.js'
 import { yaml } from './registry/registry-lib.mjs'
 import { SmartAdapter } from './lib/adapter.js'
-import { discoverAutoChain, deriveTierChains, migrateChainKeys } from './lib/chains.js'
+import { discoverAutoChain, deriveOrderedChain, migrateChainKeys } from './lib/chains.js'
 import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
 import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
 import { CostMeter, readLedgerRows, LEDGER_READ_CAP_BYTES } from './lib/cost-meter.js'
@@ -399,7 +399,7 @@ export function apply(ctx, config = Config({})) {
     }, 'dsh-smart-provider.health-hydration')
   }
 
-  // P1 stage 3: single source of truth for the live adapter state. The
+  // P1 single-chain: single source of truth for the live adapter state. The
   // ledger-mix injection (sync effect) and async chain discovery BOTH call
   // adapter.reconfigure(), which is a FULL replacement — writing a partial
   // snapshot captured at apply() time lets the later one silently erase the
@@ -413,13 +413,14 @@ export function apply(ctx, config = Config({})) {
     // timeoutMs while still inheriting the merged chains + accounts + ranking.
     adapter.reconfigure({ chains: lateChains, accounts: lateAccounts, ranking: lateRanking, ...extra })
   }
-  // Volatile edits re-derive values from raw config; reconcile them with the P1
-  // late state so a settings-page edit cannot silently erase tier chains or the
-  // ledger-injected mix. User authority always wins; otherwise keep the derived
-  // pieces. Kept as helpers so the handler stays a thin orchestrator.
+  // Volatile edits re-derive values from raw config; reconcile them with the
+  // late state so a settings-page edit cannot silently erase the discovered
+  // smart chain or the ledger-injected mix. User authority always wins;
+  // otherwise keep the derived pieces. Kept as helpers so the handler stays a
+  // thin orchestrator.
   const reconcileChainsForVolatile = nextChains => {
     if (nextChains) lateChains = nextChains // explicit user config wins
-    // else keep the derived tier chains (do NOT regress to undefined)
+    // else keep the derived smart chain (do NOT regress to undefined)
     return lateChains
   }
   const reconcileAccountsForVolatile = nextAccounts => {
@@ -680,23 +681,27 @@ export function apply(ctx, config = Config({})) {
         ctx.logger?.info?.('dsh-smart-provider: no provider models discovered; auto chain stays empty (honest)')
         return
       }
-      // P1 stage 3: differentiate the four virtual models from the SAME neutral
-      // pool. `isFree` must be real price evidence: priceForExact's exact-row
-      // result with estimated !== true (a name-only "free" hop resolves to an
-      // estimated tier hint and must NOT lead the cost chain — SPEC C4).
+      // One catalog model, one chain. ranking.strategy only biases the order
+      // inside that chain; balanced (default/missing) and all other presets
+      // keep the neutral discovery order. `isFree` must be real price evidence:
+      // priceForExact's exact-row result with estimated !== true (a name-only
+      // "free" hop resolves to an estimated tier hint — SPEC C4).
       const isFree = hop => {
         const price = priceForExact(hop.provider, hop.model)
         return price?.estimated !== true && price?.priceTier === 'free'
       }
       // Speed evidence is in-process and cold-start-empty; snapshot once per
       // refresh and use the same implicit hop key as the account pool. Without
-      // measurements every hop is unranked, so speed === neutral (honest).
+      // measurements every hop is unranked, so speed-first === neutral (honest).
       const evidence = adapter.accountPool?.readSpeedEvidence?.() ?? {}
       const ttftFor = hop => evidence[implicitAccountId(hop.provider, hop.model)]?.ttftMs
-      const tierChains = deriveTierChains(auto, { isFree, ttftFor })
-      lateChains = tierChains
+      const rawStrategy = unwrap(config.ranking)?.strategy
+      const strategy = RANKING_STRATEGIES.some(s => s.id === rawStrategy) ? rawStrategy : 'balanced'
+      const ordered = deriveOrderedChain(auto, strategy, { isFree, ttftFor })
+      lateChains = { smart: ordered }
       commitLateState()
-      ctx.logger?.info?.('dsh-smart-provider: discovered %d neutral auto hop(s) from live registry', auto.length)
+      ctx.logger?.info?.('dsh-smart-provider: discovered %d auto hop(s) from live registry (ranking strategy: %s)',
+        ordered.length, strategy)
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: auto-chain discovery failed (staying empty): %o', error)
     }
@@ -814,8 +819,9 @@ export function apply(ctx, config = Config({})) {
         // health/routing can flip the pool's health wiring and the ranking
         // rewrite must not resurrect a registry the user just opted out of.
         applyHealthUpdate()
-        // P1: converge volatile edits onto the single late state instead of
-        // pushing raw values that would erase tier chains / effectiveMix.
+        // Converge volatile edits onto the single late state instead of
+        // pushing raw values that would erase the discovered smart chain /
+        // effectiveMix.
         reconcileChainsForVolatile(nextChains)
         reconcileAccountsForVolatile(nextAccounts)
         lateRanking = reconcileRankingForVolatile(withRouting(unwrap(config.ranking)))

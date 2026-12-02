@@ -8,7 +8,7 @@
  *  3. an explicit user tokenMix blocks only the mix injection — the
  *     reliability evidence is still injected and both coexist;
  *  4. on a default cold start the final reconfigure keeps both the derived
- *     tier chains and the injected reliabilityEvidence (no cross-effect loss).
+ *     smart chain and the injected reliabilityEvidence (no cross-effect loss).
  *
  * Like test/p1-wiring.test.mjs this suite imports the real index.js, which
  * loads DSH packages from the Electron app.asar. It therefore runs under the
@@ -221,7 +221,7 @@ test('explicit user tokenMix coexists with the injected reliabilityEvidence', el
   }
 })
 
-test('default cold start: last reconfigure keeps tier chains + reliabilityEvidence', electronOnly, async () => {
+test('default cold start: last reconfigure keeps smart chain + reliabilityEvidence', electronOnly, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'd1d2-cross-'))
   try {
     writeFileSync(join(dir, 'cost.jsonl'),
@@ -236,8 +236,8 @@ test('default cold start: last reconfigure keeps tier chains + reliabilityEviden
 
     assert.ok(reconfigureCalls.length >= 1)
     const last = reconfigureCalls.at(-1)
-    assert.deepEqual(Object.keys(last.chains ?? {}).sort(), ['balanced', 'cost', 'smart', 'speed'],
-      'all four derived tier chains must survive the final reconfigure')
+    assert.deepEqual(Object.keys(last.chains ?? {}), ['smart'],
+      'the single smart chain must survive the final reconfigure')
     assert.deepEqual(last.ranking?.reliabilityEvidence?.['acc-a'], { ...EXPECTED },
       'reliability evidence must also survive (no cross-effect overwrite)')
   } finally {

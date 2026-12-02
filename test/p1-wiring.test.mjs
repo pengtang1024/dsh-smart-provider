@@ -2,10 +2,10 @@
  * P1 stage-3 wiring tests: the two already-delivered pure helpers must be
  * connected into the REAL index.js apply() production path.
  *
- *  1. discovered chains -> deriveTierChains -> reconfigure({chains}) carries
- *     all four virtual tier keys (balanced/cost/speed/smart);
- *  2. isFree comes from priceForExact's exact price evidence, never from a
- *     model name containing "free" (SPEC C4 regression guard);
+ *  1. discovered chains -> deriveOrderedChain -> reconfigure({chains}) carries
+ *     exactly one virtual key (smart) ordered by the ranking strategy;
+ *  2. cost-first isFree comes from priceForExact's exact price evidence, never
+ *     from a model name containing "free" (SPEC C4 regression guard);
  *  3. an explicitly configured `chains` block stays authoritative;
  *  4. the cold-start ledger token mix is injected as ranking.effectiveMix and
  *     actually changes scoreAccounts' cost factor, unless the user configured
@@ -81,7 +81,7 @@ function ledgerRows(count, input, output) {
   return Array.from({ length: count }, () => ({ input_tokens: input, output_tokens: output }))
 }
 
-test('auto-chain discovery reconfigure carries all four derived tier chains', async () => {
+test('auto-chain discovery reconfigure carries exactly one smart chain', async () => {
   // Hermetic costDir: a default one would read the user's real ~70MB ledger.
   const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
   try {
@@ -95,20 +95,16 @@ test('auto-chain discovery reconfigure carries all four derived tier chains', as
 
   assert.ok(reconfigureCalls.length >= 1, 'discovery must reach adapter.reconfigure()')
   const { chains } = reconfigureCalls.at(-1)
-  assert.ok(chains, 'reconfigure must receive a chains object')
-  assert.deepEqual(Object.keys(chains).sort(), ['balanced', 'cost', 'smart', 'speed'],
-    'all four virtual models must get their own derived chain')
+  assert.deepEqual(Object.keys(chains ?? {}), ['smart'],
+    'discovery produces one virtual smart chain, not four tier entries')
   assert.deepEqual(chains.smart, [
     { provider: 'p-alpha', model: 'a-1' },
     { provider: 'p-beta', model: 'b-1' },
   ])
-  // Cold start has no measured TTFT, so the speed chain must honestly equal
-  // the neutral chain (documented limitation, not a defect).
-  assert.deepEqual(chains.speed, chains.smart)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('free chain head needs exact price evidence, not a "free" model name (C4)', async () => {
+test('cost-first smart head needs exact price evidence, not a "free" model name (C4)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
   try {
   const { apply } = await import('../index.js')
@@ -118,14 +114,15 @@ test('free chain head needs exact price evidence, not a "free" model name (C4)',
       ? ['hy4flash-free', 'alpha-model']
       : ['hy4-flash-free'],
   })
-  apply(ctx, { health: false, costDir: dir })
+  apply(ctx, { health: false, costDir: dir, ranking: { strategy: 'cost-first' } })
   await flush(); await flush()
 
   const { chains } = reconfigureCalls.at(-1)
-  assert.equal(chains.cost[0].provider, 'x-opencode-free',
-    'only the exact zero-price row may lead the cost chain')
-  assert.notEqual(chains.cost[0].model, 'hy4flash-free',
-    'a name-only "free" hop must not be promoted to the cost head')
+  assert.deepEqual(Object.keys(chains ?? {}), ['smart'])
+  assert.equal(chains.smart[0].provider, 'x-opencode-free',
+    'only the exact zero-price row may lead the cost-first smart chain')
+  assert.notEqual(chains.smart[0].model, 'hy4flash-free',
+    'a name-only "free" hop must not be promoted to the head')
 
   // Ground the assertion in the real price evidence the wiring must consult.
   const nameOnly = priceForExact('workbuddy', 'hy4flash-free')
@@ -224,7 +221,7 @@ test('explicit tokenMix blocks the cold-start ledger injection', async () => {
   }
 })
 
-test('default startup: last reconfigure carries BOTH 4 tier chains and effectiveMix', async () => {
+test('default startup: last reconfigure carries BOTH the smart chain and effectiveMix', async () => {
   // Realistic cold start: no explicit chains, no explicit tokenMix, a ledger
   // with >=20 samples, AND live providers for chain discovery. Both effects
   // fire; reconfigure() is a FULL replacement, so the later one must not
@@ -243,9 +240,8 @@ test('default startup: last reconfigure carries BOTH 4 tier chains and effective
 
     assert.ok(reconfigureCalls.length >= 1, 'at least one reconfigure must happen')
     const last = reconfigureCalls.at(-1) // final live adapter state
-    assert.deepEqual(Object.keys(last.chains ?? {}).sort(),
-      ['balanced', 'cost', 'smart', 'speed'],
-      'final state must hold the 4 differentiated tier chains')
+    assert.deepEqual(Object.keys(last.chains ?? {}), ['smart'],
+      'final state must hold the discovered smart chain')
     assert.ok(last.ranking?.effectiveMix,
       'final state must ALSO hold the ledger-derived effectiveMix (not overwritten)')
     assert.equal(last.ranking.effectiveMix.input, 0.1)
@@ -255,7 +251,7 @@ test('default startup: last reconfigure carries BOTH 4 tier chains and effective
   }
 })
 
-test('volatile update preserves tierChains + effectiveMix (no explicit config)', async () => {
+test('volatile update preserves smart chain + effectiveMix (no explicit config)', async () => {
   // A settings-page volatile edit (e.g. changing strategy/weights/routing)
   // must NOT erase the P1 state. The volatile handler reconfigures from raw
   // config values; without converging on the late state it pushes nextChains=
@@ -281,8 +277,7 @@ test('volatile update preserves tierChains + effectiveMix (no explicit config)',
 
     // Sanity: before the edit, both P1 pieces are present.
     const before = reconfigureCalls.at(-1)
-    assert.deepEqual(Object.keys(before.chains ?? {}).sort(),
-      ['balanced', 'cost', 'smart', 'speed'], 'tier chains present before edit')
+    assert.deepEqual(Object.keys(before.chains ?? {}), ['smart'], 'smart chain present before edit')
     assert.ok(before.ranking?.effectiveMix, 'effectiveMix present before edit')
 
     // Settings page changes a ranking field and fires the volatile event.
@@ -290,9 +285,8 @@ test('volatile update preserves tierChains + effectiveMix (no explicit config)',
     emit('loader/volatile-update', ['ranking'])
 
     const last = reconfigureCalls.at(-1)
-    assert.deepEqual(Object.keys(last.chains ?? {}).sort(),
-      ['balanced', 'cost', 'smart', 'speed'],
-      'volatile ranking edit must NOT drop the derived tier chains')
+    assert.deepEqual(Object.keys(last.chains ?? {}), ['smart'],
+      'volatile ranking edit must NOT drop the discovered smart chain')
     assert.ok(last.ranking?.effectiveMix,
       'volatile ranking edit must PRESERVE the injected effectiveMix')
     assert.equal(last.ranking.effectiveMix.input, 0.1)
@@ -311,7 +305,7 @@ test('volatile update: explicit user chains / tokenMix stay authoritative', asyn
   try {
   const { apply } = await import('../index.js')
   // User explicitly configured chains via a volatile ref; a volatile edit must
-  // follow the NEW user value, not the derived tier chains.
+  // follow the NEW user value, not the derived smart chain.
   const chainsHolder = { value: { smart: [{ provider: 'mine', model: 'private' }] } }
   const rankingHolder = { value: { tokenMix: { input: 3, output: 7 } } }
   const config = {
@@ -347,7 +341,7 @@ test('volatile accounts edit survives a later chain discovery (single late state
   // The settings page can edit accounts via a volatile ref. A later registry
   // refresh (llm/models-updated -> refreshDiscoveredChains -> commitLateState)
   // must NOT revert accounts to the startup snapshot. All P1 pieces must
-  // survive together: the 4 tier chains and the ledger-injected effectiveMix.
+  // survive together: the smart chain and the ledger-injected effectiveMix.
   const dir = mkdtempSync(join(tmpdir(), 'p1-accounts-'))
   try {
     writeFileSync(join(dir, 'cost.jsonl'),
@@ -371,8 +365,7 @@ test('volatile accounts edit survives a later chain discovery (single late state
     // Sanity: startup state holds the startup accounts + all P1 pieces.
     const before = reconfigureCalls.at(-1)
     assert.deepEqual(before.accounts, startupAccounts, 'startup accounts present before edit')
-    assert.deepEqual(Object.keys(before.chains ?? {}).sort(),
-      ['balanced', 'cost', 'smart', 'speed'], 'tier chains present before edit')
+    assert.deepEqual(Object.keys(before.chains ?? {}), ['smart'], 'smart chain present before edit')
     assert.ok(before.ranking?.effectiveMix, 'effectiveMix present before edit')
 
     // 1) settings page changes accounts, fires the volatile event.
@@ -388,9 +381,8 @@ test('volatile accounts edit survives a later chain discovery (single late state
     const last = reconfigureCalls.at(-1)
     assert.deepEqual(last.accounts, userAccounts,
       'chain discovery must NOT revert accounts to the startup snapshot')
-    assert.deepEqual(Object.keys(last.chains ?? {}).sort(),
-      ['balanced', 'cost', 'smart', 'speed'],
-      'the 4 tier chains must still be present after discovery')
+    assert.deepEqual(Object.keys(last.chains ?? {}), ['smart'],
+      'the smart chain must still be present after discovery')
     assert.ok(last.ranking?.effectiveMix,
       'the ledger-injected effectiveMix must still be present after discovery')
     assert.equal(last.ranking.effectiveMix.input, 0.1)

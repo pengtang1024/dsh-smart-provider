@@ -57,10 +57,26 @@ function adapterWith({ chains, routes = [], runtime } = {}) {
 // 1. listModels: contextWindow from the cached first-hop route metadata
 // ---------------------------------------------------------------------------
 
-test('listModels lists the 4 single-segment virtual models with contextWindow from the first hop', async () => {
+test('listModels lists exactly one smart model with contextWindow from the first hop', async () => {
   const adapter = adapterWith({
-    // All four MODEL_TIERS keys are configured here to exercise the
-    // per-first-hop window inheritance; listing itself is unconditional.
+    chains: {
+      smart: [{ provider: 'hopA', model: 'big' }],
+    },
+    routes: discoveredRoutes,
+  })
+  const models = await adapter.listModels('smart')
+  assert.deepEqual(models.map(m => m.id), ['smart'],
+    'catalog exposes exactly one listed virtual model, never the tier aliases')
+  const smart = models[0]
+  assert.equal(smart.name, '智能', 'name comes from the locale channel')
+  assert.equal(smart.provider, 'smart')
+  assert.equal(smart.contextWindow, 200000, 'inherits the first hop real window')
+})
+
+// Regression: legacy chain keys remain readable, but the catalog still exposes
+// only `smart` (migrateChainKeys maps auto→smart and drops retired aliases).
+test('listModels lists only smart even when legacy chain keys are configured', async () => {
+  const adapter = adapterWith({
     chains: {
       balanced: [{ provider: 'hopA', model: 'big' }],
       cost: [{ provider: 'hopA', model: 'big' }],
@@ -70,46 +86,12 @@ test('listModels lists the 4 single-segment virtual models with contextWindow fr
     routes: discoveredRoutes,
   })
   const models = await adapter.listModels('smart')
-  const byId = new Map(models.map(m => [m.id, m]))
-  assert.deepEqual(models.map(m => m.id), ['smart', 'balanced', 'cost', 'speed'],
-    'catalog is exactly the 4 single-segment virtual models, never the 24 combination ids')
-  // Names are locale-channel values (SPEC §2.1/§3), not hardcoded "Smart ...".
-  const zhNames = { balanced: '均衡', cost: '省钱', speed: '效率', smart: '智能' }
-  for (const [id, name] of Object.entries(zhNames)) {
-    assert.equal(byId.get(id).name, name, `${id} name comes from the locale channel`)
-    assert.equal(byId.get(id).contextWindow, 200000, `${id} inherits the first hop real window`)
-  }
-  for (const m of models) {
-    assert.equal(m.provider, 'smart')
-    assert.ok(Number.isInteger(m.contextWindow) && m.contextWindow > 0, `every virtual model carries a positive contextWindow (${m.id})`)
-  }
-})
-
-// Regression: a real migrated config can contain ONLY `chains.smart`
-// (migrateChainKeys maps auto→smart and drops retired aliases). The locked
-// 4-virtual-model catalog must not collapse to a single "smart" entry.
-test('listModels lists all 4 tiers when only chains.smart is configured', async () => {
-  const adapter = adapterWith({
-    chains: {
-      smart: [{ provider: 'hopA', model: 'big' }],
-    },
-    routes: discoveredRoutes,
-  })
-  const models = await adapter.listModels('smart')
-  assert.deepEqual(models.map(m => m.id), ['smart', 'balanced', 'cost', 'speed'],
-    'all 4 single-segment tiers are listed even with a single smart key')
-  const byId = new Map(models.map(m => [m.id, m]))
+  assert.deepEqual(models.map(m => m.id), ['smart'],
+    'legacy ids are requestable biases, not separately listed models')
   for (const m of models) {
     assert.equal(m.provider, 'smart')
     assert.ok(Number.isInteger(m.contextWindow) && m.contextWindow > 0,
-      `${m.id} carries a positive contextWindow with only chains.smart configured`)
-  }
-  // Missing tiers resolve through the smart-chain fallback, so their windows
-  // match smart's; none is an empty/UNKNOWN_MODEL chain or a fabricated value.
-  const smartWindow = byId.get('smart').contextWindow
-  for (const id of ['balanced', 'cost', 'speed']) {
-    assert.equal(byId.get(id).contextWindow, smartWindow,
-      `${id} inherits the smart chain window via the resolveChain fallback`)
+      `${m.id} carries a positive contextWindow with legacy chain keys configured`)
   }
 })
 
