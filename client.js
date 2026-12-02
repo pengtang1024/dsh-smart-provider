@@ -893,6 +893,24 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
         gap: 4, maxHeight: 190, overflowY: 'auto', marginTop: 6,
       },
+      layerStack: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 },
+      layer: {
+        border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
+        background: 'var(--dsw-alias-bg-layer-1)', minWidth: 0, overflow: 'clip',
+      },
+      layerSummary: {
+        cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: 8,
+        padding: '10px 14px', color: 'var(--dsw-alias-label-primary)',
+        fontSize: 14, fontWeight: 500, lineHeight: '20px', userSelect: 'none',
+      },
+      layerChevron: {
+        flex: 'none', fontSize: 12, color: 'var(--dsw-alias-label-tertiary)',
+        transition: 'transform .15s ease', lineHeight: 1,
+      },
+      layerHint: { fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)', fontWeight: 400 },
+      layerBody: {
+        padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0,
+      },
     }
 
     function Field({ label, children, help }) {
@@ -921,6 +939,23 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           style: { cursor: 'pointer', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '20px' },
         }, t('advanced.title')),
         h('div', { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } }, children),
+      )
+    }
+
+    // R1 progressive-disclosure layer: default closed, browser-owned state.
+    // Advanced layers carry data-advanced="true" for tests and future styling.
+    function Layer({ title, hint, defaultOpen, children, advanced }) {
+      return h('details', {
+        style: S.layer,
+        open: defaultOpen === true,
+        ...(advanced ? { 'data-advanced': 'true' } : {}),
+      },
+        h('summary', { style: S.layerSummary },
+          h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+          h('span', { style: { flex: 1, minWidth: 0 } }, title),
+          hint ? h('span', { style: S.layerHint }, hint) : null,
+        ),
+        h('div', { style: S.layerBody }, children),
       )
     }
 
@@ -974,7 +1009,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       return out
     }
-    function Overview({ t, localConfig, pi, availProjection, probeVerdicts, probeEnabled, probeDiag, onProbe, applyPreset, working, presetNotice, costService, onOpenCost }) {
+    function Overview({ t, localConfig, pi, availProjection, probeVerdicts, probeEnabled, probeDiag, onProbe, applyPreset, working, presetNotice, costService, onOpenCost, showDetails = true, detailsOnly = false }) {
       const cfg = obj(localConfig)
       const configuredChains = obj(cfg.chains)
       const chainCount = Object.keys(configuredChains).length
@@ -1083,137 +1118,122 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const heroExplain = rankingOn
         ? fmt(t, 'hero.configuredExplain', { strategy: strategyName })
         : t('hero.defaultExplain')
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-        // ① 状态条：只陈述 configForms 里真实写入的事实，不假装运行状态。
-        h('div', { style: S.hero },
-          h('div', { style: S.heroTitle }, heroTitle),
-          h('div', { style: S.heroText }, heroExplain),
-          h('div', { style: { ...S.muted, marginTop: 2 } },
-            `v${PLUGIN_VERSION} · `,
-            h('a', {
-              href: 'https://github.com/pengtang1024/dsh-smart-provider',
-              target: '_blank', rel: 'noopener noreferrer',
-              style: { ...S.muted, textDecoration: 'none' },
-            }, '⭐ ' + t('star.link')),
-          ),
-          // 事实与健康摘要并入同一张 hero：一行配置事实 + 一行可点击健康摘要，
-          // 不再让 KV 卡与提示行卡各占一屏。数字仍只来自 configForms/真实快照。
-          h('div', { style: { ...S.heroText, marginTop: 2 } },
-            fmt(t, 'overview.factLine', { chains: chainsLabel, accounts, strategy: rankingOn ? strategyName : t('status.builtinDefault') }),
-          ),
-          h('button', {
-            type: 'button', onClick: () => onOpenCost?.(),
-            style: { ...S.muted, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, border: 'none', background: 'none' },
-          }, `${healthText} ›`),
+      const heroCard = h('div', { style: S.hero },
+        h('div', { style: S.heroTitle }, heroTitle),
+        h('div', { style: S.heroText }, heroExplain),
+        h('div', { style: { ...S.muted, marginTop: 2 } },
+          `v${PLUGIN_VERSION} · `,
+          h('a', {
+            href: 'https://github.com/pengtang1024/dsh-smart-provider',
+            target: '_blank', rel: 'noopener noreferrer',
+            style: { ...S.muted, textDecoration: 'none' },
+          }, '⭐ ' + t('star.link')),
         ),
-        // ② 首屏主操作：先让用户"选择怎么选"，紧贴状态条，不再被模型大卡挡在下面。
-        h('div', { style: S.card },
-          h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('preset.pick')),
-          h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
-            choices.map(c => h('button', {
-              key: c.id, type: 'button', disabled: !!working,
-              style: S.choiceBtn(rankingOn && strategy === c.id),
-              onClick: () => applyPreset?.(c.id),
-            },
-              h('span', { style: S.choiceTitle }, c.title),
-              h('span', { style: S.choiceSub }, c.sub),
-            )),
-          ),
-          working ? h('div', { style: { ...S.muted, marginTop: 8 } }, t('preset.applying')) : null,
-          // ③ 点击反馈就近可见：{ok,msg} 结构化状态，成功绿、失败红（不靠文案猜颜色）。
-          presetNotice ? h('div', { style: { ...(presetNotice.ok ? S.ok : S.err), marginTop: 8 } }, presetNotice.msg) : null,
+        h('div', { style: { ...S.heroText, marginTop: 2 } },
+          fmt(t, 'overview.factLine', { chains: chainsLabel, accounts, strategy: rankingOn ? strategyName : t('status.builtinDefault') }),
         ),
-        // 已识别模型：计数摘要 + 展开。首屏只有数量与可见的探测按钮，
-        //    pill 墙、长说明与诊断都收进 details（信息不丢，但不占首屏）。
-        h('details', { style: S.card },
-          h('summary', { style: S.summary },
-            piLoaded
-              ? fmt(t, 'pi.availableN', { models: modelCount, providers: providerCount })
-              : t('pi.available'),
-            fmt(t, 'pi.freeCount', { n: maybeFreeModels.length }),
-            probeEnabled && maybeFreeModels.length > 0
-              ? h('button', {
-                type: 'button', style: { ...S.btn },
-                onClick: e => { e.preventDefault(); onProbe?.(maybeFreeModels, true) },
-              }, t('pi.probeBtn'))
-              : null,
-          ),
-          h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 } },
-            !piLoaded
-              ? h('div', { style: S.muted }, t('pi.loading'))
-              : (providerCount === 0 && modelCount === 0)
-                ? h('div', { style: S.muted }, t('pi.empty'))
-                : h('div', null,
-                  h(KV, { k: t('pi.providers'), v: providerCount }),
-                  h(KV, { k: t('pi.models'), v: modelCount }),
-                  providerCount > 0
-                    ? h('div', { style: { ...S.muted, marginTop: 4 } },
-                      fmt(t, 'pi.providerNames', {
-                        // 不截断：旧版 .slice(0,6) 把排在目录后面的 Smart Gateway
-                        // 切掉，导致"插件自己提供的没放进去"。全部列出，并对
-                        // 元 provider（智能路由，非独立模型提供商）显式标注类型。
-                        names: arr(pi.providers).map(p => {
-                          const id = str(p?.id)
-                          const name = str(p?.name) || id
-                          return id === 'smart' ? t('pi.smartTag') : name
-                        }).join('、'),
-                      }))
-                    : null,
-                  // task-106 二次分区：① "可能免费"区（宽松判据，零样本也进，
-                  // 标资费未确认）；② 其余已登记模型折叠区。不挡任何模型。
-                  h('details', { style: { marginTop: 6 } },
-                    h('summary', { style: { cursor: 'pointer', fontSize: 12 } }, t('pi.maybeFree')),
-                    h('div', { style: { marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 } },
-                      maybeFreeModels.length > 0
-                        ? maybeFreeModels.map(m => {
-                          const id = str(m?.id ?? m)
-                          const st = statusOf(id)
-                          const tagged = freeTagOf(obj(tupleScope(availProjection, id, str(m?.group)))[id])
-                          const probe = str(obj(probeVerdicts)[`${str(m?.group)}/${id}`])
-                          // NF3 wording: only measured evidence (Host tag or probe
-                          // verdict) says "已确认免费"; weak/declaration stays
-                          // "可能免费（未实测）". Zero samples still "暂无数据",
-                          // never "不可用".
-                          const confirmed = tagged?.level === 'measured' || probe === 'free'
-                          const label = confirmed ? t('pi.freeConfirmedTag') : t('pi.freePossibleTag')
-                          const samples = st.samples ?? 0
-                          const dataLabel = st.key === 'healthy' ? t('pi.availableTag')
-                            : samples > 0 ? t('pi.unknownTag') : t('health.stateUnknown')
-                          return h('span', { key: id, style: S.pill(st.key === 'healthy') },
-                            `${str(m?.name) || id} · ${label} · ${dataLabel}`)
-                        })
-                        : h('div', { style: S.muted }, t('pi.noMaybeFree')),
-                    ),
-                    h('div', { style: { ...S.muted, marginTop: 4, fontSize: 11 } }, t('pi.freeModelsHint')),
-                    // 其余已登记模型：折叠，不丢（"能发现"仍成立）。
-                    otherModels.length > 0
-                      ? h('details', { style: { marginTop: 6 } },
-                        h('summary', { style: { ...S.summary, fontSize: 12, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' } },
-                          fmt(t, 'pi.otherModels', { n: otherModels.length })),
-                        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 } },
-                          otherModels.map(m => {
-                            const id = str(m?.id ?? m)
-                            return h('span', { key: id, style: S.pill(false) }, str(m?.name) || id)
-                          })),
-                      )
-                      : null,
-                    h('div', { style: { ...S.muted, marginTop: 2, fontSize: 11 } }, t('pi.otherProvidersHint')),
+        h('button', {
+          type: 'button', onClick: () => onOpenCost?.(),
+          style: { ...S.muted, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, border: 'none', background: 'none' },
+        }, `${healthText} ›`),
+      )
+      const presetCard = h('div', { style: S.card },
+        h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('preset.pick')),
+        h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+          choices.map(c => h('button', {
+            key: c.id, type: 'button', disabled: !!working,
+            style: S.choiceBtn(rankingOn && strategy === c.id),
+            onClick: () => applyPreset?.(c.id),
+          },
+            h('span', { style: S.choiceTitle }, c.title),
+            h('span', { style: S.choiceSub }, c.sub),
+          )),
+        ),
+        working ? h('div', { style: { ...S.muted, marginTop: 8 } }, t('preset.applying')) : null,
+        presetNotice ? h('div', { style: { ...(presetNotice.ok ? S.ok : S.err), marginTop: 8 } }, presetNotice.msg) : null,
+      )
+      const modelsDetail = h('details', { style: S.card },
+        h('summary', { style: S.summary },
+          piLoaded
+            ? fmt(t, 'pi.availableN', { models: modelCount, providers: providerCount })
+            : t('pi.available'),
+          fmt(t, 'pi.freeCount', { n: maybeFreeModels.length }),
+          probeEnabled && maybeFreeModels.length > 0
+            ? h('button', {
+              type: 'button', style: { ...S.btn },
+              onClick: e => { e.preventDefault(); onProbe?.(maybeFreeModels, true) },
+            }, t('pi.probeBtn'))
+            : null,
+        ),
+        h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 } },
+          !piLoaded
+            ? h('div', { style: S.muted }, t('pi.loading'))
+            : (providerCount === 0 && modelCount === 0)
+              ? h('div', { style: S.muted }, t('pi.empty'))
+              : h('div', null,
+                h(KV, { k: t('pi.providers'), v: providerCount }),
+                h(KV, { k: t('pi.models'), v: modelCount }),
+                providerCount > 0
+                  ? h('div', { style: { ...S.muted, marginTop: 4 } },
+                    fmt(t, 'pi.providerNames', {
+                      names: arr(pi.providers).map(p => {
+                        const id = str(p?.id)
+                        const name = str(p?.name) || id
+                        return id === 'smart' ? t('pi.smartTag') : name
+                      }).join('、'),
+                    }))
+                  : null,
+                h('details', { style: { marginTop: 6 } },
+                  h('summary', { style: { cursor: 'pointer', fontSize: 12 } }, t('pi.maybeFree')),
+                  h('div', { style: { marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 } },
+                    maybeFreeModels.length > 0
+                      ? maybeFreeModels.map(m => {
+                        const id = str(m?.id ?? m)
+                        const st = statusOf(id)
+                        const tagged = freeTagOf(obj(tupleScope(availProjection, id, str(m?.group)))[id])
+                        const probe = str(obj(probeVerdicts)[`${str(m?.group)}/${id}`])
+                        const confirmed = tagged?.level === 'measured' || probe === 'free'
+                        const label = confirmed ? t('pi.freeConfirmedTag') : t('pi.freePossibleTag')
+                        const samples = st.samples ?? 0
+                        const dataLabel = st.key === 'healthy' ? t('pi.availableTag')
+                          : samples > 0 ? t('pi.unknownTag') : t('health.stateUnknown')
+                        return h('span', { key: id, style: S.pill(st.key === 'healthy') },
+                          `${str(m?.name) || id} · ${label} · ${dataLabel}`)
+                      })
+                      : h('div', { style: S.muted }, t('pi.noMaybeFree')),
                   ),
+                  h('div', { style: { ...S.muted, marginTop: 4, fontSize: 11 } }, t('pi.freeModelsHint')),
+                  otherModels.length > 0
+                    ? h('details', { style: { marginTop: 6 } },
+                      h('summary', { style: { ...S.summary, fontSize: 12, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' } },
+                        fmt(t, 'pi.otherModels', { n: otherModels.length })),
+                      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 } },
+                        otherModels.map(m => {
+                          const id = str(m?.id ?? m)
+                          return h('span', { key: id, style: S.pill(false) }, str(m?.name) || id)
+                        })),
+                    )
+                    : null,
+                  h('div', { style: { ...S.muted, marginTop: 2, fontSize: 11 } }, t('pi.otherProvidersHint')),
                 ),
-            // ⑦ 诊断行收进折叠的「诊断」details（pi 自检 + 探测反馈 + 开关状态）；
-            //    只有真失败时才默认展开，成功时收起来不占首屏。
-            h(DiagDetails, {
-              t,
-              title: t('pi.diagnostics'),
-              failed: /ok=false|异常|未挂载|失败|err=/.test(str(probeDiag)),
-              lines: [
-                `pi: ${str(pi?.detail) || '—'}`,
-                probeDiag ? `probe: ${probeDiag}` : '',
-                `probeEnabled=${probeEnabled === true} verdicts=${Object.keys(obj(probeVerdicts)).length} samples=${Object.keys(obj(availProjection)).length}`,
-              ],
-            }),
-          ),
+              ),
+          h(DiagDetails, {
+            t,
+            title: t('pi.diagnostics'),
+            failed: /ok=false|异常|未挂载|失败|err=/.test(str(probeDiag)),
+            lines: [
+              `pi: ${str(pi?.detail) || '—'}`,
+              probeDiag ? `probe: ${probeDiag}` : '',
+              `probeEnabled=${probeEnabled === true} verdicts=${Object.keys(obj(probeVerdicts)).length} samples=${Object.keys(obj(availProjection)).length}`,
+            ],
+          }),
         ),
+      )
+      if (detailsOnly) return modelsDetail
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+        heroCard,
+        presetCard,
+        ...(showDetails ? [modelsDetail] : []),
       )
     }
 
@@ -1222,7 +1242,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // beginner could not turn it on. This card lives on the FIRST overview
     // screen (never inside Advanced) and writes each field through form.mutate
     // immediately. Internal values are the Host's real conversation slot names.
-    function CostPillSettingsCard({ t, config, revision, mutate }) {
+    function CostPillSettingsCard({ t, config, revision, mutate, bare = false, active = true }) {
       const enabled = config?.[COST_PILL_ENABLED_KEY] === true
       const position = costPillPositionOf(config?.[COST_PILL_POSITION_KEY])
       const refreshMs = costPillRefreshMsOf(config?.[COST_PILL_REFRESH_KEY])
@@ -1239,11 +1259,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const parsedMs = Number(draftMs)
       const validMs = parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000)
       const refreshLabel = refreshMs === 0 ? t('costPill.autoRefresh') + ': off' : `${refreshMs} ms`
-      return h('details', { style: S.card },
-        h('summary', { style: { cursor: 'pointer', fontWeight: 500 } },
-          `${t('costPill.cardTitle')} · ${enabled ? t('status.yes') : t('status.no')} · ${t('costPill.position')}: ${t('costPill.pos.' + position)} · ${refreshLabel}`,
-        ),
-        h('div', { style: { marginTop: 8 } },
+      const body = h('div', { style: bare ? null : { marginTop: 8 } },
         h('div', { style: { ...S.muted, marginBottom: 8 } }, t('costPill.cardHelp')),
         h(Field, { label: t('costPill.enabled'), help: t('costPill.enabledHelp') },
           h('input', {
@@ -1268,7 +1284,20 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ),
         !validMs ? h('div', { style: { ...S.err, marginLeft: 96 } }, t('costPill.refreshInvalid')) : null,
         notice ? h('div', { style: { ...(notice.ok ? S.ok : S.err), marginTop: 6 } }, notice.msg) : null,
+      )
+      if (bare) {
+        return h('div', { style: S.card },
+          h('div', { style: { fontWeight: 500, marginBottom: 8 } },
+            `${t('costPill.cardTitle')} · ${enabled ? t('status.yes') : t('status.no')} · ${t('costPill.position')}: ${t('costPill.pos.' + position)} · ${refreshLabel}`,
+          ),
+          body,
+        )
+      }
+      return h('details', { style: S.card },
+        h('summary', { style: { cursor: 'pointer', fontWeight: 500 } },
+          `${t('costPill.cardTitle')} · ${enabled ? t('status.yes') : t('status.no')} · ${t('costPill.position')}: ${t('costPill.pos.' + position)} · ${refreshLabel}`,
         ),
+        body,
       )
     }
 
@@ -2853,7 +2882,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     const implicitBadge = { ...S.muted, marginLeft: 6, fontSize: 10, padding: '1px 6px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)' }
     const idCell = { ...S.td, overflowWrap: 'anywhere' }
 
-    function AccountHealthPanel({ t, snapshot, diag, loading, onRefresh, availProjection }) {
+    function AccountHealthPanel({ t, snapshot, diag, loading, onRefresh, availProjection, active = true }) {
       const snap = obj(snapshot)
       const accounts = arr(snap.accounts)
       const routes = arr(snap.routes)
@@ -2869,9 +2898,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const freeForRoute = row => routeHealthTag(availProjection, row)
       // 倒计时用组件内单一 setTimeout 每秒 tick 重绘（不用 setInterval）。
       // tab 隐藏时暂停；卸载时 alive=false + clearTimeout + 摘监听，三重清理防泄漏。
+      // R1: layer 折叠时不挂载/不跑无意义 tick，由父层传 active 控制。
       const [, setTick] = useState(0)
       const aliveRef = useRef(true)
       useEffect(() => {
+        if (!active) return
         let alive = true
         aliveRef.current = true
         let timer = null
@@ -2897,7 +2928,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (timer) clearTimeout(timer)
           if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
         }
-      }, [])
+      }, [active])
 
       // 分支顺序即优先级：loading → 无通道 → 健康层关闭 → 无数据 → 两张表。
       let body
@@ -3040,7 +3071,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       )
     }
 
-    function CostHealthTab({ t, localConfig, remote, costService, costDiag, availProjection }) {
+    function CostHealthTab({ t, localConfig, remote, costService, costDiag, availProjection, active = true }) {
       const cfg = obj(localConfig)
       // 三个数据源各自三态（loading / ok / error）。绝不把"读失败"说成
       // "没有数据通道"，也绝不把 0 条记录说成"读不到"（item 4 状态分家）。
@@ -3053,6 +3084,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const [healthSnap, setHealthSnap] = useState(null)
       const [healthDiag, setHealthDiag] = useState('')
       const [healthLoading, setHealthLoading] = useState(true)
+      const [detailOpen, setDetailOpen] = useState(false)
+      const [healthOpen, setHealthOpen] = useState(false)
       // 重新读取按钮复用同一个 loader；不做 setInterval（避免定时器泄漏）。
       // isAlive 由调用方传入：卸载后不再 setState（避免卸载后写状态）。
       const loadHealth = useCallback(async (isAlive) => {
@@ -3080,12 +3113,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setHealthLoading(false)
       }, [costService])
       useEffect(() => {
+        if (!active) return
         let alive = true
         void loadHealth(() => alive)
         return () => { alive = false }
-      }, [loadHealth, reloadKey])
+      }, [active, loadHealth, reloadKey])
       // 总花费 + 节省账本（成本服务）
       useEffect(() => {
+        if (!active) return
         let alive = true
         const load = async () => {
           setCostState({ status: 'loading' })
@@ -3100,9 +3135,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         }
         void load()
         return () => { alive = false }
-      }, [costService, reloadKey])
+      }, [active, costService, reloadKey])
       // 逐笔明细（分页）
       useEffect(() => {
+        if (!active) return
         let alive = true
         const load = async () => {
           setDetailState({ status: 'loading' })
@@ -3117,7 +3153,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         }
         void load()
         return () => { alive = false }
-      }, [costService, page, reloadKey])
+      }, [active, costService, page, reloadKey])
       const refresh = () => { setReloadKey(k => k + 1) }
       // No snapshot cost fallback: the config schema has no `cost` field, so
       // that branch was always empty and unreachable.
@@ -3130,6 +3166,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ? `$${knownSavings.reduce((sum, m) => sum + Number(m.estimatedUsd), 0).toFixed(2)}`
         : t('cost.noComparable')
       const failed = costState.status === 'error' || detailState.status === 'error'
+      useEffect(() => { if (failed) setDetailOpen(true) }, [failed])
       const diagLines = [
         `costService mount: ${str(costDiag) || '—'}`,
         costState.status === 'error' ? `cost: ${str(costState.reason)}` : '',
@@ -3156,12 +3193,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               : null,
             records === 0 ? h('div', { style: { ...S.muted, marginTop: 6 } }, t('cost.detailNone')) : null,
           )
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+      const [detailOpen, setDetailOpen] = useState(failed === true)
+      const [healthOpen, setHealthOpen] = useState(false)
+      useEffect(() => { if (failed) setDetailOpen(true) }, [failed])
+      return h('div', { style: S.layerStack },
         h('div', { style: S.hero },
           h('div', { style: S.heroTitle }, t('cost.title')),
           h('div', { style: S.heroText }, t('cost.plainExplain')),
         ),
-        // 概览卡：2 位小数总花费 / 调用总数 / 节省金额 + 刷新
         h('div', { style: S.card },
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 } },
             h('span', { style: S.sectionTitle }, t('cost.overviewTitle')),
@@ -3169,24 +3208,38 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           ),
           overview,
         ),
-        // 逐笔明细 / 趋势 / 按模型 / 节省账本 全部收进「详细数据」折叠；
-        // 失败时默认展开，让错误当场可见。
-        h('details', { style: S.card, open: failed },
-          h('summary', { style: S.summary },
-            fmt(t, 'cost.detailBlock', { n: records })),
-          h('div', { style: { marginTop: 10 } },
+        h('details', {
+          style: S.layer, open: detailOpen,
+          onToggle: e => setDetailOpen(e.currentTarget.open === true),
+        },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true' }, '▸'),
+            h('span', null, fmt(t, 'cost.detailBlock', { n: records })),
+          ),
+          h('div', { style: S.layerBody },
             h(CostDetailBlocks, { t, state: detailState, page, setPage, onRetry: refresh }),
           ),
         ),
-        h(AccountHealthPanel, {
-          t,
-          snapshot: healthSnap,
-          diag: healthDiag,
-          loading: healthLoading,
-          onRefresh: () => { void loadHealth(() => true) },
-          availProjection,
-        }),
-        // mount / state 这类内部串统一进折叠诊断，失败才默认展开。
+        h('details', {
+          style: S.layer, open: healthOpen,
+          onToggle: e => setHealthOpen(e.currentTarget.open === true),
+        },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true' }, '▸'),
+            h('span', null, t('cost.layerHealth')),
+          ),
+          h('div', { style: S.layerBody },
+            h(AccountHealthPanel, {
+              t,
+              snapshot: healthSnap,
+              diag: healthDiag,
+              loading: healthLoading,
+              onRefresh: () => { void loadHealth(() => true) },
+              availProjection,
+              active: active && healthOpen,
+            }),
+          ),
+        ),
         h(DiagDetails, { t, lines: diagLines, failed }),
       )
     }
@@ -3204,7 +3257,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // Contribution into the three conversation slots. The service never enters
     // module inject: it is soft-probed per inject() call like other settings
     // components. t comes from the slot's locale seat (NS dictionaries below).
-    function CostPill({ t, form, smartProvider, costService: propCostService, compact }) {
+    function CostPill({ t, form, smartProvider, costService: propCostService, compact, active = true }) {
       const costService = smartProvider ?? propCostService
       const readConfig = useCallback(() => {
         let config = {}
@@ -3231,9 +3284,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current) }, [])
       // The Host service is installed by async $mount. Retry a few short
       // probes, then re-render when it appears (client.js:2601-2616 pattern).
+      // R1: do not run meaningless mount probes while the layer is collapsed.
       const [mountTick, setMountTick] = useState(0)
       useEffect(() => {
-        if (costService) return
+        if (!active || costService) return
         let alive = true
         const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
           if (!alive) return
@@ -3242,7 +3296,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (svc) setMountTick(v => v + 1)
         }, ms))
         return () => { alive = false; timers.forEach(clearTimeout) }
-      }, [costService, smartProvider, mountTick, form])
+      }, [active, costService, smartProvider, mountTick, form])
       // Config changes (enable / position / interval) land without remount.
       useEffect(() => {
         let alive = true
@@ -3286,7 +3340,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const refreshRef = useRef(refresh)
       refreshRef.current = refresh
       useEffect(() => {
-        if (!cfg.enabled || !costService?.statsSince || cfg.refreshMs <= 0) return
+        if (!active || !cfg.enabled || !costService?.statsSince || cfg.refreshMs <= 0) return
         let alive = true
         let timer = null
         let controller = null
@@ -3329,7 +3383,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (controller) controller.abort()
           if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
         }
-      }, [cfg.enabled, cfg.refreshMs, costService])
+      }, [active, cfg.enabled, cfg.refreshMs, costService])
       useEffect(() => {
         if (!cfg.enabled || !costService?.statsSince) return
         let alive = true
@@ -3718,9 +3772,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // $mount is async; the @Remote namespace may not exist on first render.
       // Re-read ctx.remote.smartProvider on a short delay and on pi settle to
       // trigger a re-render once the mount has installed it. Never fabricate.
+      // R1: 仅在成本相关 UI 展开/可见时重试挂载，避免折叠层无意义轮询。
+      const costUiVisible = tab === 'cost' || (tab === 'overview' && overviewPillOpen)
       const [costReady, setCostReady] = useState(!!costService)
       useEffect(() => {
-        if (costReady) return
+        if (!costUiVisible || costReady) return
         let alive = true
         const check = () => {
           const svc = smartProvider ?? remote?.smartProvider
@@ -3733,7 +3789,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (check()) timers.forEach(clearTimeout)
         }, ms))
         return () => { alive = false; timers.forEach(clearTimeout) }
-      }, [costReady, smartProvider])
+      }, [costUiVisible, costReady, smartProvider])
       const activeCostService = costService ?? (costReady ? (remote?.smartProvider ?? smartProvider) : undefined)
 
       // No command channel. Data classes:
@@ -3798,6 +3854,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setPresetNotice({ ok, msg: ok ? fmt(t, 'preset.applied', { name: t(preset.labelKey) }) : `${t('error.saveFailed')}${r?.detail ? '（' + r.detail + '）' : ''}` })
       }, [config, revision, mutate, t])
 
+      // R1: layer open state drives collapsed-timer correctness (no mount / pause timers while closed).
+      const [overviewModelsOpen, setOverviewModelsOpen] = useState(false)
+      const [overviewPillOpen, setOverviewPillOpen] = useState(false)
+      const [routingChainsOpen, setRoutingChainsOpen] = useState(false)
+      const [routingAccountsOpen, setRoutingAccountsOpen] = useState(false)
+      const [routingAdvancedOpen, setRoutingAdvancedOpen] = useState(false)
+      const onLayerToggle = setter => e => setter(e.currentTarget.open === true)
+
       return h('div', { className: 'dsh-smart-wrap', style: S.wrap },
         h('style', { 'data-dsh-smart-ui': 'true' }, `
           .dsh-smart-wrap button { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
@@ -3808,6 +3872,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           .dsh-smart-wrap select:focus-visible,
           .dsh-smart-wrap summary:focus-visible { outline: 2px solid var(--dsw-alias-border-selected); outline-offset: 2px; }
           .dsh-smart-wrap summary:hover { color: var(--dsw-alias-label-primary); }
+          .dsh-smart-wrap details[data-advanced="true"] > summary,
+          .dsh-smart-wrap details > summary { list-style: none; }
+          .dsh-smart-wrap details > summary::-webkit-details-marker { display: none; }
+          .dsh-smart-wrap details[open] > summary [data-layer-chevron] { transform: rotate(90deg); }
         `),
         h('div', { style: S.tabs },
           TABS.map(item => h('button', {
@@ -3823,25 +3891,85 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ) : null,
         // 总览把预设反馈画在按钮下方（首屏就近可见），其它 Tab 仍走顶部提示行。
         presetNotice && tab !== 'overview' ? h('div', { style: presetNotice.ok ? S.ok : S.err }, presetNotice.msg) : null,
-        tab === 'overview' ? h(Overview, {
-          t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
-          onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
-          onOpenCost: () => requestTab('cost'),
-        }) : null,
-        // BX2: cost-pill controls on the overview FIRST screen, never in Advanced.
-        tab === 'overview' ? h(CostPillSettingsCard, { t, config, revision, mutate }) : null,
-        // SPEC §7: default thinking effort is a top-level schema key; editable
-        // from the overview so beginner users can pick auto vs a manual level.
-        tab === 'overview' ? h(DefaultEffortSettingsCard, { t, config, revision, mutate }) : null,
-        // 路由设置 = 先链路卡、后账号/择优卡，两张卡各自的保存按钮与语义不变。
-        // 两张卡都上报 dirty，供切 Tab 前的确认条使用。
-        tab === 'routing' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-          h(PositionCard, { t, costService: activeCostService }),
-          h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService, onDirty: v => reportDirty('chains', v) }),
-          h(AccountsTab, { t, config, revision, mutate, applyPreset, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), availProjection, probeVerdicts }),
-          h(AdvancedSettingsCard, { t, config, revision, mutate }),
+
+        tab === 'overview' ? h('div', { style: S.layerStack },
+          // Layer 0: main info/status/preset/default tier (always visible).
+          h(Overview, {
+            t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
+            onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
+            onOpenCost: () => requestTab('cost'), showDetails: false,
+          }),
+          // Layer 1: identified models & probing, cost pill controls, default tier explanation (default closed).
+          h('details', { style: S.layer, open: overviewModelsOpen, onToggle: onLayerToggle(setOverviewModelsOpen) },
+            h('summary', { style: S.layerSummary },
+              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+              h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerModels')),
+            ),
+            h('div', { style: S.layerBody },
+              h(Overview, {
+                t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
+                onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
+                onOpenCost: () => requestTab('cost'), detailsOnly: true,
+              }),
+            ),
+          ),
+          h('details', { style: S.layer, open: overviewPillOpen, onToggle: onLayerToggle(setOverviewPillOpen) },
+            h('summary', { style: S.layerSummary },
+              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+              h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerPill')),
+            ),
+            h('div', { style: S.layerBody },
+              h(CostPillSettingsCard, { t, config, revision, mutate, bare: true, active: tab === 'overview' && overviewPillOpen }),
+              h(DefaultEffortSettingsCard, { t, config, revision, mutate }),
+            ),
+          ),
         ) : null,
-        tab === 'cost' ? h(CostHealthTab, { t, localConfig: config, remote, costService: activeCostService, costDiag: `mountRetries=${costReady ? 'ready' : 'pending'} mount=${mountDiag ?? '?'}`, availProjection }) : null,
+
+        // Routing: Layer 0 read-only summary + entry; Layer 1 chains/accounts; Layer 2 advanced.
+        tab === 'routing' ? h('div', { style: S.layerStack },
+          h('div', { style: S.card },
+            h('div', { style: { ...S.sectionTitle, marginBottom: 6 } }, t('tab.routing')),
+            h('div', { style: S.muted },
+              (Array.isArray(config?.chains?.default) && config.chains.default.length > 0)
+                ? t('routing.summaryCustom')
+                : t('routing.summaryAuto')),
+          ),
+          h('details', { style: S.layer, open: routingChainsOpen, onToggle: onLayerToggle(setRoutingChainsOpen) },
+            h('summary', { style: S.layerSummary },
+              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+              h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerChains')),
+            ),
+            h('div', { style: S.layerBody },
+              h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService, onDirty: v => reportDirty('chains', v) }),
+            ),
+          ),
+          h('details', { style: S.layer, open: routingAccountsOpen, onToggle: onLayerToggle(setRoutingAccountsOpen) },
+            h('summary', { style: S.layerSummary },
+              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+              h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAccounts')),
+            ),
+            h('div', { style: S.layerBody },
+              h(AccountsTab, { t, config, revision, mutate, applyPreset, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), availProjection, probeVerdicts }),
+            ),
+          ),
+          h('details', { style: S.layer, open: routingAdvancedOpen, onToggle: onLayerToggle(setRoutingAdvancedOpen), 'data-advanced': 'true' },
+            h('summary', { style: S.layerSummary },
+              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+              h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAdvanced')),
+            ),
+            h('div', { style: S.layerBody },
+              h(PositionCard, { t, costService: activeCostService }),
+              h(AdvancedSettingsCard, { t, config, revision, mutate }),
+            ),
+          ),
+        ) : null,
+
+        tab === 'cost' ? h(CostHealthTab, {
+          t, localConfig: config, remote, costService: activeCostService,
+          costDiag: `mountRetries=${costReady ? 'ready' : 'pending'} mount=${mountDiag ?? '?'}`,
+          availProjection,
+          active: tab === 'cost',
+        }) : null,
       )
     }
 
@@ -4106,6 +4234,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'tab.overview': '概览',
       'tab.routing': '路由',
       'tab.cost': '花费',
+      'overview.layerModels': '已识别模型与探测',
+      'overview.layerPill': '对话页消耗显示',
+      'routing.layerChains': '回退链路编辑',
+      'routing.layerAccounts': '账号与计费细节',
+      'routing.layerAdvanced': '高级参数与模型定位',
+      'routing.summaryAuto': '自动推荐 · 当前使用系统默认回退链路',
+      'routing.summaryCustom': '自定义回退链路 · 已按你的配置生效',
+      'cost.layerDetail': '详细数据',
+      'cost.layerHealth': '账号健康与计费',
       'ranking.w.cost': '成本',
       'ranking.w.speed': '速度',
       'ranking.w.tier': '等级',
@@ -4371,6 +4508,15 @@ const en = {
       'tab.overview': 'Overview',
       'tab.routing': 'Routing',
       'tab.cost': 'Cost',
+      'overview.layerModels': 'Detected models & probing',
+      'overview.layerPill': 'Chat cost display',
+      'routing.layerChains': 'Fallback chain editor',
+      'routing.layerAccounts': 'Accounts & billing details',
+      'routing.layerAdvanced': 'Advanced params & model positioning',
+      'routing.summaryAuto': 'Auto recommended · using the built-in fallback chain',
+      'routing.summaryCustom': 'Custom fallback chain · your configuration is active',
+      'cost.layerDetail': 'Detailed data',
+      'cost.layerHealth': 'Account health & billing',
       'ranking.w.cost': 'Cost',
       'ranking.w.speed': 'Speed',
       'ranking.w.tier': 'Tier',
@@ -4721,6 +4867,15 @@ const de = {
       'tab.overview': 'Übersicht',
       'tab.routing': 'Routing',
       'tab.cost': 'Kosten',
+      'overview.layerModels': 'Erkannte Modelle & Prüfung',
+      'overview.layerPill': 'Kostenanzeige im Chat',
+      'routing.layerChains': 'Fallback-Ketten bearbeiten',
+      'routing.layerAccounts': 'Konten & Abrechnungsdetails',
+      'routing.layerAdvanced': 'Erweiterte Parameter & Modellpositionierung',
+      'routing.summaryAuto': 'Automatisch empfohlen · eingebaute Fallback-Kette aktiv',
+      'routing.summaryCustom': 'Benutzerdefinierte Fallback-Kette · deine Konfiguration ist aktiv',
+      'cost.layerDetail': 'Detaildaten',
+      'cost.layerHealth': 'Kontostatus & Abrechnung',
       'ranking.w.cost': 'Kosten',
       'ranking.w.speed': 'Geschwindigkeit',
       'ranking.w.tier': 'Stufe',
@@ -5071,6 +5226,15 @@ const es = {
       'tab.overview': 'Resumen',
       'tab.routing': 'Enrutamiento',
       'tab.cost': 'Costo',
+      'overview.layerModels': 'Modelos detectados y sondeo',
+      'overview.layerPill': 'Mostrar coste en el chat',
+      'routing.layerChains': 'Editor de cadena de respaldo',
+      'routing.layerAccounts': 'Cuentas y detalles de facturación',
+      'routing.layerAdvanced': 'Parámetros avanzados y posición de modelos',
+      'routing.summaryAuto': 'Recomendado automáticamente · usando la cadena de respaldo integrada',
+      'routing.summaryCustom': 'Cadena de respaldo personalizada · tu configuración está activa',
+      'cost.layerDetail': 'Datos detallados',
+      'cost.layerHealth': 'Salud de cuentas y facturación',
       'ranking.w.cost': 'Costo',
       'ranking.w.speed': 'Velocidad',
       'ranking.w.tier': 'Nivel',
@@ -5336,6 +5500,15 @@ const es = {
       'tab.overview': 'Aperçu',
       'tab.routing': 'Routage',
       'tab.cost': 'Coût',
+      'overview.layerModels': 'Modèles détectés et sondage',
+      'overview.layerPill': 'Affichage du coût dans le chat',
+      'routing.layerChains': 'Éditeur de chaîne de repli',
+      'routing.layerAccounts': 'Comptes et détails de facturation',
+      'routing.layerAdvanced': 'Paramètres avancés et positionnement des modèles',
+      'routing.summaryAuto': 'Recommandé automatiquement · chaîne de repli intégrée active',
+      'routing.summaryCustom': 'Chaîne de repli personnalisée · votre configuration est active',
+      'cost.layerDetail': 'Données détaillées',
+      'cost.layerHealth': 'Santé des comptes et facturation',
       'ranking.w.cost': 'Coût',
       'ranking.w.speed': 'Rapidité',
       'ranking.w.tier': 'Niveau',
@@ -5602,6 +5775,15 @@ const es = {
       'tab.overview': 'Visão geral',
       'tab.routing': 'Roteamento',
       'tab.cost': 'Custo',
+      'overview.layerModels': 'Modelos detectados e sondagem',
+      'overview.layerPill': 'Exibição de custo no chat',
+      'routing.layerChains': 'Editor da cadeia de fallback',
+      'routing.layerAccounts': 'Contas e detalhes de faturamento',
+      'routing.layerAdvanced': 'Parâmetros avançados e posicionamento de modelos',
+      'routing.summaryAuto': 'Recomendado automaticamente · usando a cadeia de fallback integrada',
+      'routing.summaryCustom': 'Cadeia de fallback personalizada · sua configuração está ativa',
+      'cost.layerDetail': 'Dados detalhados',
+      'cost.layerHealth': 'Saúde das contas e faturamento',
       'ranking.w.cost': 'Custo',
       'ranking.w.speed': 'Velocidade',
       'ranking.w.tier': 'Nível',
@@ -5952,6 +6134,15 @@ const ru = {
       'tab.overview': 'Обзор',
       'tab.routing': 'Маршрутизация',
       'tab.cost': 'Расходы',
+      'overview.layerModels': 'Обнаруженные модели и проверка',
+      'overview.layerPill': 'Отображение расходов в чате',
+      'routing.layerChains': 'Редактор резервной цепочки',
+      'routing.layerAccounts': 'Аккаунты и детали биллинга',
+      'routing.layerAdvanced': 'Расширенные параметры и позиционирование моделей',
+      'routing.summaryAuto': 'Авто-рекомендация · используется встроенная резервная цепочка',
+      'routing.summaryCustom': 'Пользовательская резервная цепочка · ваша конфигурация активна',
+      'cost.layerDetail': 'Подробные данные',
+      'cost.layerHealth': 'Состояние аккаунтов и биллинг',
       'ranking.w.cost': 'Стоимость',
       'ranking.w.speed': 'Скорость',
       'ranking.w.tier': 'Уровень',

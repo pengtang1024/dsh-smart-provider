@@ -136,8 +136,10 @@ test('BX2-1: overview first screen exposes all three cost-pill controls with mut
   assert.match(card, /select\(COST_PILL_SLOTS/, 'a position dropdown must be visible')
   assert.match(card, /type: 'number', min: 1000/, 'a refresh interval input must be visible')
   // Placement: the card is rendered on the overview tab, not inside Advanced.
-  assert.match(root, /tab === 'overview' \? h\(CostPillSettingsCard, \{ t, config, revision, mutate \}\) : null/,
-    'the card must mount on the overview first screen')
+  // R1: card lives in the overview layer stack (layer 1), still on overview first screen.
+  assert.match(root, /tab === 'overview'/, 'overview tab must exist')
+  assert.match(root, /h\(CostPillSettingsCard, \{[\s\S]*?bare: true[\s\S]*?active: tab === 'overview' && overviewPillOpen/,
+    'the card must mount on the overview first screen in the pill layer')
 })
 
 test('BX2-2: pill position default and enum match the real conversation slot names', () => {
@@ -670,6 +672,59 @@ test('ADV-2: a blur during an in-flight save is replayed, not dropped', () => {
   // Freshest revision is used for each attempt.
   assert.match(card, /const revisionRef = useRef\(revision\)/)
   assert.match(card, /revisionRef\.current = revision/)
+})
+
+test('R1: settings section uses three-layer progressive disclosure skeleton', () => {
+  const secStart = client.indexOf('function SmartSettingsSection(')
+  const secEnd = client.indexOf('function SmartSectionIcon(', secStart)
+  const sec = client.slice(secStart, secEnd)
+
+  // Tab ids unchanged.
+  assert.match(client, /const TABS = \[\s*\{ id: 'overview'/)
+  assert.match(client, /\{ id: 'routing'/)
+  assert.match(client, /\{ id: 'cost'/)
+
+  // Layer primitive and style tokens.
+  assert.match(client, /function Layer\(\{ title, hint, defaultOpen, children, advanced \}\)/)
+  assert.match(client, /layerStack:/)
+  assert.match(client, /layerSummary:/)
+  assert.match(client, /layerChevron:/)
+  assert.match(client, /data-layer-chevron/)
+
+  // Default closed layer states in settings section.
+  assert.match(sec, /const \[overviewModelsOpen, setOverviewModelsOpen\] = useState\(false\)/)
+  assert.match(sec, /const \[overviewPillOpen, setOverviewPillOpen\] = useState\(false\)/)
+  assert.match(sec, /const \[routingChainsOpen, setRoutingChainsOpen\] = useState\(false\)/)
+  assert.match(sec, /const \[routingAccountsOpen, setRoutingAccountsOpen\] = useState\(false\)/)
+  assert.match(sec, /const \[routingAdvancedOpen, setRoutingAdvancedOpen\] = useState\(false\)/)
+
+  // Advanced layer carries data-advanced; only that advanced layer in the section does.
+  const advCount = (sec.match(/data-advanced="true"/g) || []).length
+  assert.equal(advCount, 1, 'only routing advanced layer should carry data-advanced="true"')
+  assert.match(sec, /routingAdvancedOpen[\s\S]*?data-advanced="true"|data-advanced="true"[\s\S]*?routingAdvancedOpen/)
+
+  // Collapsed timer gating: CostPill/AccountHealthPanel accept active and gate timers.
+  const pill = client.slice(client.indexOf('function CostPill('), client.indexOf('function SmartSettingsSection('))
+  assert.match(pill, /active = true/)
+  assert.match(pill, /if \(!active \|\| costService\) return/)
+  assert.match(pill, /if \(!active \|\| !cfg\.enabled \|\| !costService\?\.statsSince \|\| cfg\.refreshMs <= 0\) return/)
+  const ahp = client.slice(client.indexOf('function AccountHealthPanel('), client.indexOf('function CostHealthTab('))
+  assert.match(ahp, /active = true/)
+  assert.match(ahp, /if \(!active\) return/)
+
+  // Cost tab passes active.
+  assert.match(sec, /active: tab === 'cost'/)
+
+  // R1 i18n keys exist in all seven inline locales.
+  const r1Keys = [
+    'overview.layerModels', 'overview.layerPill',
+    'routing.layerChains', 'routing.layerAccounts', 'routing.layerAdvanced',
+    'routing.summaryAuto', 'routing.summaryCustom',
+    'cost.layerDetail', 'cost.layerHealth',
+  ]
+  for (const key of r1Keys) {
+    for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
+  }
 })
 
 test('v2.24: account card exposes the pool strategy and writes ranking.poolStrategy', () => {
