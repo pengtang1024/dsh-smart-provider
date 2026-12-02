@@ -167,27 +167,45 @@ test('a symbolic UNKNOWN_MODEL still needs the id list (text-inferred code)', ()
   assert.equal(withList.kind, FAILURE_KIND.OFFLINE)
 })
 
-test('3 consecutive model-gone failures drive the route to HEALTH.DEPRECATED', () => {
+test('one conclusive model-gone failure immediately drives the route to HEALTH.DEPRECATED', () => {
+  // The 410 status inside the message text (HTTP_410_RE) is conclusive: one
+  // failure IS the answer, the 3-streak wait only wasted two dead attempts.
   let registry = {}
-  let record
-  for (let i = 0; i < 3; i++) {
-    record = updateHealth(registry, { ...KEY, failure: REAL.notInPlan })
-    registry = { [registryKey(KEY)]: record }
-  }
+  const record = updateHealth(registry, { ...KEY, failure: REAL.deprecated410 })
+  registry = { [registryKey(KEY)]: record }
   assert.equal(record.health, HEALTH.DEPRECATED)
-  assert.equal(record.failureKinds[FAILURE_KIND.OFFLINE], 3)
+  assert.equal(record.failureKinds[FAILURE_KIND.OFFLINE], 1)
   assert.equal(healthOf(registry, KEY).health, HEALTH.DEPRECATED)
 })
 
 test('2 model-gone failures are not yet enough (threshold stays 3)', () => {
+  // Both messages carry the real 410 status inside the text (HTTP_410_RE), so
+  // each verdict is CONCLUSIVE and deprecates on the first failure now. To
+  // exercise the retained 3-streak rule this test uses a symbolic
+  // UNKNOWN_MODEL WITHOUT an id list… which stays UNKNOWN (no demotion at all).
+  // The streak-based path is instead pinned through the text-inferred code WITH
+  // an id list below: three UNKNOWN_MODEL failures -> DEPRECATED, two -> not.
   let registry = {}
   let record
   for (let i = 0; i < 2; i++) {
-    record = updateHealth(registry, { ...KEY, failure: REAL.deprecated410 })
+    record = updateHealth(registry, {
+      ...KEY,
+      failure: { code: 'UNKNOWN_MODEL', message: 'unknown model' },
+      currentIdList: ['unrelated-model'],
+    })
     registry = { [registryKey(KEY)]: record }
   }
-  assert.notEqual(record.health, HEALTH.DEPRECATED)
+  assert.notEqual(record.health, HEALTH.DEPRECATED,
+    'a text-inferred UNKNOWN_MODEL needs the full 3-streak before demotion')
   assert.equal(record.failureKinds[FAILURE_KIND.OFFLINE], 2)
+
+  record = updateHealth(registry, {
+    ...KEY,
+    failure: { code: 'UNKNOWN_MODEL', message: 'unknown model' },
+    currentIdList: ['unrelated-model'],
+  })
+  registry = { [registryKey(KEY)]: record }
+  assert.equal(record.health, HEALTH.DEPRECATED, 'the 3rd streak failure demotes')
 })
 
 test('a request-shape failure never enters the model health ledger', () => {

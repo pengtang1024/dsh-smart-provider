@@ -78,6 +78,20 @@ const UNIT_TESTS = [
   // Failure classification (task-3): 410 Gone / model-not-in-plan must reach
   // OFFLINE, not P4 UNKNOWN. Pure logic, runs under any Node.
   'test/model-gone.test.mjs',
+  // Evidence-ranked smart chain (task-7): deriveEvidenceChain() is a PURE
+  // function in lib/chains.js (no fs / no ctx / no clock), so the whole suite
+  // runs under any Node. Registered so --unit cannot silently miss it.
+  'test/evidence-chain.test.mjs',
+  // Implicit-pool ranking (task-8): AccountPool.plan() reorder for `accounts: []`
+  // is pure logic (no @deepseek-ai/*, no fs, no clock). Registered so --unit
+  // cannot silently miss the regression gate that keeps the legacy path intact.
+  'test/implicit-ranking.test.mjs',
+  // Task-aware route ordering (task-9): rankRoutesForTask() is PURE logic, so
+  // its ordering/regression cases run under any Node. The three end-to-end
+  // cases build the real SmartAdapter and self-skip without the DSH runtime,
+  // exactly like the other Electron-only suites — registered for the same
+  // reason: --unit must never silently miss this suite.
+  'test/task-rank.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

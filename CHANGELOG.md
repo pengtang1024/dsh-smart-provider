@@ -2,6 +2,29 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.26.0
+
+功能版本（2.25.0 → 2.26.0，2026-12-02）：路由层按失败分类差异化处理（「根据不同的错误有不同的处理方案」）——补上三个一刀切缺口：账号级错误后同账号的后续 hop 跳过、结论性死模型一次判 OFFLINE、taxonomy 的 retryable 语义接入兜底轮决策。分类定义只在 `lib/health-taxonomy.js` 单源新增（`CREDENTIAL_KINDS` / `NON_RETRYABLE_KINDS` 两个派生常量），四个消费模块零字面表复制；健康层关闭 = legacy 逐字节不变（跳过是调度决策，不写任何冷却/健康状态）。
+
+### 新增
+
+- **账号层错误后，同账号的后续 hop 在当前请求内被跳过（缺口 1）**：`QUOTA / ACCOUNT_QUOTA / AUTH / INVALID_CREDENTIAL / RATE_LIMIT`（taxonomy `layer:'account'` 且 `affectsModelHealth:false` 的凭证级分类，单源新导出 `CREDENTIAL_KINDS`）失败后，本次请求内后续解析到**同一账号**的 hop 不再真实上游调用，改为诚实记录为 skipped——不产生账本行（`attempt_index` 仍是真实上游调用计数）、不写冷却 Map、不写 L1/L2 健康，仅记录一条 `skippedHops`（带 provider/model/reason/failureCode/hopIndex）与 debug 日志；被规划时预留的 HALF_OPEN permit 原样归还，恢复探测记账不受影响。账号身份由新纯函数 `account-pool.js#accountIdentityKeys` 给出：**隐式账号**（无 `accounts` 配置的常态）以「每条 provider 路由一把 key」（`credential:<provider>::`）为身份——同一 vendor 的两个模型是两个隐式账号但共享一把 key，这正是原缺陷的真实形态（`claude/opus` 402 后 `claude/haiku` 必然同败）；**显式账号**带 `credentialRef` 时用 `account:<id>` + `credential:<provider>::<ref>` 双身份，不带 ref 时只用 pool id（无法证明两条配置共用一把 key 时不冒进）。跳过判定在 **dispatch 时**按当时最新的 skip 集合做（`requestSkipVerdict`，纯函数、无 DSH 依赖、可脱离 Electron 单测），不冻结在 plan 时刻；L2 健康开着时 noteFailure 已即时置 COOLING、逐 hop 的健康门本来就会拦住同账号后续 hop，本门在 legacy Map 冷却路径（健康关闭）下补齐同样行为，两条路径一致。**仅限当前请求**：skip 集合随 stream() 结束销毁，跨请求仍由冷却机制管理；SERVER_JITTER 刻意不触发（账号级但影响模型健康——某模型 5xx 不代表该账号其它模型也坏）。
+- **结论性死模型一次判 OFFLINE（缺口 2）**：`classifyFailure` 的 OFFLINE 判定新增 `conclusive` 字段——裸 `404`/`410` 状态码直接命中、或 `MODEL_GONE_RE`（`ModelDeprecated` /「isn't included in <plan>」等锚定 model 主语的指纹）/ `HTTP_410_RE` 命中时为结论性证据，一次即铁证；文本推断的 `UNKNOWN_MODEL`（仍保留 id 列表要求）与 RENAMED（改名的另一个名字还在用）维持非结论性。`updateHealth` 的 OFFLINE streak 阈值改为按此字段取值：结论性 1 次、其余保持历史 3 次（单源新导出 `FAILURE_STREAK_THRESHOLDS`，`OFFLINE_THRESHOLD` 导出保持 3 不变，既有 parity/回放口径不受扰动）。消费端不建平行结构、直接读 L1 已落好的判定（`#isConclusivelyDeadHop`：availabilityRegistry 中该 (provider, modelId) 记录 health=DEPRECATED 且 0 成功）——空链推导 `#deriveEvidenceChain` 与兜底轮 `#discoveredFallbackHops` 都按它淘汰（继承既有安全阀：淘汰导致空集时回退未过滤列表，兜底永不变成零候选）；单 hop 配置链替换（`#isDeadSingleHop`）同样一次即换。健康关闭时无 L1 registry，该淘汰自动为 no-op，legacy 行为逐字节不变。
+- **retryable 语义接入兜底轮决策（缺口 3）**：taxonomy `retryable:false` 的四类（AUTH / INVALID_CREDENTIAL / RENAMED / OFFLINE，单源新导出 `NON_RETRYABLE_KINDS`；layer 'none' 的 UNKNOWN 与永不成为 attempt 的 VIRTUAL 排除在外）失败后，**同一 (provider, model) 不再在本请求的兜底轮里重新规划**（`#planFallbackAttempts` 的候选列表直接剔除该 pair，不占用 32 次预算），链上其它 hop 不受影响——一次 AUTH 失败不会放弃整个兜底轮。可重试类（QUOTA / RATE_LIMIT / SERVER / TIMEOUT / TRANSPORT / STREAM_CLOSED）照旧重试。与既有 request-level 早停（同签名 ≥4 provider）、死路由淘汰正交：arming 只发生在非风暴分支（`!requestLevelFailure`），4-provider 风暴不会扩大 skip。
+- **evidence-ranked smart 链（lib/chains.js）**：新纯函数 `deriveEvidenceChain(routes, outcomeEvidence)` 从实时路由表 + 账本逐 hop 成败历史推导 `smart` 链——有成功的按成功率（同率取更大绝对样本）领先、无历史的中立组居中、只有失败的按失败数升序，账本证明从未成功的路由（0 成功 + ≥`EVIDENCE_DEAD_MIN_FAILURES`(3) 次失败，即 `isProvenDeadHop`）直接排除；派生链上限 `EVIDENCE_CHAIN_LIMIT`(8)，永不一次请求走完整目录。解决的是 `smart` 链头模型已被证明死掉时「每次请求先浪费一跳再进兜底轮」（真实账本：单头 5231 次 attempt / 0 成功）。adapter 侧 `#deriveEvidenceChain` 在其上再按 `#isConclusivelyDeadHop` 淘汰，继承安全阀：淘汰导致空集时回退未过滤列表，兜底永不变成零候选；`#isDeadSingleHop`（单 hop 配置链替换）改用同一 `isProvenDeadHop` 规则避免双源阈值漂移。配套回归套件 `test/evidence-chain.test.mjs`（纯逻辑层 + Electron runtime 层，已注册 run-tests.mjs `--unit`）。
+- **隐式账号池接入 ranking（lib/account-pool.js + lib/ranking.js）**：`accounts: []`（最常见的无配置形态）下 `AccountPool.plan()` 曾是链序 1:1 回显，`ranking.enabled / strategy / weights / ledger reliability` 全是「写了没人读」的死配置。现在 ranking 开启且非 `legacy` 时，对**已生成的 attempts** 只做一次稳定重排（`ranking.js` 新纯函数 `rankHopEntriesByScore`：逐 entry 按各自 model 估 cost、域内归一化，与显式分支同一套 scoreAccounts 因子；reliability 由 `implicitReliabilityMultiplier` 应用——无账本证据的中立映射 0.75，严格介于证明差（0）与证明好（1）之间，修复「从未试过的账号静默排最前」）。成员集合、hopIndex、tierProviders 过滤、健康门与 HALF_OPEN permit 一律在重排前已定、重排不触碰；ranking 关闭或 `legacy` 时返回逐字节相同的数组。配套回归套件 `test/implicit-ranking.test.mjs`（已注册 `--unit`）。
+- **任务感知的路由排序（lib/routing.js）**：新纯函数 `rankRoutesForTask(task, positions, routes)` 把 `classifyTask` 的分类结果接进候选路由的**尝试顺序**——此前 `selectTiers` 只做过滤、adapter 折进 Set 无序，推理请求与廉价请求走完全相同的路由序，分类对行为不可观测。排序桶：主任务 kind 的匹配路由领先，各 secondary kind 依次随后，仅带 `general` 的路由再后，无任何匹配标签的垫底（只降序、永不丢弃路由，`selectTiers` 的兜底语义不受影响）；`opts.tierLimit` 可选地收拢 wanted 桶数。回归契约：`general` / 无任务 / 全不匹配时逐字节返回输入序。配套回归套件 `test/task-rank.test.mjs`（已注册 `--unit`）。
+- 新增回归套件 `test/error-policy.test.mjs`（run-tests.mjs 自动发现）：23 用例覆盖同账号跳过与诚实账本、结论性一次判 OFFLINE、不可重试类同目标不进兜底轮、可重试类照旧、健康关闭兼容（source-level pin：dispatch 门不写任何证据、arming 只在非风暴分支、无字面表复制）。纯逻辑用例 plain Node 可跑，SmartAdapter 用例按既有约定 Electron 下跑、plain Node 自跳过。
+- 版本收口：package.json / client.js `PLUGIN_VERSION` / CHANGELOG 顶部条目 / FX3-5 守卫四处一致为 2.26.0（client.js 只改版本行）。
+
+### 验证
+
+- `node --check lib/adapter.js lib/availability.js lib/health-taxonomy.js lib/account-health.js`：EXIT=0
+- `node scripts/run-tests.mjs`（全量门禁，含 Electron runtime）：tests 677 / pass 677 / fail 0 / skipped 0，EXIT=0
+- `node scripts/run-tests.mjs --unit`：pass 448 / fail 0 / skipped 57（Electron-only 用例自跳过），EXIT=0
+- `node --test test/error-policy.test.mjs`（plain Node）：11/11 通过（12 个 SmartAdapter 用例自跳过）；Electron runtime 下 23/23 通过
+- 既有失败分类口径回归：`node --test test/health.test.mjs test/model-gone.test.mjs` 80/80（其中 2 个用例按新语义更新：结论性 410 一次判 DEPRECATED、文本推断 UNKNOWN_MODEL 保持 3-streak——全账本 17019 条 UNKNOWN→OFFLINE 迁移不受影响，只影响其中已判 OFFLINE 行的去质化时机）
+
 ## 2.25.0
 
 功能版本（2.24.4 → 2.25.0，2026-12-02）：路由设置的链路编辑器新增「按模型定位一键生成顺序」与整套智能编辑（模型搜索、provider 收窄、批量增删、拖动排序）。

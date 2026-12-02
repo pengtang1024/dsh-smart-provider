@@ -162,7 +162,11 @@ test('updateHealth: server jitter degrades only past the 3-failure threshold', (
   assert.equal(apply().health, HEALTH.DEGRADED)
 })
 
-test('updateHealth: offline deprecates only past the 3-failure threshold', () => {
+test('updateHealth: conclusive model-gone evidence deprecates on the FIRST failure', () => {
+  // A bare 404/410 status is a life-cycle fact about the (provider, modelId)
+  // tuple: one failure IS the answer. The old shared 3-strike threshold made
+  // every request after the first pay ~2 dead attempts before the demotion
+  // reached the candidate-pool gate.
   let registry = {}
   const apply = () => {
     const record = updateHealth(registry, {
@@ -173,9 +177,7 @@ test('updateHealth: offline deprecates only past the 3-failure threshold', () =>
     registry = { [registryKey(KEY)]: record }
     return record
   }
-  assert.equal(apply().health, HEALTH.UNKNOWN)
-  assert.equal(apply().health, HEALTH.UNKNOWN)
-  assert.equal(apply().health, HEALTH.DEPRECATED)
+  assert.equal(apply().health, HEALTH.DEPRECATED, 'the first conclusive failure demotes immediately')
 })
 
 test('updateHealth: quota failures never deprecate the model', () => {
