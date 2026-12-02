@@ -2,6 +2,20 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.26.2
+
+bugfix 版本（2.26.1 → 2.26.2，2026-12-03）：修复 Smart Gateway 在模型选择器里加载失败、无法选模型的问题。
+
+### 修复
+
+- **resolveModel 首跳委托容错**：宿主构建模型目录时会对 Smart Gateway 的每个 tier 调用 `resolveModelInfo`；此前 `resolveModel` 直接把链首跳的 `runtime.resolveModelInfo(first.provider, …)` 异常原样抛回宿主，一旦首跳 provider（如 opencode-go）的 adapter 尚未注册或临时下线，宿主就把整个 Smart Gateway 组标记为加载失败（「Smart Gateway 加载失败: no adapter registered for provider opencode-go」），导致该组在模型选择器中不可选，且重试按钮每次都重建目录、必然重复同一抛错路径而无效。现在首跳委托包 try/catch，失败时降级到与无链分支一致的保守 contextWindow（128000 floor），4 个 tier 无论首跳是否就绪都能解析；首跳正常时信息仍逐字透传。该 catch 仅作用于目录/元数据解析路径，不吞掉真实模型调用错误。
+- 新增回归 case：`test/compaction.test.mjs` 覆盖「首跳 adapter 未注册抛错时 resolveModel 降级到 floor window 且不抛」。
+
+### 验证
+
+- `node scripts/run-tests.mjs`：680/680 pass，EXIT=0
+- `test/compaction.test.mjs`：19/19 pass
+
 ## 2.26.1
 
 bugfix 版本（2.26.0 → 2.26.1，2026-12-02）：修复 account-layer 失败触发 fallback 轮早停的根因——智能路由必须保证可用性，「本轮 QUOTA 已用尽」不是把错误抛给用户的理由。

@@ -185,6 +185,32 @@ test('resolveModel uses the floor when there is no chain at all', async () => {
   assert.equal(info.context.contextWindow, 128000, 'no-chain branch must still advertise a capacity')
 })
 
+// Regression: the first hop's adapter may not be registered yet (startup race)
+// or may be temporarily offline. The host turns any thrown error from
+// resolveModel into a whole-group catalog failure ("Smart Gateway 加载失败"),
+// so the throw must degrade to the same fallback as the !first branch instead
+// of escaping and making every tier unselectable.
+test('resolveModel degrades to the floor when the first hop adapter is not registered', async () => {
+  const adapter = adapterWith({
+    chains: { smart: [{ provider: 'opencode-go', model: 'big' }] },
+    // Discovery knows the hop's model but has no cached window yet (the exact
+    // race where its adapter is not registered), so the fallback is the floor.
+    routes: [{ provider: 'opencode-go', models: [{ id: 'big' }] }],
+    runtime: runtimeWith({
+      resolveModelInfo: async () => {
+        throw new Error('no adapter registered for provider "opencode-go"')
+      },
+    }),
+  })
+  const info = await adapter.resolveModel('smart', 'smart')
+  assert.equal(info.provider, 'smart')
+  assert.equal(info.id, 'smart')
+  assert.ok(info.name, 'name is always present in the degraded info')
+  assert.ok(Number.isInteger(info.context?.contextWindow) && info.context.contextWindow > 0,
+    'degraded info still carries a positive conservative floor window')
+  assert.equal(info.context.contextWindow, 128000, 'conservative floor keeps the host compaction preflight happy')
+})
+
 test('resolveModel without runtime.resolveModelInfo still advertises the floor capacity', async () => {
   const runtime = runtimeWith()
   delete runtime.resolveModelInfo // pre-capability runtime
