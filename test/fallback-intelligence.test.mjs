@@ -679,6 +679,11 @@ test('outcome history orders the fallback: successes > no history > only failure
   // All five candidates are weak-free by name, so the PRIMARY free key ties and
   // the outcome key decides. A paid route with a strong history must still
   // stay behind every free one (free-first is unchanged).
+  //
+  // p-bad has 0 successes and 7 failures: that is a PROVEN-DEAD route, so
+  // DEAD_ROUTE_MIN_FAILURES evicts it from the candidate set entirely instead
+  // of merely ordering it last. Ordering it last still let the capped budget
+  // spend real requests on it, which the ledger already proves will fail.
   const ranking = {
     outcomeEvidence: {
       'hop:p-good/m-free-good': { ok: 5, fail: 0 },
@@ -694,7 +699,7 @@ test('outcome history orders the fallback: successes > no history > only failure
     ranking,
     routes: [
       { provider: 'p-none', model: 'm-free-none' },        // free, no history
-      { provider: 'p-bad', model: 'm-free-bad' },          // free, only failures
+      { provider: 'p-bad', model: 'm-free-bad' },          // free, only failures -> evicted
       { provider: 'p-good', model: 'm-free-good' },        // free, ok 5
       { provider: 'p-late', model: 'm-free-late' },        // free, ok 2 / fail 2
       { provider: 'p-tie', model: 'm-free-tie' },          // free, ok 2 / fail 0
@@ -710,10 +715,10 @@ test('outcome history orders the fallback: successes > no history > only failure
     'p-tie/m-free-tie',     // ok 2, failure rate 0
     'p-late/m-free-late',   // ok 2, failure rate 0.5
     'p-none/m-free-none',   // no history
-    'p-bad/m-free-bad',     // failures only
     'p-paid-good/m-paid-good', // paid: free-first still wins over history
-  ])
-  assert.ok(warnings.some(w => w.includes('falling back to 6 of 6')), 'all six candidates were planned')
+  ], 'the 0-success/7-failure route is never dispatched')
+  assert.ok(warnings.some(w => w.includes('falling back to 5 of 5')),
+    'five candidates survive eviction (p-bad is not planned)')
 })
 
 test('no outcome evidence keeps the exact discovery order (free-first, then index)', adapterOnly, async () => {

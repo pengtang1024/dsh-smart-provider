@@ -71,6 +71,13 @@ const UNIT_TESTS = [
   // app.asar runtime and self-skip otherwise. Registered for the same reason:
   // --unit must never silently miss it, and the full gate always runs all 20.
   'test/fallback-intelligence.test.mjs',
+  // Dead-route eviction (task-4): all cases construct a SmartAdapter, so they
+  // self-skip under plain Node and only the full gate exercises them. It is
+  // registered here so --unit never silently misses the suite.
+  'test/dead-route-skip.test.mjs',
+  // Failure classification (task-3): 410 Gone / model-not-in-plan must reach
+  // OFFLINE, not P4 UNKNOWN. Pure logic, runs under any Node.
+  'test/model-gone.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */
