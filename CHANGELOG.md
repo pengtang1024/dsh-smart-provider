@@ -2,6 +2,20 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.26.1
+
+bugfix 版本（2.26.0 → 2.26.1，2026-12-02）：修复 account-layer 失败触发 fallback 轮早停的根因——智能路由必须保证可用性，「本轮 QUOTA 已用尽」不是把错误抛给用户的理由。
+
+### 修复
+
+- **账号层失败（QUOTA / RATE_LIMIT / AUTH / INVALID_CREDENTIAL / SERVER_JITTER）不再触发 fallback 轮早停**：`noteFallbackFailure` / `isRequestLevelFailure` 仅对 taxonomy layer='request' 的 kind（SESSION_HEADER / PARAM_COMPAT）累加 distinct-provider 计数。account / model / none 层 kind 一律让 fallback 预算跑完——A provider 账户没钱 ≠ B provider 免费路由也没钱，PI_AI / volc / zhipu 等免费 provider 在同一次请求里完全可能成功。早停语义收敛为「request shape 本身被所有 provider 同拒」这一真铁证场景。
+- 核心修复点：`lib/adapter.js` fallback 内部新增纯函数 `isRequestShapeFailure(code, sanitizedMessage)`（try/catch 兜底，健康关闭时不抛），双保险过滤早停计数入口。不改动 taxonomy 单源、不改动 `failureSignature`、不改动任何 cooldown / health 写入路径（改的只是「要不要继续尝试其它 provider」这一件事）。
+
+### 验证
+
+- `node scripts/run-tests.mjs`：679/679 pass，EXIT=0
+- 新增 2 例防回归 + 6 例旧测试适配：ERROR-POLICY 覆盖「QUOTA 不早停，fallback 切到免费 provider 成功」与「PARAM_COMPAT 早停行为保留」；FALLBACK-INTELLIGENCE 早停 / ledger 共享签名既有测试全部改为 PARAM_COMPAT 驱动，防回归。
+
 ## 2.26.0
 
 功能版本（2.25.0 → 2.26.0，2026-12-02）：路由层按失败分类差异化处理（「根据不同的错误有不同的处理方案」）——补上三个一刀切缺口：账号级错误后同账号的后续 hop 跳过、结论性死模型一次判 OFFLINE、taxonomy 的 retryable 语义接入兜底轮决策。分类定义只在 `lib/health-taxonomy.js` 单源新增（`CREDENTIAL_KINDS` / `NON_RETRYABLE_KINDS` 两个派生常量），四个消费模块零字面表复制；健康层关闭 = legacy 逐字节不变（跳过是调度决策，不写任何冷却/健康状态）。

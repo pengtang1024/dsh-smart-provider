@@ -646,3 +646,88 @@ test('compat: pure requestSkipVerdict helpers classify per the taxonomy only', (
     'the policy reads the taxonomy import, not a restated table')
   assert.match(src, /import \{ CREDENTIAL_KINDS, NON_RETRYABLE_KINDS \} from '\.\/health-taxonomy\.js'/)
 })
+
+// ===========================================================================
+// 4. Fallback-round early-stop is taxonomy-layer gated
+// ===========================================================================
+
+test('fallback early stop: QUOTA (account-layer) on 4 distinct providers does NOT stop the round', adapterOnly, async () => {
+  // Regression for the original bug: the fallback round counted every
+  // provider's QUOTA toward the request-level early-stop threshold, stopping
+  // at 4 even when provider 5 (the PI_AI free route) would have succeeded.
+  // Only taxonomy layer 'request' kinds (SESSION_HEADER / PARAM_COMPAT)
+  // qualify for the early stop — account-layer kinds never do.
+  //
+  // Use the discovered-routes ordering from fallback-intelligence.test.mjs
+  // (5 providers all fallback the same QUOTA code):
+  //   configured hop (SERVER) → prov-0 (QUOTA) → prov-1 (QUOTA) → prov-2 (QUOTA)
+  //   → prov-3 (QUOTA) → prov-4 (QUOTA) → 全部 5 个都跑，不早停
+  const { runtime, adapter, warnings } = makeAdapter({
+    scripts: {
+      [CONFIGURED_HOP]: [failureChunk('SERVER', 'configured down')],
+      'p-quota-0/m-0': [failureChunk('QUOTA', 'insufficient balance')],
+      'p-quota-1/m-1': [failureChunk('QUOTA', 'out of credits')],
+      'p-quota-2/m-2': [failureChunk('QUOTA', 'no budget')],
+      'p-quota-3/m-3': [failureChunk('QUOTA', 'spent all')],
+      'p-quota-4/m-4': [failureChunk('QUOTA', 'empty account')],
+    },
+    routes: [
+      { provider: 'p-quota-0', models: ['m-0'] },
+      { provider: 'p-quota-1', models: ['m-1'] },
+      { provider: 'p-quota-2', models: ['m-2'] },
+      { provider: 'p-quota-3', models: ['m-3'] },
+      { provider: 'p-quota-4', models: ['m-4'] },
+    ],
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 6,
+    `configured + 5 fallback providers all run (got ${runtime.calls.length}: ${JSON.stringify(runtime.calls)})`)
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'p-quota-0/m-0', 'p-quota-1/m-1', 'p-quota-2/m-2', 'p-quota-3/m-3', 'p-quota-4/m-4',
+  ], 'every provider runs — account-layer QUOTA failures do not qualify for request-level early stop')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.equal(chunks.at(-1).reason.failure.code, 'QUOTA')
+  assert.ok(!warnings.some(w => w.includes('fallback stopped early')),
+    'no request-level early-stop warning for account-layer QUOTA')
+})
+
+test('fallback early stop: PARAM_COMPAT (request-layer) on 4 distinct providers DOES stop the round', adapterOnly, async () => {
+  // PARAM_COMPAT (taxonomy layer 'request') is the one kind that legitimately
+  // triggers the early stop: the REQUEST SHAPE itself cannot be fixed by
+  // switching providers.
+  const compatMsg = 'unsupported parameter: max_completion_tokens required'
+  const { runtime, adapter, warnings } = makeAdapter({
+    scripts: {
+      [CONFIGURED_HOP]: [failureChunk('SERVER', 'configured down')],
+      'p-compat-0/m-0': [failureChunk('422', compatMsg)],
+      'p-compat-1/m-1': [failureChunk('422', compatMsg)],
+      'p-compat-2/m-2': [failureChunk('422', compatMsg)],
+      'p-compat-3/m-3': [failureChunk('422', compatMsg)],
+      'p-compat-4/m-4': [{ type: 'text-delta', text: 'ok' }, { type: 'finish', reason: { kind: 'stop' } }],
+    },
+    routes: [
+      { provider: 'p-compat-0', models: ['m-0'] },
+      { provider: 'p-compat-1', models: ['m-1'] },
+      { provider: 'p-compat-2', models: ['m-2'] },
+      { provider: 'p-compat-3', models: ['m-3'] },
+      { provider: 'p-compat-4', models: ['m-4'] },
+    ],
+  })
+
+  const chunks = await collect(adapter)
+
+  assert.equal(runtime.calls.length, 5,
+    `configured + 4 compat providers dispatched (got ${runtime.calls.length})`)
+  assert.deepEqual(runtime.calls, [
+    CONFIGURED_HOP,
+    'p-compat-0/m-0', 'p-compat-1/m-1', 'p-compat-2/m-2', 'p-compat-3/m-3',
+  ], 'the 4th PARAM_COMPAT provider triggers the request-level early stop')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.ok(warnings.some(w => w.includes('fallback stopped early')),
+    'the request-level early-stop warning is logged')
+  assert.ok(!runtime.calls.includes('p-compat-4/m-4'),
+    'later providers (even if they would have succeeded) are never dispatched')
+})

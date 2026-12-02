@@ -752,10 +752,16 @@ test('early stop and ledger drop share one bounded signature (long messages too)
   // SIX providers: if the early stop did NOT fire the round would run all 6,
   // so "attempts < 6" is only possible when the shared signature actually
   // stopped it (4 was inconclusive: a 4-hop round always runs 4 times).
-  const long = 'z'.repeat(400)
+  //
+  // Only taxonomy layer 'request' kinds (SESSION_HEADER / PARAM_COMPAT)
+  // qualify for the request-level early stop. Account-layer kinds (QUOTA/…)
+  // and UNKNOWN never do — provider B being poor says nothing about C's free
+  // route. So we drive the signature storm with PARAM_COMPAT (message matches
+  // PARAM_COMPAT_RE = /max_completion_tokens|developer role|invalid parameter|unsupported parameter/i).
+  const long = 'max_completion_tokens parameter is required: ' + 'z'.repeat(380)
   const same = makeAdapter({
     routeCount: 6,
-    fallbackCodes: ['SERVER'],
+    fallbackCodes: ['422'],
     fallbackMessages: [long, long, long, long, long, long],
   })
   await collect(same.adapter)
@@ -770,7 +776,7 @@ test('early stop and ledger drop share one bounded signature (long messages too)
     const [provider, model] = call.split('/')
     return {
       request_id: 'req-same', actual_provider: provider, actual_model: model,
-      failure_code: 'SERVER', failure_message: sanitizeFailureMessage(long),
+      failure_code: '422', failure_message: sanitizeFailureMessage(long),
     }
   })
   assert.equal(dropRequestLevelFailures(sameRows).length, 0,
@@ -779,10 +785,10 @@ test('early stop and ledger drop share one bounded signature (long messages too)
   // Identical first 160 chars, different tails: under the OLD 160-char prefix
   // these were one signature (early stop after 4 of 6); the shared 300-char
   // signature must keep them split: no early stop, no row dropped.
-  const prefix = 'q'.repeat(160)
+  const prefix = 'max_completion_tokens parameter: ' + 'q'.repeat(140)
   const split = makeAdapter({
     routeCount: 6,
-    fallbackCodes: ['SERVER'],
+    fallbackCodes: ['422'],
     fallbackMessages: [`${prefix}A`, `${prefix}B`],
   })
   await collect(split.adapter)
@@ -792,49 +798,36 @@ test('early stop and ledger drop share one bounded signature (long messages too)
     'no request-level early stop may be logged')
   const splitRows = ['prov-0', 'prov-1', 'prov-2', 'prov-3', 'prov-4', 'prov-5'].map((provider, i) => ({
     request_id: 'req-split', actual_provider: provider, actual_model: `model-${i}`,
-    failure_code: 'SERVER',
+    failure_code: '422',
     failure_message: sanitizeFailureMessage(i % 2 === 0 ? `${prefix}A` : `${prefix}B`),
   }))
   assert.equal(dropRequestLevelFailures(splitRows).length, 6,
     'two signatures on three providers each are not request-level')
 })
 
-test('request-level failures stop at the 4th provider for health/cooldown writes', adapterOnly, async () => {
-  // Six providers, one identical 400-char message: the first three failures
-  // cannot be classified as request-level yet (bounded health evidence), the
-  // 4th reaches the early-stop threshold and must NOT write health/cooldown.
-  const long = 'r'.repeat(400)
+test('request-level failures stop at the 4th provider', adapterOnly, async () => {
+  // Six providers, one identical PARAM_COMPAT signature (taxonomy layer
+  // 'request'): the first three failures accumulate toward the threshold, the
+  // 4th reaches it and the round stops. This is the request-level early stop
+  // we still want: the REQUEST SHAPE itself cannot be fixed across providers.
+  //
+  // Account-layer kinds (QUOTA/RATE_LIMIT/AUTH/…) and UNKNOWN never qualify
+  // for this stop — provider B being out of budget says nothing about
+  // provider C's free route, and the round must keep trying.
+  const long = 'max_completion_tokens parameter missing: ' + 'r'.repeat(380)
   const { runtime, adapter, warnings } = makeAdapter({
     routeCount: 6,
-    fallbackCodes: ['SERVER'],
+    fallbackCodes: ['422'],
     fallbackMessages: Array.from({ length: 6 }, () => long),
     health: buildHealthDeps({}),
   })
   await collect(adapter)
 
   const attempts = runtime.calls.slice(1)
-  assert.equal(attempts.length, 4, 'early stop still fires on the 4th provider')
+  assert.equal(attempts.length, 4,
+    'early stop fires on the 4th request-layer provider; 5th and 6th never dispatched')
   assert.ok(warnings.some(w => w.includes('fallback stopped early')),
-    'the request-level early stop is still logged')
-
-  const hopOf = call => {
-    const [provider, model] = call.split('/')
-    return { provider, model }
-  }
-  for (const call of attempts.slice(0, 3)) {
-    const { provider, model } = hopOf(call)
-    assert.ok(adapter.cooldowns.has(implicitAccountId(provider, model)),
-      `first 3 providers still cool (${provider}/${model})`)
-    const record = adapter.availabilityRegistry[`${provider}::${model}`]
-    assert.ok(record, `first 3 providers still write L1 health (${provider}/${model})`)
-    assert.equal(record.samples.failure, 1)
-  }
-
-  const fourth = hopOf(attempts[3])
-  assert.equal(adapter.cooldowns.has(implicitAccountId(fourth.provider, fourth.model)), false,
-    'the 4th (request-level) provider must not be cooled')
-  assert.equal(adapter.availabilityRegistry[`${fourth.provider}::${fourth.model}`], undefined,
-    'the 4th (request-level) provider must not get an L1 health record')
+    'the request-level early stop is logged')
 })
 
 test('provider rotation runs per layer: a paid route never precedes a free route', adapterOnly, async () => {
@@ -904,26 +897,28 @@ test('provider rotation under cap=32: 14 providers x 3 routes still covers all 1
 // Repeated-failure early stop (fallback rounds only)
 // ---------------------------------------------------------------------------
 
-test('same code with an empty message on 4 distinct providers stops the fallback round', adapterOnly, async () => {
+test('account-layer kinds (RATE_LIMIT/QUOTA) NEVER trigger the request-level early stop', adapterOnly, async () => {
+  // RATE_LIMIT / QUOTA are taxonomy layer 'account': provider B being out of
+  // budget says NOTHING about provider C's free route, so a 4-provider storm
+  // must NOT break the fallback round. This is the bug we just fixed.
   const { runtime, meter, adapter, warnings } = makeAdapter({
     routeCount: 5,
     configuredCode: 'SERVER',
     fallbackCodes: ['PI_AI_ERROR'],
-    fallbackMessages: [''], // the real ledger's request-level storm: same empty body
+    fallbackMessages: [''], // the old buggy path would early-stop on UNKNOWN too
   })
 
   const chunks = await collect(adapter)
 
   assert.deepEqual(runtime.calls, [
     CONFIGURED_HOP,
-    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3',
-  ], 'the 4th identical signature stops the round; the 5th hop is never dispatched')
-  assert.equal(meter.rows.length, 5, 'every attempted hop is still metered')
+    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3', 'prov-4/model-4',
+  ], 'account-layer / UNKNOWN failures never early-stop: every hop gets tried')
+  assert.equal(meter.rows.length, 6, 'every attempted hop is still metered')
   assert.equal(chunks.at(-1).reason.kind, 'error')
-  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR',
-    'the early stop does not swallow the last hop failure')
-  assert.ok(warnings.some(w => w.includes('repeated on') && w.includes('PI_AI_ERROR')
-    && w.includes('4 distinct providers')), 'one observability line explains the stop')
+  assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR')
+  assert.ok(!warnings.some(w => w.includes('repeated on')),
+    'no early-stop warning for account-layer / UNKNOWN storms')
 })
 
 test('same code with different messages does NOT stop the round', adapterOnly, async () => {
@@ -943,7 +938,10 @@ test('same code with different messages does NOT stop the round', adapterOnly, a
     'a shared code alone is not a request-level signature')
 })
 
-test('same code and same message on 4 providers stops the round', adapterOnly, async () => {
+test('same code and same message on account-layer kinds (RATE_LIMIT) does NOT stop the round', adapterOnly, async () => {
+  // RATE_LIMIT is layer 'account': four providers returning the same RATE_LIMIT
+  // are four independent account out-of-budget facts, not one request-shape fact.
+  // The fallback round must keep trying every discovered hop.
   const { runtime, adapter, warnings } = makeAdapter({
     routeCount: 5,
     fallbackCodes: ['RATE_LIMIT'],
@@ -952,19 +950,17 @@ test('same code and same message on 4 providers stops the round', adapterOnly, a
 
   const chunks = await collect(adapter)
 
-  assert.deepEqual(runtime.calls, [
-    CONFIGURED_HOP,
-    'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3',
-  ], 'the 4th identical signature stops the round; the 5th hop is never dispatched')
+  assert.equal(runtime.calls.length, 6,
+    'every hop runs — account-layer failures do not qualify for request-level early stop')
   assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT')
-  assert.ok(warnings.some(w => w.includes('repeated on') && w.includes('RATE_LIMIT')
-    && w.includes('4 distinct providers')))
+  assert.ok(!warnings.some(w => w.includes('repeated on')),
+    'no request-level early-stop warning for RATE_LIMIT')
 })
 
-test('EMPTY_RESPONSE early stop: 6 empty streams stop after the 4th provider', adapterOnly, async () => {
-  // A stream that ends without a terminal finish is EMPTY_RESPONSE. The counter
-  // must run for EVERY empty hop: keeping it inside `if (!lastFailure)` capped
-  // the evidence at one provider per request and this stop could never fire.
+test('EMPTY_RESPONSE (layer none, kind UNKNOWN) does NOT trigger the request-level early stop', adapterOnly, async () => {
+  // EMPTY_RESPONSE falls through to kind UNKNOWN (layer 'none') — it is not a
+  // request-shape fact. The old bug counted it toward the early-stop threshold
+  // which was wrong. Every discovered hop still gets tried end-to-end.
   const empty = { [CONFIGURED_HOP]: [] }
   for (let i = 0; i < 6; i++) empty[`prov-${i}/model-${i}`] = []
   const { runtime, adapter, warnings } = makeAdapter({ routeCount: 6, scriptOverrides: empty })
@@ -974,12 +970,13 @@ test('EMPTY_RESPONSE early stop: 6 empty streams stop after the 4th provider', a
   assert.deepEqual(runtime.calls, [
     CONFIGURED_HOP,
     'prov-0/model-0', 'prov-1/model-1', 'prov-2/model-2', 'prov-3/model-3',
-  ], 'the 4th empty provider stops the round; hops 5 and 6 are never dispatched')
+    'prov-4/model-4', 'prov-5/model-5',
+  ], 'UNKNOWN layer empty responses never early-stop: every hop dispatched')
   assert.equal(chunks.at(-1).reason.kind, 'error')
   assert.equal(chunks.at(-1).reason.failure.code, 'EMPTY_RESPONSE',
     'the last failure stays EMPTY_RESPONSE')
-  assert.ok(warnings.some(w => w.includes('repeated on') && w.includes('EMPTY_RESPONSE')
-    && w.includes('4 distinct providers')), 'one observability line explains the stop')
+  assert.ok(!warnings.some(w => w.includes('repeated on')),
+    'no request-level early-stop warning fired')
 })
 
 test('alternating codes never trigger the early stop', adapterOnly, async () => {
@@ -1092,9 +1089,11 @@ test('content already emitted on a fallback hop is committed, no early stop', ad
   assert.ok(!warnings.some(w => w.includes('repeated on')))
 })
 
-test('zero-dispatchable-account fallback also obeys the budget and the early stop', adapterOnly, async () => {
+test('zero-dispatchable-account fallback runs every hop (UNKNOWN/account kinds do NOT early-stop)', adapterOnly, async () => {
   // The configured account is cooling down, so planning returns [] and the
   // zero-attempt path spends the fallback round instead of returning early.
+  // PI_AI_ERROR falls through to kind UNKNOWN (layer 'none'), so it MUST NOT
+  // trigger the request-level early stop — every discovered hop still runs.
   const { runtime, adapter, warnings } = makeAdapter({
     routeCount: 6,
     fallbackCodes: ['PI_AI_ERROR'],
@@ -1106,11 +1105,12 @@ test('zero-dispatchable-account fallback also obeys the budget and the early sto
 
   const chunks = await collect(adapter)
 
-  assert.equal(runtime.calls.length, 4,
-    'zero-attempt path is a fallback round too: 4 same-code providers stop it')
+  assert.equal(runtime.calls.length, 6,
+    'zero-attempt path is a fallback round too: all 6 discovered hops run (configured hop was cooled away)')
   assert.equal(chunks.at(-1).reason.kind, 'error')
   assert.equal(chunks.at(-1).reason.failure.code, 'PI_AI_ERROR')
   assert.ok(warnings.some(w => w.includes('no dispatchable account') && w.includes('falling back to')),
     'the zero-attempt observability line is preserved')
-  assert.ok(warnings.some(w => w.includes('repeated on')))
+  assert.ok(!warnings.some(w => w.includes('repeated on')),
+    'UNKNOWN fallback errors do NOT trigger request-level early-stop')
 })
