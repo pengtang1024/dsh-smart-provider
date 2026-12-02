@@ -698,6 +698,24 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   assert.match(sec, /const \[routingAccountsOpen, setRoutingAccountsOpen\] = useState\(false\)/)
   assert.match(sec, /const \[routingAdvancedOpen, setRoutingAdvancedOpen\] = useState\(false\)/)
 
+  // R2: Overview first screen has honest status, four presets, default-effort one-line.
+  const ov = client.slice(client.indexOf('function Overview('), client.indexOf('function CostPillSettingsCard('))
+  assert.match(ov, /overview\.healthLoading/)
+  assert.match(ov, /overview\.healthNoChannel|overview\.healthDisabled|overview\.healthLine/)
+  assert.match(ov, /overview\.healthRetry/)
+  assert.match(ov, /overview\.errorLastOk/)
+  assert.match(ov, /overview\.defaultEffortLine/)
+  assert.match(ov, /overview\.change/)
+  assert.match(ov, /onOpenDefaultEffort/)
+  for (const id of ['balanced', 'cost-first', 'speed-first', 'legacy']) {
+    assert.match(ov, new RegExp("id: '" + id + "'"), 'Overview preset choices must include ' + id)
+  }
+  assert.match(ov, /S\.choiceBtn\(rankingOn && strategy === c\.id\)/, 'active preset must be marked')
+  // Six-tier radios stay in Layer1 via DefaultEffortSettingsCard, not in Overview first screen.
+  assert.doesNotMatch(ov, /VIRTUAL_EFFORT_IDS\.map\(id => \(/, 'six-tier effort radios must not be in Overview first screen')
+  // First screen returns heroCard, presetCard, defaultEffortLine.
+  assert.match(ov, /heroCard,[\s\S]*?presetCard,[\s\S]*?defaultEffortLine/)
+
   // Advanced layer carries data-advanced; only that advanced layer in the section does.
   const advCount = (sec.match(/data-advanced="true"/g) || []).length
   assert.equal(advCount, 1, 'only routing advanced layer should carry data-advanced="true"')
@@ -714,13 +732,17 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
 
   // Cost tab passes active.
   assert.match(sec, /active: tab === 'cost'/)
+  // Layer1 pill keeps active gating tied to overviewPillOpen.
+  assert.match(sec, /active: tab === 'overview' && overviewPillOpen/)
 
-  // R1 i18n keys exist in all seven inline locales.
+  // R1+R2 i18n keys exist in all seven inline locales.
   const r1Keys = [
     'overview.layerModels', 'overview.layerPill',
     'routing.layerChains', 'routing.layerAccounts', 'routing.layerAdvanced',
     'routing.summaryAuto', 'routing.summaryCustom',
     'cost.layerDetail', 'cost.layerHealth',
+    'overview.healthRetry', 'overview.errorLastOk', 'overview.defaultEffortLine', 'overview.change',
+    'preset.legacy', 'preset.legacySub',
   ]
   for (const key of r1Keys) {
     for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)

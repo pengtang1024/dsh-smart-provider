@@ -1009,7 +1009,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       return out
     }
-    function Overview({ t, localConfig, pi, availProjection, probeVerdicts, probeEnabled, probeDiag, onProbe, applyPreset, working, presetNotice, costService, onOpenCost, showDetails = true, detailsOnly = false }) {
+    function Overview({ t, localConfig, pi, availProjection, probeVerdicts, probeEnabled, probeDiag, onProbe, applyPreset, working, presetNotice, costService, onOpenCost, onOpenDefaultEffort, showDetails = true, detailsOnly = false }) {
       const cfg = obj(localConfig)
       const configuredChains = obj(cfg.chains)
       const chainCount = Object.keys(configuredChains).length
@@ -1027,9 +1027,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const providerCount = arr(pi?.providers).length
       const modelCount = arr(pi?.models).length
       const piLoaded = pi?.loaded === true
-      // 首屏一行健康提示：只报真实快照里的数字。三态 —— null=正在读、
-      // false=读不到通道（明说读不到，不渲染成"0 个账号一切正常"）、对象=真实快照。
+      // 首屏健康三态：null=加载中（骨架占位，固定高度无跳变）；false=读取失败（块内一句 + 上次成功时间 + 重试文字按钮）；
+      // 对象=真实快照。缺失值显示 —；区分空/零/读取失败。
       const [health, setHealth] = useState(null)
+      const [healthLastOkAt, setHealthLastOkAt] = useState(null)
+      const [healthTick, setHealthTick] = useState(0)
       useEffect(() => {
         let alive = true
         const load = async () => {
@@ -1038,18 +1040,19 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             const res = await costService?.accountHealth?.()
             if (res && res.ok) next = res.value ?? false
           } catch { next = false }
-          if (alive) setHealth(next)
+          if (alive) {
+            setHealth(next)
+            if (next !== false) setHealthLastOkAt(Date.now())
+          }
         }
         void load()
         return () => { alive = false }
-      }, [costService])
+      }, [costService, healthTick])
       const healthAccounts = health && health !== false ? arr(health.accounts) : []
       const coolingCount = healthAccounts.filter(a => {
         const state = str(a?.state).toUpperCase()
         return state === 'COOLING' || state === 'HALF_OPEN'
       }).length
-      // enabled:false means the health layer is OFF, not "0 healthy accounts":
-      // a zero-count line would read as "everything is fine / nothing here".
       const healthText = health === null
         ? t('overview.healthLoading')
         : health === false
@@ -1057,6 +1060,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           : health.enabled === false
             ? t('overview.healthDisabled')
             : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
+      const healthLastOkText = healthLastOkAt ? new Date(healthLastOkAt).toLocaleString() : '—'
+      const defaultEffortValue = effortOf(cfg)
+      const defaultEffortName = t(`virtualEffort.${defaultEffortValue}`) || defaultEffortValue || '—'
       // 真值判定：有足够真实成功样本 -> HEALTHY(显示可用)；否则 UNKNOWN。
       // 静态 unavailable 永不作为最终结论 —— "双源零成功"已被证伪。
       const statusOf = id => {
@@ -1110,17 +1116,43 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         { id: 'balanced', title: t('preset.balanced'), sub: t('preset.balancedSub') },
         { id: 'cost-first', title: t('preset.cost'), sub: t('preset.costSub') },
         { id: 'speed-first', title: t('preset.speed'), sub: t('preset.speedSub') },
+        { id: 'legacy', title: t('preset.legacy'), sub: t('preset.legacySub') },
       ]
-      // Hero 只陈述 configForms 里真实写入的配置：
-      //   ranking 配了且开启 -> 显示真实策略；没配 -> 明说内置默认，不冒充均衡。
-      //   首屏只陈述配置事实，不声称无法证明的运行状态（用户已多次指出）。
+      // R2 首屏：状态一句话 + 四预设 + 默认强度一行。细节收进 R1 Layer1。
       const heroTitle = rankingOn ? t('hero.configured') : t('hero.defaultTitle')
       const heroExplain = rankingOn
         ? fmt(t, 'hero.configuredExplain', { strategy: strategyName })
         : t('hero.defaultExplain')
+      const statusText = health === null
+        ? t('overview.healthLoading')
+        : health === false
+          ? t('overview.healthNoChannel')
+          : health.enabled === false
+            ? t('overview.healthDisabled')
+            : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
+      const statusBlock = health === null
+        ? h('div', { style: { ...S.muted, minHeight: 44, display: 'flex', alignItems: 'center' } }, statusText)
+        : health === false
+          ? h('div', { style: { ...S.err, minHeight: 44, display: 'flex', flexDirection: 'column', gap: 4, justifyContent: 'center' } },
+            h('div', null, statusText),
+            h('div', { style: { ...S.muted, fontSize: 12 } },
+              fmt(t, 'overview.errorLastOk', { time: healthLastOkText }),
+              ' · ',
+              h('button', {
+                type: 'button',
+                onClick: () => setHealthTick(n => n + 1),
+                style: { ...S.muted, cursor: 'pointer', padding: 0, border: 'none', background: 'none', textDecoration: 'underline', font: 'inherit', fontSize: 12 },
+              }, t('overview.healthRetry')),
+            ),
+          )
+          : h('button', {
+            type: 'button', onClick: () => onOpenCost?.(),
+            style: { ...S.muted, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, border: 'none', background: 'none', minHeight: 44, display: 'flex', alignItems: 'center' },
+          }, `${statusText} ›`)
       const heroCard = h('div', { style: S.hero },
         h('div', { style: S.heroTitle }, heroTitle),
         h('div', { style: S.heroText }, heroExplain),
+        statusBlock,
         h('div', { style: { ...S.muted, marginTop: 2 } },
           `v${PLUGIN_VERSION} · `,
           h('a', {
@@ -1132,10 +1164,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h('div', { style: { ...S.heroText, marginTop: 2 } },
           fmt(t, 'overview.factLine', { chains: chainsLabel, accounts, strategy: rankingOn ? strategyName : t('status.builtinDefault') }),
         ),
-        h('button', {
-          type: 'button', onClick: () => onOpenCost?.(),
-          style: { ...S.muted, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, border: 'none', background: 'none' },
-        }, `${healthText} ›`),
       )
       const presetCard = h('div', { style: S.card },
         h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('preset.pick')),
@@ -1151,6 +1179,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         ),
         working ? h('div', { style: { ...S.muted, marginTop: 8 } }, t('preset.applying')) : null,
         presetNotice ? h('div', { style: { ...(presetNotice.ok ? S.ok : S.err), marginTop: 8 } }, presetNotice.msg) : null,
+      )
+      const defaultEffortLine = h('div', { style: { ...S.card, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+        h('span', { style: S.muted }, fmt(t, 'overview.defaultEffortLine', { name: defaultEffortName || '—' })),
+        h('button', {
+          type: 'button',
+          onClick: () => onOpenDefaultEffort?.(),
+          style: { ...S.muted, cursor: 'pointer', padding: 0, border: 'none', background: 'none', textDecoration: 'underline', font: 'inherit' },
+        }, t('overview.change')),
       )
       const modelsDetail = h('details', { style: S.card },
         h('summary', { style: S.summary },
@@ -1233,6 +1269,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         heroCard,
         presetCard,
+        defaultEffortLine,
         ...(showDetails ? [modelsDetail] : []),
       )
     }
@@ -3193,8 +3230,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               : null,
             records === 0 ? h('div', { style: { ...S.muted, marginTop: 6 } }, t('cost.detailNone')) : null,
           )
-      const [detailOpen, setDetailOpen] = useState(failed === true)
-      const [healthOpen, setHealthOpen] = useState(false)
       useEffect(() => { if (failed) setDetailOpen(true) }, [failed])
       return h('div', { style: S.layerStack },
         h('div', { style: S.hero },
@@ -3898,6 +3933,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
             onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
             onOpenCost: () => requestTab('cost'), showDetails: false,
+            onOpenDefaultEffort: () => setOverviewPillOpen(true),
           }),
           // Layer 1: identified models & probing, cost pill controls, default tier explanation (default closed).
           h('details', { style: S.layer, open: overviewModelsOpen, onToggle: onLayerToggle(setOverviewModelsOpen) },
@@ -4038,6 +4074,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'overview.healthNoChannel': '读不到账号健康（没有数据通道）—— 点这里去「花费与健康」看诊断',
       'overview.healthDisabled': '健康层未启用——账号健康数据不参与路由；可在「花费与健康」里开启。',
       'overview.healthLine': '账号 {accounts} 个 · 冷却中 {cooling} 个 —— 点这里查看账号健康',
+      'overview.healthRetry': '重试', 'overview.errorLastOk': '上次成功：{time}', 'overview.defaultEffortLine': '默认强度：{name}', 'overview.change': '更改',
       'overview.factLine': '链路 {chains} · 账号 {accounts} · {strategy}',
       'status.builtinDefault': '内置均衡默认', 'status.autoDiscovery': '自动发现',
       'star.link': 'Star on GitHub',
@@ -4059,6 +4096,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'preset.balanced': '⚖ 均衡（推荐）', 'preset.balancedSub': '省心又省钱，大多数人选这个',
       'preset.cost': '💰 更省钱', 'preset.costSub': '尽量用便宜的模型',
       'preset.speed': '⚡ 更快', 'preset.speedSub': '优先用响应快的模型',
+      'preset.legacy': '🧩 兼容', 'preset.legacySub': '保持旧行为，完全按原逻辑选路',
       'preset.applying': '正在保存你的选择…',
       'preset.applied': '已切换为「{name}」，立即生效',
       'virtualModel.balanced': '均衡', 'virtualModel.cost': '省钱',
@@ -4312,6 +4350,7 @@ const en = {
       'overview.healthNoChannel': 'Account health unavailable (no data channel) — open Cost & health for diagnostics',
       'overview.healthDisabled': 'Health layer is off — account health is not used for routing; enable it in Cost & health.',
       'overview.healthLine': '{accounts} accounts · {cooling} cooling down — open account health',
+      'overview.healthRetry': 'Retry', 'overview.errorLastOk': 'Last success: {time}', 'overview.defaultEffortLine': 'Default strength: {name}', 'overview.change': 'Change',
       'overview.factLine': '{chains} chains · {accounts} accounts · {strategy}',
       'status.builtinDefault': 'built-in balanced default', 'status.autoDiscovery': 'auto-discovery',
       'star.link': 'Star on GitHub',
@@ -4333,6 +4372,7 @@ const en = {
       'preset.balanced': '⚖ Balanced (recommended)', 'preset.balancedSub': 'Reliable and thrifty — good for most people',
       'preset.cost': '💰 Save money', 'preset.costSub': 'Prefer the cheapest models',
       'preset.speed': '⚡ Be fast', 'preset.speedSub': 'Prefer the quickest models',
+      'preset.legacy': '🧩 Legacy', 'preset.legacySub': 'Keep the old behavior and original routing logic',
       'preset.applying': 'Saving your choice…',
       'preset.applied': 'Switched to "{name}" — live now',
       'virtualModel.balanced': 'Balanced', 'virtualModel.cost': 'Economy',
@@ -4618,6 +4658,7 @@ const de = {
       'overview.healthNoChannel': 'Kontozustand nicht verfügbar (kein Datenkanal) – öffnen Sie „Kosten & Zustand“ für Diagnose',
       'overview.healthDisabled': 'Gesundheitsebene ist aus – Kontozustand wird nicht fürs Routing genutzt; in „Kosten & Zustand“ aktivierbar.',
       'overview.healthLine': '{accounts} Konten · {cooling} in Abkühlung – Kontozustand öffnen',
+      'overview.healthRetry': 'Erneut versuchen', 'overview.errorLastOk': 'Letzter Erfolg: {time}', 'overview.defaultEffortLine': 'Standardstärke: {name}', 'overview.change': 'Ändern',
       'overview.factLine': '{chains} Ketten · {accounts} Konten · {strategy}',
       'status.builtinDefault': 'integrierter Ausgleichsstandard', 'status.autoDiscovery': 'automatische Erkennung',
       'star.link': 'GitHub-Stern vergeben',
@@ -4645,6 +4686,7 @@ const de = {
       'preset.costSub': 'Günstigste Modelle bevorzugen',
       'preset.speed': '⚡ Schnell sein',
       'preset.speedSub': 'Schnellste Modelle bevorzugen',
+      'preset.legacy': '🧩 Kompatibel', 'preset.legacySub': 'Altes Verhalten und ursprüngliche Routing-Logik beibehalten',
       'preset.applying': 'Ihre Auswahl wird gespeichert…',
       'preset.applied': 'Auf „{name}“ umgestellt – sofort aktiv',
       'virtualModel.balanced': 'Ausgewogen', 'virtualModel.cost': 'Sparsam',
@@ -4977,6 +5019,7 @@ const es = {
       'overview.healthNoChannel': 'Estado de cuentas no disponible (sin canal de datos): abre «Coste y estado» para diagnosticar',
       'overview.healthDisabled': 'La capa de salud está desactivada: no se usa para el enrutado; actívala en «Coste y estado».',
       'overview.healthLine': '{accounts} cuentas · {cooling} en enfriamiento: abrir estado de cuentas',
+      'overview.healthRetry': 'Reintentar', 'overview.errorLastOk': 'Último éxito: {time}', 'overview.defaultEffortLine': 'Fuerza predeterminada: {name}', 'overview.change': 'Cambiar',
       'overview.factLine': '{chains} cadenas · {accounts} cuentas · {strategy}',
       'status.builtinDefault': 'equilibrado integrado', 'status.autoDiscovery': 'detección automática',
       'star.link': 'Dar una estrella en GitHub',
@@ -5004,6 +5047,7 @@ const es = {
       'preset.costSub': 'Preferir los modelos más baratos',
       'preset.speed': '⚡ Ir rápido',
       'preset.speedSub': 'Preferir los modelos más rápidos',
+      'preset.legacy': '🧩 Compatible', 'preset.legacySub': 'Mantener el comportamiento anterior y la lógica original',
       'preset.applying': 'Guardando tu elección…',
       'preset.applied': 'Cambiado a «{name}»: activo ahora',
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Económico',
@@ -5304,6 +5348,7 @@ const es = {
       'overview.healthNoChannel': 'État des comptes indisponible (aucun canal de données) — ouvrez « Coûts et santé » pour le diagnostic',
       'overview.healthDisabled': 'La couche santé est désactivée — elle n’est pas utilisée pour le routage ; activez-la dans « Coûts et santé ».',
       'overview.healthLine': '{accounts} comptes · {cooling} en refroidissement — ouvrir l’état des comptes',
+      'overview.healthRetry': 'Réessayer', 'overview.errorLastOk': 'Dernier succès : {time}', 'overview.defaultEffortLine': 'Intensité par défaut : {name}', 'overview.change': 'Modifier',
       'overview.factLine': '{chains} chaînes · {accounts} comptes · {strategy}',
       'status.builtinDefault': 'option équilibrée intégrée', 'status.autoDiscovery': 'détection automatique',
       'star.link': 'Star sur GitHub',
@@ -5325,6 +5370,7 @@ const es = {
       'preset.balanced': '⚖ Équilibré (recommandé)', 'preset.balancedSub': 'Fiable et économique — convient à la plupart des utilisateurs',
       'preset.cost': '💰 Économiser', 'preset.costSub': 'Privilégier les modèles les moins chers',
       'preset.speed': '⚡ Aller vite', 'preset.speedSub': 'Privilégier les modèles les plus rapides',
+      'preset.legacy': '🧩 Compatible', 'preset.legacySub': "Conserver l'ancien comportement et la logique d'origine",
       'preset.applying': 'Enregistrement de votre choix…',
       'preset.applied': 'Passé à « {name} » — actif immédiatement',
       'virtualModel.balanced': 'Équilibré', 'virtualModel.cost': 'Économique',
@@ -5579,6 +5625,7 @@ const es = {
       'overview.healthNoChannel': 'Estado das contas indisponível (sem canal de dados) — abra Custos e saúde para diagnosticar',
       'overview.healthDisabled': 'A camada de saúde está desativada — não é usada no encaminhamento; ative-a em Custos e saúde.',
       'overview.healthLine': '{accounts} contas · {cooling} em resfriamento — abrir estado das contas',
+      'overview.healthRetry': 'Tentar novamente', 'overview.errorLastOk': 'Último sucesso: {time}', 'overview.defaultEffortLine': 'Intensidade padrão: {name}', 'overview.change': 'Alterar',
       'overview.factLine': '{chains} cadeias · {accounts} contas · {strategy}',
       'status.builtinDefault': 'padrão equilibrado integrado', 'status.autoDiscovery': 'detecção automática',
       'star.link': 'Star no GitHub',
@@ -5600,6 +5647,7 @@ const es = {
       'preset.balanced': '⚖ Equilibrado (recomendado)', 'preset.balancedSub': 'Confiável e econômico — adequado para a maioria',
       'preset.cost': '💰 Economizar', 'preset.costSub': 'Preferir os modelos mais baratos',
       'preset.speed': '⚡ Ser rápido', 'preset.speedSub': 'Preferir os modelos mais rápidos',
+      'preset.legacy': '🧩 Compatível', 'preset.legacySub': 'Manter o comportamento antigo e a lógica original',
       'preset.applying': 'Salvando sua escolha…',
       'preset.applied': 'Alterado para "{name}" — ativo imediatamente',
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Econômico',
@@ -5885,6 +5933,7 @@ const ru = {
       'overview.healthNoChannel': 'Состояние аккаунтов недоступно (нет канала данных) — откройте «Расходы и состояние» для диагностики',
       'overview.healthDisabled': 'Слой здоровья отключён — он не используется при маршрутизации; включите его в «Расходы и состояние».',
       'overview.healthLine': '{accounts} аккаунтов · {cooling} на охлаждении — открыть состояние аккаунтов',
+      'overview.healthRetry': 'Повторить', 'overview.errorLastOk': 'Последний успех: {time}', 'overview.defaultEffortLine': 'Сила по умолчанию: {name}', 'overview.change': 'Изменить',
       'overview.factLine': '{chains} цепочек · {accounts} аккаунтов · {strategy}',
       'status.builtinDefault': 'встроенный сбалансированный режим', 'status.autoDiscovery': 'автообнаружение',
       'star.link': 'Поставить звезду на GitHub',
@@ -5912,6 +5961,7 @@ const ru = {
       'preset.costSub': 'Предпочитать самые дешёвые модели',
       'preset.speed': '⚡ Быстрее',
       'preset.speedSub': 'Предпочитать самые быстрые модели',
+      'preset.legacy': '🧩 Совместимый', 'preset.legacySub': 'Сохранить прежнее поведение и исходную логику',
       'preset.applying': 'Сохранение вашего выбора…',
       'preset.applied': 'Переключено на «{name}» — применяется сразу',
       'virtualModel.balanced': 'Сбалансированный', 'virtualModel.cost': 'Экономичный',
