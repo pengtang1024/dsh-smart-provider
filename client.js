@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.26.2'
+    const PLUGIN_VERSION = '2.27.0'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -3259,7 +3259,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         if (costRefreshing || healthRefreshing) return // single-flight：并发点击不重复触发
         setReloadKey(k => k + 1)
       }
-      // 三个结论数字的数据源：总花费/免费占比来自 cost()；健康账号数来自 accountHealth()。
+      // 三个结论数字的数据源：总花费/免费占比来自 cost()；可用账号数来自 accountHealth()。
       const costOk = costState.status === 'ok' ? obj(costState.value) : null
       const costDisplay = costState.status === 'ok' ? costOk : (costLastOk?.value ? obj(costLastOk.value) : null)
       const records = Number(costOk?.records ?? costDisplay?.records ?? 0)
@@ -3267,7 +3267,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const freeCount = Number(costOk?.freeCount ?? costDisplay?.freeCount ?? 0)
       const freeRatioValue = records > 0 ? `${Math.round((freeCount / records) * 100)}%` : '—'
       const healthAccounts = arr(healthSnap?.accounts)
-      const healthActive = healthAccounts.filter(a => str(a?.state).toUpperCase() === 'ACTIVE').length
+      // 结论数字要回答「现在有几个账号能用」，而不是「最近一次请求恰好成功的账号数」：
+      // ACTIVE / HALF_OPEN（冷却到期、可再试一次）/ UNKNOWN（暂无样本但可调度）都能被
+      // 路由选中，只有 COOLING 真正被 isDispatchable() 挡在池外。旧口径只数 ACTIVE，
+      // 于是 4 个账号全部处于半开/冷却时会显示 0/4，看起来像整池不可用。
+      const healthAvailable = healthAccounts.filter(a => str(a?.state).toUpperCase() !== 'COOLING').length
       const healthTotal = healthAccounts.length
       const healthEnabled = !healthSnap ? null : healthSnap.enabled !== false
       const healthHasData = !!healthSnap && healthEnabled !== false && (healthAccounts.length > 0 || arr(healthSnap?.routes).length > 0)
@@ -3327,7 +3331,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           value = '—'
           note = t('cost.statHealthEmpty')
         } else if (healthSnap) {
-          value = fmt(t, 'cost.healthAccountsValue', { active: healthActive, total: healthTotal })
+          value = fmt(t, 'cost.healthAccountsValue', { available: healthAvailable, total: healthTotal })
         }
         if (healthLoading && !healthSnap && !healthLastOkAt) {
           status = 'loading'
@@ -3463,6 +3467,38 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       { id: 'routing', labelKey: 'tab.routing' },
       { id: 'cost', labelKey: 'tab.cost' },
     ]
+    const TAB_IDS = TABS.map(item => item.id)
+
+    // Tab 导航与「未保存草稿」守卫从 SmartSettingsSection 的渲染体里抽出来：
+    // 切 Tab 是设置页唯一一组跨面板状态，散在组件里既难测也容易在 TDZ/闭包
+    // 上再出错（历史崩溃全部发生在这条路径的渲染期）。集中成一个 hook 后，
+    // 组件只消费 tab/pendingTab/requestTab 三个结果，渲染体只负责画内容。
+    const useSettingsTabNav = (initialTab = 'overview') => {
+      const [tab, setTab] = useState(TAB_IDS.includes(initialTab) ? initialTab : 'overview')
+      // 路由面板里两张卡各自维护草稿；离开路由页前必须显式确认，绝不静默丢改动。
+      const [dirtyParts, setDirtyParts] = useState({ chains: false, accounts: false })
+      const [pendingTab, setPendingTab] = useState(null)
+      const reportDirty = useCallback((key, value) => {
+        setDirtyParts(prev => (prev[key] === value ? prev : { ...prev, [key]: value }))
+      }, [])
+      const routingDirty = dirtyParts.chains === true || dirtyParts.accounts === true
+      const switchTab = useCallback(id => {
+        // 只有 TABS 里声明过的 id 才切换：未知 id（配置/旧链接）静默忽略，
+        // 避免渲染出空内容且无法再切回。
+        if (!TAB_IDS.includes(id)) return
+        setPendingTab(null)
+        setDirtyParts({ chains: false, accounts: false })
+        setTab(id)
+        uiDiag(`tab=${id}`)
+      }, [])
+      const requestTab = useCallback(id => {
+        if (id === tab) return
+        if (tab === 'routing' && routingDirty) { setPendingTab(id); return }
+        switchTab(id)
+      }, [tab, routingDirty, switchTab])
+      const dismissPending = useCallback(() => setPendingTab(null), [])
+      return { tab, pendingTab, reportDirty, requestTab, switchTab, dismissPending }
+    }
 
     // ---- CF-3: conversation cost pill ---------------------------------------
     // Contribution into the three conversation slots. The service never enters
@@ -3686,27 +3722,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     }
 
     function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close, uiState, onUIStateChange }) {
-      const [tab, setTab] = useState('overview')
+      // tab / 草稿守卫的状态与切换语义全部收在 useSettingsTabNav 里；
+      // 本组件只负责按当前 tab 选择内容面板。
+      const { tab, pendingTab, reportDirty, requestTab, switchTab, dismissPending } = useSettingsTabNav()
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
-      // 路由设置里有未保存草稿时，切 Tab 先确认，绝不静默丢改动。
-      const [dirtyParts, setDirtyParts] = useState({ chains: false, accounts: false })
-      const [pendingTab, setPendingTab] = useState(null)
-      const reportDirty = useCallback((key, value) => {
-        setDirtyParts(prev => (prev[key] === value ? prev : { ...prev, [key]: value }))
-      }, [])
-      const routingDirty = dirtyParts.chains === true || dirtyParts.accounts === true
-      const switchTab = useCallback(id => {
-        setPendingTab(null)
-        setDirtyParts({ chains: false, accounts: false })
-        setTab(id)
-        uiDiag(`tab=${id}`)
-      }, [])
-      const requestTab = useCallback(id => {
-        if (id === tab) return
-        if (tab === 'routing' && routingDirty) { setPendingTab(id); return }
-        switchTab(id)
-      }, [tab, routingDirty, switchTab])
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
       // 绝不把它加进模块 inject —— 那是本模块 $mount 产出的，会死锁。
       const costService = smartProvider ?? propCostService
@@ -4104,6 +4124,119 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         })
       }, [onUIStateChange, uiState])
 
+      // 每个 Tab 的内容各自收敛成一个渲染函数：外层只负责「选中哪个面板」，
+      // 不再把三段 JSX 叠在同一个三元链里。新增/调整 Tab 时只改这里一处。
+      const renderOverviewPanel = () => h('div', { style: S.layerStack },
+        // Layer 0: main info/status/preset/default tier (always visible).
+        h(Overview, {
+          t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
+          onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
+          onOpenCost: () => requestTab('cost'), showDetails: false,
+          onOpenDefaultEffort: () => setOverviewPillOpen(true),
+        }),
+        // Layer 1: identified models & probing, cost pill controls, default tier explanation (default closed).
+        h('details', { style: S.layer, open: overviewModelsOpen, onToggle: onLayerToggle(setOverviewModelsOpen) },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+            h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerModels')),
+          ),
+          h('div', { style: S.layerBody },
+            h(Overview, {
+              t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
+              onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
+              onOpenCost: () => requestTab('cost'), detailsOnly: true,
+            }),
+          ),
+        ),
+        h('details', { style: S.layer, open: overviewPillOpen, onToggle: onLayerToggle(setOverviewPillOpen) },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+            h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerPill')),
+          ),
+          h('div', { style: S.layerBody },
+            h(CostPillSettingsCard, { t, config, revision, mutate, bare: true, active: tab === 'overview' && overviewPillOpen }),
+            h(DefaultEffortSettingsCard, { t, config, revision, mutate }),
+          ),
+        ),
+      )
+
+      // Routing: Layer 0 read-only summary + entry; Layer 1 chains/accounts; Layer 2 advanced.
+      const renderRoutingPanel = () => h('div', { style: S.layerStack },
+        h('div', { style: S.card },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
+            h('span', { style: S.sectionTitle }, t('tab.routing')),
+            h('button', { type: 'button', style: S.btn, onClick: editRoutingChains }, t('routing.editChains')),
+          ),
+          h('div', { style: S.muted },
+            str(snap.status) === 'failed'
+              ? t('routing.summaryReadFailed')
+              : ['loading', 'pending', 'initializing'].includes(str(snap.status))
+                ? t('routing.summaryDiscovering')
+                : Object.keys(normalizeChainKeys(config?.chains)).length === 0
+                  ? t('routing.summaryAuto')
+                  : t('routing.summaryCustom')),
+        ),
+        h('details', { ref: routingChainsTitleRef, style: S.layer, open: routingChainsOpen, onToggle: onLayerToggle(setRoutingChainsOpen) },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+            h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerChains')),
+          ),
+          h('div', { style: S.layerBody },
+            h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService, onDirty: v => reportDirty('chains', v) }),
+          ),
+        ),
+        h('details', { style: S.layer, open: routingAccountsOpen, onToggle: onLayerToggle(setRoutingAccountsOpen) },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+            h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAccounts')),
+          ),
+          h('div', { style: S.layerBody },
+            h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), rankingDraft, setRankingDraft, availProjection, probeVerdicts }),
+          ),
+        ),
+        h('details', { style: S.layer, open: routingAdvancedOpen, onToggle: onLayerToggle(setRoutingAdvancedOpen), 'data-advanced': 'true' },
+          h('summary', { style: S.layerSummary },
+            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+            h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAdvanced')),
+          ),
+          h('div', { style: S.layerBody },
+            h(AdvancedSettingsCard, { t, config, revision, mutate }),
+            h(RankingForm, {
+              t,
+              // 遗留顶层 probeEnabled 只在 ranking 未设置该键时作展示兜底，
+              // 保存仍由 withOnDefaults 统一物化，绝不复制进 ranking。
+              cfg: rankingDraft.probeEnabled === undefined && config?.probeEnabled !== undefined ? { ...rankingDraft, probeEnabled: config.probeEnabled } : rankingDraft,
+              onChange: setRankingDraft,
+            }),
+            h(RoutingForm, {
+              t,
+              cfg: obj(rankingDraft?.routing),
+              onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
+            }),
+            h(PositionCard, { t, costService: activeCostService }),
+            h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
+              h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
+              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost') }, t('preset.cost')),
+              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed') }, t('preset.speed')),
+              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => {} }, t('account.generateAll')),
+            ),
+          ),
+        ),
+      )
+
+      const renderCostPanel = () => h(CostHealthTab, {
+        t, localConfig: config, remote, costService: activeCostService,
+        costDiag: `mountRetries=${costReady ? 'ready' : 'pending'} mount=${mountDiag ?? '?'}`,
+        availProjection,
+        active: tab === 'cost',
+      })
+
+      const renderActivePanel = () => (
+        tab === 'routing' ? renderRoutingPanel()
+          : tab === 'cost' ? renderCostPanel()
+            : renderOverviewPanel()
+      )
+
       return h('div', { className: 'dsh-smart-wrap', style: S.wrap },
         h('style', { 'data-dsh-smart-ui': 'true' }, `
           .dsh-smart-wrap button { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
@@ -4129,119 +4262,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         pendingTab ? h('div', { style: { ...S.card, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
           h('span', null, t('tab.unsavedGuard')),
           h('button', { type: 'button', style: S.btn, onClick: () => switchTab(pendingTab) }, t('tab.switchAnyway')),
-          h('button', { type: 'button', style: S.primary, onClick: () => setPendingTab(null) }, t('tab.stayHere')),
+          h('button', { type: 'button', style: S.primary, onClick: dismissPending }, t('tab.stayHere')),
         ) : null,
         // 总览把预设反馈画在按钮下方（首屏就近可见），其它 Tab 仍走顶部提示行。
         presetNotice && tab !== 'overview' ? h('div', { style: presetNotice.ok ? S.ok : S.err }, presetNotice.msg) : null,
 
         // TEMP-DIAG(section-boundary)：只包住 Tab 内容区，Tab 条留在边界外——
         // 某一块崩了仍能切到别的 Tab；key=tab 使切 Tab 自动重置边界状态。
-        h(SectionBoundary, { key: tab, where: `tab:${tab}` },
-          tab === 'overview' ? h('div', { style: S.layerStack },
-          // Layer 0: main info/status/preset/default tier (always visible).
-          h(Overview, {
-            t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
-            onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
-            onOpenCost: () => requestTab('cost'), showDetails: false,
-            onOpenDefaultEffort: () => setOverviewPillOpen(true),
-          }),
-          // Layer 1: identified models & probing, cost pill controls, default tier explanation (default closed).
-          h('details', { style: S.layer, open: overviewModelsOpen, onToggle: onLayerToggle(setOverviewModelsOpen) },
-            h('summary', { style: S.layerSummary },
-              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-              h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerModels')),
-            ),
-            h('div', { style: S.layerBody },
-              h(Overview, {
-                t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
-                onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
-                onOpenCost: () => requestTab('cost'), detailsOnly: true,
-              }),
-            ),
-          ),
-          h('details', { style: S.layer, open: overviewPillOpen, onToggle: onLayerToggle(setOverviewPillOpen) },
-            h('summary', { style: S.layerSummary },
-              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-              h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerPill')),
-            ),
-            h('div', { style: S.layerBody },
-              h(CostPillSettingsCard, { t, config, revision, mutate, bare: true, active: tab === 'overview' && overviewPillOpen }),
-              h(DefaultEffortSettingsCard, { t, config, revision, mutate }),
-            ),
-          ),
-        ) : null,
-
-        // Routing: Layer 0 read-only summary + entry; Layer 1 chains/accounts; Layer 2 advanced.
-        tab === 'routing' ? h('div', { style: S.layerStack },
-          h('div', { style: S.card },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
-              h('span', { style: S.sectionTitle }, t('tab.routing')),
-              h('button', { type: 'button', style: S.btn, onClick: editRoutingChains }, t('routing.editChains')),
-            ),
-            h('div', { style: S.muted },
-              str(snap.status) === 'failed'
-                ? t('routing.summaryReadFailed')
-                : ['loading', 'pending', 'initializing'].includes(str(snap.status))
-                  ? t('routing.summaryDiscovering')
-                  : Object.keys(normalizeChainKeys(config?.chains)).length === 0
-                    ? t('routing.summaryAuto')
-                    : t('routing.summaryCustom')),
-          ),
-          h('details', { ref: routingChainsTitleRef, style: S.layer, open: routingChainsOpen, onToggle: onLayerToggle(setRoutingChainsOpen) },
-            h('summary', { style: S.layerSummary },
-              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-              h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerChains')),
-            ),
-            h('div', { style: S.layerBody },
-              h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService, onDirty: v => reportDirty('chains', v) }),
-            ),
-          ),
-          h('details', { style: S.layer, open: routingAccountsOpen, onToggle: onLayerToggle(setRoutingAccountsOpen) },
-            h('summary', { style: S.layerSummary },
-              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-              h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAccounts')),
-            ),
-            h('div', { style: S.layerBody },
-              h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), rankingDraft, setRankingDraft, availProjection, probeVerdicts }),
-            ),
-          ),
-          h('details', { style: S.layer, open: routingAdvancedOpen, onToggle: onLayerToggle(setRoutingAdvancedOpen), 'data-advanced': 'true' },
-            h('summary', { style: S.layerSummary },
-              h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-              h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAdvanced')),
-            ),
-            h('div', { style: S.layerBody },
-              h(AdvancedSettingsCard, { t, config, revision, mutate }),
-              h(RankingForm, {
-                t,
-                // 遗留顶层 probeEnabled 只在 ranking 未设置该键时作展示兜底，
-                // 保存仍由 withOnDefaults 统一物化，绝不复制进 ranking。
-                cfg: rankingDraft.probeEnabled === undefined && config?.probeEnabled !== undefined ? { ...rankingDraft, probeEnabled: config.probeEnabled } : rankingDraft,
-                onChange: setRankingDraft,
-              }),
-              h(RoutingForm, {
-                t,
-                cfg: obj(rankingDraft?.routing),
-                onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
-              }),
-              h(PositionCard, { t, costService: activeCostService }),
-              h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
-                h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
-                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost') }, t('preset.cost')),
-                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed') }, t('preset.speed')),
-                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => {} }, t('account.generateAll')),
-              ),
-            ),
-          ),
-        ) : null,
-
-        tab === 'cost' ? h(CostHealthTab, {
-          t, localConfig: config, remote, costService: activeCostService,
-          costDiag: `mountRetries=${costReady ? 'ready' : 'pending'} mount=${mountDiag ?? '?'}`,
-          availProjection,
-          active: tab === 'cost',
-        }) : null,
-        ),
+        h(SectionBoundary, { key: tab, where: `tab:${tab}` }, renderActivePanel()),
       )
     }
 
@@ -4455,8 +4483,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'cost.overviewLine': '{total} · {n} 笔 · 节省 {savings}',
       'cost.statTotal': '总花费',
       'cost.statFreeRatio': '免费占比',
-       'cost.statHealthAccounts': '健康账号数',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': '可用账号数',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': '上次成功：{time}',
       'cost.statReadFailed': '读取失败：{reason}',
       'cost.refreshing': '刷新中…',
@@ -4745,8 +4773,8 @@ const en = {
       'cost.overviewLine': '{total} · {n} calls · saved {savings}',
       'cost.statTotal': 'Total spend',
       'cost.statFreeRatio': 'Free ratio',
-       'cost.statHealthAccounts': 'Healthy accounts',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': 'Available accounts',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': 'Last success: {time}',
       'cost.statReadFailed': 'Read failed: {reason}',
       'cost.refreshing': 'Refreshing…',
@@ -5080,8 +5108,8 @@ const de = {
       'cost.overviewLine': '{total} · {n} Aufrufe · gespart {savings}',
       'cost.statTotal': 'Gesamtausgaben',
       'cost.statFreeRatio': 'Kostenlos-Anteil',
-       'cost.statHealthAccounts': 'Gesunde Konten',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': 'Verfügbare Konten',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': 'Letzter Erfolg: {time}',
       'cost.statReadFailed': 'Lesen fehlgeschlagen: {reason}',
       'cost.refreshing': 'Aktualisiere…',
@@ -5455,8 +5483,8 @@ const es = {
       'cost.overviewLine': '{total} · {n} llamadas · ahorrado {savings}',
       'cost.statTotal': 'Gasto total',
       'cost.statFreeRatio': 'Proporción gratuita',
-       'cost.statHealthAccounts': 'Cuentas saludables',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': 'Cuentas disponibles',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': 'Último éxito: {time}',
       'cost.statReadFailed': 'Lectura fallida: {reason}',
       'cost.refreshing': 'Actualizando…',
@@ -5785,8 +5813,8 @@ const es = {
       'cost.overviewLine': '{total} · {n} appels · {savings} économisés',
       'cost.statTotal': 'Dépense totale',
       'cost.statFreeRatio': 'Part gratuite',
-       'cost.statHealthAccounts': 'Comptes sains',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': 'Comptes disponibles',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': 'Dernier succès : {time}',
       'cost.statReadFailed': 'Échec de lecture : {reason}',
       'cost.refreshing': 'Actualisation…',
@@ -6076,8 +6104,8 @@ const es = {
       'cost.overviewLine': '{total} · {n} chamadas · economizados {savings}',
       'cost.statTotal': 'Gasto total',
       'cost.statFreeRatio': 'Proporção gratuita',
-       'cost.statHealthAccounts': 'Contas saudáveis',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': 'Contas disponíveis',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': 'Último sucesso: {time}',
       'cost.statReadFailed': 'Falha na leitura: {reason}',
       'cost.refreshing': 'Atualizando…',
@@ -6411,8 +6439,8 @@ const ru = {
       'cost.overviewLine': '{total} · {n} вызовов · экономия {savings}',
       'cost.statTotal': 'Общие расходы',
       'cost.statFreeRatio': 'Доля бесплатных',
-       'cost.statHealthAccounts': 'Здоровые аккаунты',
-      'cost.healthAccountsValue': '{active}/{total}',
+       'cost.statHealthAccounts': 'Доступные аккаунты',
+      'cost.healthAccountsValue': '{available}/{total}',
       'cost.statLastOk': 'Последний успех: {time}',
       'cost.statReadFailed': 'Ошибка чтения: {reason}',
       'cost.refreshing': 'Обновление…',

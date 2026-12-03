@@ -184,13 +184,13 @@ test('BX2-3: header utilities gets one compact button, never the full multi-chil
     'the compact branch must never render the wide bar/dock or span labels')
 })
 
-test('FX3-5: version is consistently 2.26.2 in package, client and changelog', () => {
+test('FX3-5: version is consistently 2.27.0 in package, client and changelog', () => {
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '2.26.2')
-  assert.match(client, /const PLUGIN_VERSION = '2\.26\.2'/)
+  assert.equal(pkg.version, '2.27.0')
+  assert.match(client, /const PLUGIN_VERSION = '2\.27\.0'/)
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 2\.26\.2$/m)
-  assert.ok(changelog.indexOf('## 2.26.2') < changelog.indexOf('## 2.26.1'))
+  assert.match(changelog, /^## 2\.27\.0$/m)
+  assert.ok(changelog.indexOf('## 2.27.0') < changelog.indexOf('## 2.26.2'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced

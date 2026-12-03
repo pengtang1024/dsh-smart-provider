@@ -45,21 +45,39 @@ const NOOP = () => {}
  * - useState 支持惰性初始化（本组件有 4 处 `useState(() => ...)`）。
  */
 function createReactStub() {
-  let cells = []
-  let cursor = 0
+  // 每个组件一份 hooks 槽位（帧），而不是全局一条游标：用例 F 要递归执行
+  // 子组件，若共享同一条游标，子组件的第一个 useState 会读到上一个组件留下的
+  // useRef(null)，表现为「Cannot read properties of null」的假崩溃。
+  // React 本来也是按 fiber 保存 hooks，这里按「组件路径」复刻同一语义。
+  let frames = [{ cells: [], cursor: 0 }]
+  let children = new Map()
   // begin = 一次全新挂载（清空 hooks）；nextRender = 同一挂载的后续渲染
   // （保留 hooks 状态，只把读取游标复位）。两者必须分开：否则重渲染会读不到
   // 更新后的 state，用例 C 的 Tab 切换就永远是空转。
-  const begin = () => { cells = []; cursor = 0 }
-  const nextRender = () => { cursor = 0 }
+  const begin = () => { frames = [{ cells: [], cursor: 0 }]; children = new Map() }
+  const nextRender = () => { for (const frame of frames) frame.cursor = 0 }
+  // 递归执行子组件前 enter(path)：同一路径复用上一轮的 state，子组件之间互不串号。
+  const enter = key => {
+    let frame = children.get(key)
+    if (!frame) { frame = { cells: [], cursor: 0 }; children.set(key, frame) }
+    frame.cursor = 0
+    frames.push(frame)
+  }
+  const exit = () => { frames.pop() }
+  // Tab 切换会卸载整块面板：子组件的挂载态必须丢弃，下一次渲染重新初始化。
+  const resetChildren = () => { children = new Map() }
   const cell = () => {
-    const i = cursor++
-    if (cells[i] === undefined) cells[i] = { ready: false, value: undefined }
-    return cells[i]
+    const frame = frames[frames.length - 1]
+    const i = frame.cursor++
+    if (frame.cells[i] === undefined) frame.cells[i] = { ready: false, value: undefined }
+    return frame.cells[i]
   }
   return {
     begin,
     nextRender,
+    enter,
+    exit,
+    resetChildren,
     react: {
       createElement: (type, props, ...children) => {
         const out = Object.assign({}, props || {})
@@ -395,7 +413,10 @@ test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下�
   const boundary = findBoundary(el)
   assert.ok(boundary, 'Tab 内容区没有被 SectionBoundary 包住（宿主仍会一次性摘除整个 section）')
   assert.equal(boundary.props.where, 'tab:overview', `边界未标注当前 Tab: ${boundary.props.where}`)
-  assert.ok(Array.isArray(boundary.props.children), '边界没有包住三个 Tab 的内容（应当是多 children）')
+  // 组件重构后边界只接一个「当前面板」子元素；旧实现是三选一的三元链
+  // （两个 null + 一个面板）。两者都合法：这里只要求确实包住了内容。
+  const kids = boundary.props.children
+  assert.ok(kids !== null && kids !== undefined && typeof kids === 'object', '边界没有包住 Tab 内容')
 
   const inst = new boundary.type(boundary.props)
   // 1) 无错误时原样透传 children，正常渲染路径不被包装改变。
@@ -538,6 +559,23 @@ test('E: style 里不得出现未调用的 S 工厂，渲染树里 style 也不�
   }
   assert.deepEqual(offenders, [], `style 拿到了函数值，真机必抛 React #62:\n${offenders.join('\n')}`)
 
+  // 源码级补充（比只看 style 更宽）：工厂函数在任何位置都不该以「裸引用」出现。
+  // 裸引用只可能是漏写括号——例如把 `S.badge` 当作值传进 props（历史崩点
+  // client.js:4179 的同类形态）。样式对象（顶层 btn / primary / card 等）不在
+  // factories 集合里，因此不会被误报。
+  const bareRefs = []
+  const refRe = /\bS\.([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?/g
+  for (const m of CLIENT_SRC.matchAll(refRe)) {
+    const full = m[2] ? `${m[1]}.${m[2]}` : m[1]
+    if (!factories.has(full)) continue
+    let i = m.index + m[0].length
+    while (i < CLIENT_SRC.length && /\s/.test(CLIENT_SRC[i])) i += 1
+    if (CLIENT_SRC[i] === '(') continue
+    const line = CLIENT_SRC.slice(0, m.index).split('\n').length
+    bareRefs.push(`client.js:${line} S.${full}（工厂未调用）`)
+  }
+  assert.deepEqual(bareRefs, [], `工厂函数被当作值裸引用，渲染期必崩:\n${bareRefs.join('\n')}`)
+
   /** 收集渲染树里 style 为函数的节点；返回的数组必须为空。 */
   const collect = root => {
     const bad = []
@@ -581,4 +619,137 @@ test('E: style 里不得出现未调用的 S 工厂，渲染树里 style 也不�
     el = render()
   }
   assert.ok(styled >= 20, `扫描面过小（仅 ${styled} 个对象 style），用例接近空转`)
+})
+
+/**
+ * F: 递归执行三个 Tab 的子组件本体，而不是只构造元素树。
+ *
+ * 前面 A-E 都只让 SmartSettingsSection 自己的函数体跑一遍；桩的 createElement
+ * 不会调用子组件，因此 ChainsTab / AccountsTab / CostHealthTab / Overview 的
+ * 崩溃（历史：choices is not defined、S.badge 未调用、openExternal 未声明）
+ * 只会在真机切到对应 Tab 时炸。本用例把真实数据喂进 form 快照，再按组件
+ * 类型递归调用函数体/类组件 render，任何一页抛错都会点名 Tab 与组件。
+ */
+function makeDataForm() {
+  const value = {
+    chains: { smart: [{ provider: 'route-a', model: 'model-x' }, { provider: 'route-b', model: 'model-y' }] },
+    accounts: [
+      { id: 'acct-1', provider: 'route-a', models: ['model-x'], ranking: { tier: 'premium', speedTier: 'fast', priority: 0 } },
+      { id: 'acct-2', provider: 'route-a', models: ['model-y'], ranking: { tier: 'backup', poolStrategy: 'rotate' } },
+    ],
+    ranking: {
+      enabled: true, strategy: 'balanced',
+      weights: { cost: 0.25, speed: 0.25, tier: 0.25, load: 0.25 },
+      routing: { enabled: true, strategy: 'balanced', tierPolicy: 'soft' },
+      probeEnabled: true,
+    },
+    health: { enabled: true },
+    defaultEffort: 'auto',
+    costEnabled: true,
+    costPillEnabled: true,
+    costPillPosition: 'conversation.input.right',
+    costPillRefreshMs: 60000,
+    timeoutMs: 30000,
+    fallbackMaxAttempts: 32,
+    fallbackBudgetMs: 60000,
+  }
+  return {
+    getSnapshot: () => ({ status: 'ready', writable: true, revision: 3, value }),
+    subscribe: () => NOOP,
+    mutate: async () => true,
+  }
+}
+
+function makeDataCtx() {
+  const store = new Map()
+  const remote = makeRemote()
+  remote.llm = {
+    listProviders: async () => ({ ok: true, value: [{ id: 'route-a', name: 'A' }] }),
+    listConfigurableProviders: async () => ({ ok: true, value: [] }),
+  }
+  remote.session = {
+    modelCatalog: async () => ({ ok: true, value: { groups: [{ id: 'route-a', models: [{ id: 'model-x', name: 'X' }] }] } }),
+  }
+  const ctx = {
+    slots: makeSlots(store),
+    locale: makeLocale(),
+    configForms: { get: () => makeDataForm() },
+    remote,
+    get: () => undefined,
+    effect: () => NOOP,
+    on: () => NOOP,
+    emitter: {},
+    logger: console,
+    smartProvider: undefined,
+    uiState: undefined,
+    onUIStateChange: undefined,
+  }
+  return { ctx, store }
+}
+
+/**
+ * 深度执行：函数组件调用本体、类组件 new + render，返回执行到的 div 数。
+ * 失败不抛，收集成 "tab>组件: 消息" 由用例统一断言（一次跑完所有 Tab）。
+ */
+function runDeep(root, failures, tab, stub) {
+  const LIMIT = 40
+  const visit = (node, depth, path) => {
+    if (node === null || node === undefined) return 0
+    if (Array.isArray(node)) {
+      let count = 0
+      for (const child of node) count += visit(child, depth, path)
+      return count
+    }
+    if (typeof node !== 'object') return 0
+    let count = node.type === 'div' ? 1 : 0
+    if (typeof node.type === 'function') {
+      if (depth > LIMIT) return count
+      const name = node.type.name || 'Anon'
+      const key = `${path}>${name}`
+      stub.enter(key)
+      try {
+        const isClass = node.type.prototype && typeof node.type.prototype.render === 'function'
+        const out = isClass ? new node.type(node.props || {}).render() : node.type(node.props || {})
+        stub.exit()
+        count += visit(out, depth + 1, key)
+      } catch (error) {
+        stub.exit()
+        failures.push(`${tab} ${key}: ${String(error?.message ?? error)}`)
+      }
+      return count
+    }
+    return count + visit(node.props ? node.props.children : undefined, depth, path)
+  }
+  return visit(root, 0, 'root')
+}
+
+test('F: 三个 Tab 的子组件真实执行均不抛（递归渲染，覆盖数据分支）', () => {
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makeDataCtx()
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+  assert.ok(props.form, 'inject() 未透传 form，数据分支无法覆盖')
+
+  stub.begin()
+  let el = component(props)
+  const failures = []
+  const counts = { overview: runDeep(el, failures, 'overview', stub) }
+
+  for (const id of ['routing', 'cost']) {
+    const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${id}`)
+    assert.ok(button, `未找到 ${id} 的 Tab 按钮`)
+    button.props.onClick()
+    // 切 Tab 会卸载旧面板：子组件的 hooks 必须随卸载丢弃，下次挂载重新初始化。
+    stub.resetChildren()
+    stub.nextRender()
+    el = component(props)
+    counts[id] = runDeep(el, failures, id, stub)
+  }
+
+  assert.deepEqual(failures, [], `Tab 子组件渲染抛错：\n${failures.join('\n')}`)
+  // 下限防止用例空转：桩不执行子组件时三页都只有个位数 div。
+  // cost 页默认收起明细层（结论数字 + 诊断），31 左右即为真实深度。
+  assert.ok(counts.overview >= 20, `overview 仅执行 ${counts.overview} 个 div，疑似未进入子组件`)
+  assert.ok(counts.routing >= 60, `routing 仅执行 ${counts.routing} 个 div，疑似未进入子组件`)
+  assert.ok(counts.cost >= 20, `cost 仅执行 ${counts.cost} 个 div，疑似未进入子组件`)
 })

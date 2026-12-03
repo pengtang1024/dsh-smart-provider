@@ -367,13 +367,13 @@ export function apply(ctx, config = Config({})) {
   // as the health layers, so a verdict immediately feeds billingTier/free-zone
   // projection. config-channel-fix's SmartProviderRemote.probeModels reads
   // this lazily; no new inject/namespace, no probe fired at construction.
-  adapter.probe = createProbe({
+  adapter.setProbe(createProbe({
     runtime,
     availabilityRegistry: adapter.availabilityRegistry,
     // Persistent cache next to cost.jsonl; never in the user's config file.
     cacheFile: dir ? join(dir, 'probe-cache.jsonl') : undefined,
     warn: message => ctx.logger?.warn?.(message),
-  })
+  }))
 
   const handle = runtime.registerAdapter(['smart'], adapter)
 
@@ -660,7 +660,7 @@ export function apply(ctx, config = Config({})) {
       // Assigned UNCONDITIONALLY: whatever was discovered must reach the
       // adapter even when part of the registry failed, which is the whole
       // point of the per-provider try/catch above.
-      adapter.routes = routes
+      adapter.setRoutes(routes)
       // One summary instead of a warn per provider: a missing adapter is an
       // expected, non-fatal condition (vendor routes come and go).
       if (skipped.length) {
@@ -776,22 +776,9 @@ export function apply(ctx, config = Config({})) {
    * buildHealthDeps() remains the single parser of that matrix.
    */
   const applyHealthUpdate = () => {
-    const next = buildHealthDeps(config)
-    const wasEnabled = adapter.health !== undefined
-    const isEnabled = next !== undefined
-    if (!wasEnabled && !isEnabled) return
-    let applied = next
-    if (wasEnabled && isEnabled) {
-      applied = { ...next }
-      if (adapter.availabilityRegistry) applied.availabilityRegistry = adapter.availabilityRegistry
-      if (adapter.accountHealth) applied.accountHealth = adapter.accountHealth
-    }
-    adapter.health = applied
-    adapter.healthSingleCooldown = adapter.health?.healthSingleCooldown === true
-    adapter.availabilityRegistry = adapter.health ? (adapter.health.availabilityRegistry ?? {}) : undefined
-    adapter.accountHealth = adapter.health?.accountHealth
-    adapter.virtualProviders = adapter.health && Array.isArray(adapter.health.virtualProviders)
-      ? new Set(adapter.health.virtualProviders) : undefined
+    // The enabled->enabled registry-preservation rule lives in the adapter
+    // (applyHealthDeps), next to the constructor wiring it must match.
+    adapter.applyHealthDeps(buildHealthDeps(config))
   }
   ctx.on('loader/volatile-update', (paths = []) => {
     const changed = changedKeys(paths)
@@ -803,7 +790,7 @@ export function apply(ctx, config = Config({})) {
       if (COST_KEYS.some(k => changed.has(k))) {
         const previous = meter
         meter = createMeter(readCostConfig())
-        adapter.meter = meter
+        adapter.setMeter(meter)
         remote.costDir = meter.dir
         try { void previous.close()?.catch?.(() => {}) } catch { /* already closed */ }
       }

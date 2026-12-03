@@ -62,6 +62,33 @@ test('隐式账号 id 含 provider 时不重复渲染，显式账号仍能看到
   assert.equal(implicitAccountId('x-opencode-free', 'hy4-flash-free'), 'hop:x-opencode-free/hy4-flash-free')
 })
 
+/**
+ * 结论数字口径回归：分子必须是「可调度账号数」而不是「刚好 ACTIVE 的账号数」。
+ *
+ * 现场：4 个隐式账号全部处于 HALF_OPEN / COOLING（最近证据是历史 QUOTA 失败），
+ * 旧口径只数 ACTIVE → 显示 0/4，看起来像整池不可用；但 HALF_OPEN 冷却已到期、
+ * UNKNOWN 无样本，二者都能被 isDispatchable() 选中（STATE_WEIGHTS 0.5 / 0.8），
+ * 只有 COOLING 被挡。因此口径改成「非 COOLING」，标题相应改为「可用账号数」。
+ */
+test('可用账号统计：排除 COOLING，不把半开/暂无数据算成不可用', () => {
+  assert.match(
+    client,
+    /const healthAvailable = healthAccounts\.filter\(a => str\(a\?\.state\)\.toUpperCase\(\) !== 'COOLING'\)\.length/,
+    '分子必须统计非 COOLING 的可调度账号（旧实现只数 ACTIVE）',
+  )
+  assert.doesNotMatch(client, /healthActive/, '不得再残留只认 ACTIVE 的旧统计变量')
+  assert.match(
+    client,
+    /fmt\(t, 'cost\.healthAccountsValue', \{ available: healthAvailable, total: healthTotal \}\)/,
+    '展示值必须用 available/total 注入，不能仍用 active',
+  )
+  assert.match(client, /'cost\.statHealthAccounts': '可用账号数'/, '中文标题须与「可调度」口径一致')
+  assert.doesNotMatch(client, /\{active\}\/\{total\}/, '占位符已改名，残留 {active} 会原样显示在 UI 上')
+  // 7 个语种都必须改用 available 占位符，漏一个就会在对应语言显示字面量。
+  const templates = client.match(/'cost\.healthAccountsValue': '\{available\}\/\{total\}'/g) || []
+  assert.equal(templates.length, 7, `7 个语种的模板都应使用 {available}/{total}，实际 ${templates.length} 个`)
+})
+
 /** 直接读取 lib/account-pool.js 的 implicitAccountId 契约（纯字符串拼接）。 */
 function requireImplicitAccountId() {
   const source = readFileSync(join(PKG, 'lib/account-pool.js'), 'utf8')

@@ -2,11 +2,28 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## Unreleased（文档同步）
+## 2.27.0
+
+功能/可靠性版本（2.26.2 → 2.27.0，2026-12-03）：把请求进入 smart 之后的失败处理收敛为唯一决策表，完成 11 项隐式耦合的显式契约化，并修复设置页「可用账号数」口径与 Tab 导航渲染稳定性。
 
 ### 新增
 
-- **文档统一为单一 smart 模型与偏向语义**：README、规格契约与多语言 DETAIL 文档同步现行口径——虚拟目录只暴露一个 `smart` 模型；均衡、省钱、效率等旧名称是 `ranking.strategy` 偏向而非模型；`chains` 只编辑/保存 `smart` 键，旧四键配置仍向后兼容可读。设置/健康面板文案明确区分加载中、正常、错误三种状态，缺失值使用「—」，不把空值、零值与读取失败混为一谈。
+- **失败矩阵（`lib/adapter.js`）**：新增 `FAILURE_MATRIX` 与 `failureStrategy()`，按 401/403 鉴权、402 配额、429 限流、5xx、超时、传输错误、流中断、空响应、用户取消、模型不可用、请求构造错误逐类定义：冷却时长、是否切账号、是否在本次请求内封杀该目标、是否计入提前停止。`cooldownFor()` 改为直接读矩阵，删除分散的四个码集。**403 Forbidden 现归入 AUTH**（24h 账号冷却 + 本次请求跳过该凭证），不再误判为 5s SERVER 抖动。`inferCodeFromMessage` 导出供测试直接校验。
+- **失败矩阵回归套件 `test/failure-matrix.test.mjs`**：覆盖每类策略、未知码兜底、与 `health-taxonomy` 的 `CREDENTIAL_KINDS` / `NON_RETRYABLE_KINDS` 一致性，以及 401/403/429/5xx/超时/流中断/空响应/取消的消息推断。
+- **11 项隐式耦合显式化**：adapter 新增 `setRoutes/setProbe/setMeter/applyHealthDeps`，`index.js` 不再直接写 adapter 字段；`enabled→enabled` 保留旧健康注册表引用的规则随 `applyHealthDeps` 收进 adapter；晚状态统一经 `commitLateState()`；`remote.js` 复用 `loadDshPackageAsync()`；`pricing.js` / `cost-stats.js` 增加显式缓存重置；新增 `lib/ledger-schema.js` 单源账本字段名；`account-health.js` 复用 `health-taxonomy` 的状态/权重/别名/冷却常量；`availability.js` 与 taxonomy 的码集差异显式注释保留。
+- **隐式耦合回归套件 `test/implicit-coupling.test.mjs`**：锁定 client `PLUGIN_VERSION` 与 package 版本、client Remote 方法集合与 Host `SmartProviderRemote` 方法集合、生成 marker 成对、`adapter.reconfigure` 单入口、L2 不反向 import L1 等契约。
+- **文档**：新增 `spec.md` / `tasks.md` / `checklist.md`，记录 11 项耦合的目标、任务与验收；原有「文档统一为单一 smart 模型与偏向语义」条目并入本版本。
+
+### 修复
+
+- **设置页「可用账号数」口径**：统计从「ACTIVE 数量」改为「非 COOLING 的可调度账号数」，HALF_OPEN / UNKNOWN 不再被误显示为不可用；标题与 7 语占位符同步改为 `available/total`。
+- **设置页 Tab 导航与渲染稳定性**：Tab 状态与未保存草稿守卫收敛到 `useSettingsTabNav`，三个面板拆为独立 render 函数，未知 tab id 静默忽略；仅重构，不改变现有交互。
+
+### 验证
+
+- `node --check client.js index.js schema.js lib/*.js scripts/run-tests.mjs`：EXIT=0
+- `node scripts/run-tests.mjs`：tests 527 / pass 470 / fail 0 / skipped 57（57 个 Electron-only 用例因本机无 DSH runtime 自跳过），EXIT=0
+- `node scripts/run-tests.mjs --unit`：tests 527 / pass 470 / fail 0 / skipped 57，EXIT=0
 
 ## 2.26.2
 

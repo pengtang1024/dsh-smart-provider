@@ -92,6 +92,11 @@ const UNIT_TESTS = [
   // exactly like the other Electron-only suites — registered for the same
   // reason: --unit must never silently miss this suite.
   'test/task-rank.test.mjs',
+  // Implicit-coupling guards: pure source-text / ledger-schema assertions, no
+  // DSH imports, so they belong in the any-Node subset.
+  'test/implicit-coupling.test.mjs',
+  // Failure matrix: pure adapter/taxonomy assertions, no DSH runtime needed.
+  'test/failure-matrix.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */
