@@ -1371,7 +1371,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           ? { ok: true, msg: t('action.saved') }
           : { ok: false, msg: `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}` })
       }, [mutate, revision, t])
-      const options = VIRTUAL_EFFORT_IDS.map(id => ({ v: id, l: t(`virtualEffort.${id}`) }))
+      // auto 默认且推荐；手动档位仍可选但不鼓励（用户口径）。保持低噪声 select，不锁死。
+      const options = VIRTUAL_EFFORT_IDS.map(id => ({
+        v: id,
+        l: id === 'auto' ? (t('defaultEffort.autoOption') || t('virtualEffort.auto')) : t(`virtualEffort.${id}`),
+      }))
       return h('div', { style: S.card },
         h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('defaultEffort.title')),
         h(Field, { label: t('defaultEffort.label'), help: t('defaultEffort.help') },
@@ -3085,8 +3089,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               style: { ...S.btn, opacity: loading ? 0.6 : 1, cursor: loading ? 'not-allowed' : undefined },
               disabled: loading,
               'aria-busy': loading ? 'true' : undefined,
-              onClick: () => { try { void onRefresh?.(() => aliveRef.current) } catch { /* 刷新失败由 diag 行自曝 */ } },
-            }, loading ? t('health.refreshing') : t('health.refresh')),
+              onClick: () => {
+                if (loading) return
+                try { void onRefresh?.(() => aliveRef.current) } catch { /* 刷新失败由 diag 行自曝 */ }
+              },
+            }, t('health.refresh')),
           ),
         ),
         body,
@@ -3114,11 +3121,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const [healthError, setHealthError] = useState(null)
       const [detailOpen, setDetailOpen] = useState(false)
       const [healthOpen, setHealthOpen] = useState(false)
+      const healthRefreshInFlightRef = useRef(false)
       const loadHealth = useCallback(async (isAlive, isRefresh = false) => {
         const live = typeof isAlive === 'function' ? isAlive : () => true
         if (!live()) return
-        if (isRefresh) setHealthRefreshing(true)
-        else { setHealthLoading(true); setHealthError(null) }
+        if (isRefresh) {
+          if (healthRefreshInFlightRef.current) return
+          healthRefreshInFlightRef.current = true
+          setHealthRefreshing(true)
+        } else { setHealthLoading(true); setHealthError(null) }
         let d = `accountHealth.callable=${typeof costService?.accountHealth === 'function'}`
         let next = null
         let ok = false
@@ -3138,7 +3149,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           err = String(error?.message ?? error)
           d += ` accountHealth.throw=${err}`
         }
-        if (!live()) return
+        if (!live()) { if (isRefresh) healthRefreshInFlightRef.current = false; return }
         if (ok) {
           setHealthSnap(next)
           setHealthLastOkAt(Date.now())
@@ -3154,6 +3165,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setHealthDiag(d)
         setHealthLoading(false)
         setHealthRefreshing(false)
+        if (isRefresh) healthRefreshInFlightRef.current = false
       }, [costService])
       const isReloadRefresh = reloadKey !== lastReloadKeyRef.current
       useEffect(() => {
@@ -3210,7 +3222,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         return () => { alive = false }
       }, [active, costService, page, reloadKey])
       useEffect(() => { lastReloadKeyRef.current = reloadKey }, [reloadKey])
-      const refresh = () => { setReloadKey(k => k + 1) }
+      const refresh = () => {
+        if (costRefreshing || healthRefreshing) return // single-flight：并发点击不重复触发
+        setReloadKey(k => k + 1)
+      }
       // 三个结论数字的数据源：总花费/免费占比来自 cost()；健康账号数来自 accountHealth()。
       const costOk = costState.status === 'ok' ? obj(costState.value) : null
       const costDisplay = costState.status === 'ok' ? costOk : (costLastOk?.value ? obj(costLastOk.value) : null)
@@ -3255,7 +3270,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 fontSize: 22, fontWeight: 600, lineHeight: '28px', fontVariantNumeric: 'tabular-nums',
                 color: isErr ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-label-primary)',
               },
-            }, isErr ? '—' : value),
+            }, (isErr && !lastOkAt) ? '—' : value),
           isErr ? h('div', { style: { marginTop: 6 } },
             h('div', { style: { ...S.muted, color: 'var(--dsw-alias-state-error-primary)' } },
               fmt(t, 'cost.statReadFailed', { reason: str(reason) || '?' })),
@@ -3271,27 +3286,28 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         let value = '—'
         let reason = ''
         let note = ''
+        // 先从已有快照计算展示值：刷新失败/进行中时保留旧值，只更新新鲜度标记。
+        if (healthSnap && healthEnabled === false) {
+          value = '—'
+          note = t('cost.statHealthDisabled')
+        } else if (healthNoData) {
+          value = '—'
+          note = t('cost.statHealthEmpty')
+        } else if (healthSnap) {
+          value = fmt(t, 'cost.healthAccountsValue', { active: healthActive, total: healthTotal })
+        }
         if (healthLoading && !healthSnap && !healthLastOkAt) {
           status = 'loading'
         } else if (healthError) {
           status = 'error'
           reason = str(healthError)
-          note = !healthSnap ? t('cost.statHealthNoChannel') : ''
+          if (!healthSnap) note = t('cost.statHealthNoChannel')
         } else if (!healthSnap && !healthLoading) {
           status = 'error'
           reason = str(healthDiag) || 'no-channel'
           note = t('cost.statHealthNoChannel')
-        } else if (healthSnap && healthEnabled === false) {
+        } else if (healthSnap || healthNoData) {
           status = 'ok'
-          value = '—'
-          note = t('cost.statHealthDisabled')
-        } else if (healthNoData) {
-          status = 'ok'
-          value = '—'
-          note = t('cost.statHealthEmpty')
-        } else if (healthSnap) {
-          status = 'ok'
-          value = fmt(t, 'cost.healthAccountsValue', { active: healthActive, total: healthTotal })
         } else {
           status = 'loading'
         }
@@ -3312,7 +3328,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 fontSize: 22, fontWeight: 600, lineHeight: '28px', fontVariantNumeric: 'tabular-nums',
                 color: isErr ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-label-primary)',
               },
-            }, isErr ? '—' : value),
+            }, (isErr && !healthLastOkAt) ? '—' : value),
           note && !isErr && !isLoading ? h('div', { style: { ...S.muted, marginTop: 6 } }, note) : null,
           isErr ? h('div', { style: { marginTop: 6 } },
             h('div', { style: { ...S.muted, color: 'var(--dsw-alias-state-error-primary)' } },
@@ -3334,8 +3350,17 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' } },
             h('span', { style: S.sectionTitle }, t('cost.overviewTitle')),
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              anyRefreshing ? h('span', { style: S.muted }, t('cost.refreshing')) : null,
-              h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.refresh')),
+              h('span', {
+                style: { ...S.muted, visibility: anyRefreshing ? 'visible' : 'hidden' },
+                'aria-live': 'polite',
+              }, t('cost.refreshing')),
+              h('button', {
+                type: 'button',
+                style: { ...S.btn, opacity: anyRefreshing ? 0.6 : 1, cursor: anyRefreshing ? 'not-allowed' : undefined },
+                disabled: anyRefreshing,
+                'aria-busy': anyRefreshing ? 'true' : undefined,
+                onClick: refresh,
+              }, t('action.refresh')),
             ),
           ),
           h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
@@ -3386,7 +3411,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               t,
               snapshot: healthSnap,
               diag: healthDiag,
-              loading: healthLoading,
+              loading: healthLoading || healthRefreshing,
               onRefresh: () => { void loadHealth(() => true, true) },
               availProjection,
               active: active && healthOpen,
@@ -4305,7 +4330,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'virtualEffort.auto': '自动', 'virtualEffort.off': '关闭', 'virtualEffort.low': '低',
       'virtualEffort.medium': '中', 'virtualEffort.high': '高', 'virtualEffort.max': '极高',
       'defaultEffort.title': '虚拟模型思考强度', 'defaultEffort.label': '默认强度',
-      'defaultEffort.help': 'auto=按所选虚拟模型与任务内容动态决定；手动档（关闭/低/中/高/极高）覆盖自动判断。',
+      'defaultEffort.autoOption': '自动（推荐）', 'defaultEffort.help': '推荐保持自动，由系统按所选虚拟模型与任务内容动态决定；手动档（关闭/低/中/高/极高）仍可选，但会覆盖自动判断。',
       'chains.cardTitle': '链路（模型的备用顺序）',
       'chains.biasHint': '省钱/速度等偏置由上方「账号池 + 择优」里的排名策略控制，这里只排备用顺序。',
       'chains.plainTitle': '模型的备用顺序',
@@ -4595,7 +4620,7 @@ const en = {
       'virtualEffort.auto': 'Auto', 'virtualEffort.off': 'Off', 'virtualEffort.low': 'Low',
       'virtualEffort.medium': 'Medium', 'virtualEffort.high': 'High', 'virtualEffort.max': 'Max',
       'defaultEffort.title': 'Virtual model reasoning effort', 'defaultEffort.label': 'Default effort',
-      'defaultEffort.help': 'Auto = decided dynamically from the selected virtual model and task content; a manual level overrides it.',
+      'defaultEffort.autoOption': 'Auto (Recommended)', 'defaultEffort.help': 'Recommended: keep Auto so the system decides dynamically from the selected virtual model and task content. Manual levels (Off/Low/Medium/High/Max) remain selectable but override automatic judgment.',
       'chains.cardTitle': 'Chains (model fallback order)',
       'chains.biasHint': 'Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order.',
       'chains.plainTitle': 'Model fallback order',
@@ -4923,7 +4948,7 @@ const de = {
       'virtualEffort.auto': 'Automatisch', 'virtualEffort.off': 'Aus', 'virtualEffort.low': 'Niedrig',
       'virtualEffort.medium': 'Mittel', 'virtualEffort.high': 'Hoch', 'virtualEffort.max': 'Maximal',
       'defaultEffort.title': 'Denkaufwand des virtuellen Modells', 'defaultEffort.label': 'Standardaufwand',
-      'defaultEffort.help': 'Automatisch = dynamische Entscheidung anhand des gewaehlten virtuellen Modells und des Aufgabeninhalts; eine manuelle Stufe ueberschreibt die automatische Entscheidung.',
+      'defaultEffort.autoOption': 'Automatisch (Empfohlen)', 'defaultEffort.help': 'Empfohlen: Automatisch belassen, damit das System dynamisch anhand des gewaehlten virtuellen Modells und des Aufgabeninhalts entscheidet. Manuelle Stufen (Aus/Niedrig/Mittel/Hoch/Maximal) bleiben waehlbar, ueberschreiben aber die automatische Entscheidung.',
       'chains.cardTitle': 'Ketten (Reihenfolge der Modell-Fallbacks)',
       'chains.biasHint': 'Kosten-/Geschwindigkeits-Präferenz wird über die Ranking-Strategie in „Kontopool + Auswahl“ oben gesteuert; hier wird nur die Fallback-Reihenfolge festgelegt.',
       'chains.plainTitle': 'Reihenfolge der Modell-Fallbacks',
@@ -5298,7 +5323,7 @@ const es = {
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desactivado', 'virtualEffort.low': 'Bajo',
       'virtualEffort.medium': 'Medio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
       'defaultEffort.title': 'Nivel de razonamiento del modelo virtual', 'defaultEffort.label': 'Nivel predeterminado',
-      'defaultEffort.help': 'Automático = se decide dinámicamente según el modelo virtual elegido y el contenido de la tarea; un nivel manual sustituye la decisión automática.',
+      'defaultEffort.autoOption': 'Automático (Recomendado)', 'defaultEffort.help': 'Recomendado: mantener Automático para que el sistema decida dinámicamente según el modelo virtual elegido y el contenido de la tarea. Los niveles manuales (Desactivado/Bajo/Medio/Alto/Máximo) siguen disponibles, pero sustituyen la decisión automática.',
       'chains.cardTitle': 'Cadenas (orden de respaldo de modelos)',
       'chains.biasHint': 'El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo.',
       'chains.plainTitle': 'Orden de respaldo de modelos',
@@ -5635,7 +5660,7 @@ const es = {
       'virtualEffort.auto': 'Automatique', 'virtualEffort.off': 'Désactivé', 'virtualEffort.low': 'Faible',
       'virtualEffort.medium': 'Moyen', 'virtualEffort.high': 'Élevé', 'virtualEffort.max': 'Maximal',
       'defaultEffort.title': 'Niveau de raisonnement du modèle virtuel', 'defaultEffort.label': 'Niveau par défaut',
-      'defaultEffort.help': 'Automatique = décidé dynamiquement selon le modèle virtuel choisi et le contenu de la tâche ; un niveau manuel remplace la décision automatique.',
+      'defaultEffort.autoOption': 'Automatique (Recommandé)', 'defaultEffort.help': 'Recommandé : garder Automatique pour que le système décide dynamiquement selon le modèle virtuel choisi et le contenu de la tâche. Les niveaux manuels (Désactivé/Faible/Moyen/Élevé/Maximal) restent disponibles, mais remplacent la décision automatique.',
       'chains.cardTitle': 'Chaînes (ordre de repli des modèles)',
       'chains.biasHint': 'Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli.',
       'chains.plainTitle': 'Ordre de repli des modèles',
@@ -5926,7 +5951,7 @@ const es = {
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desativado', 'virtualEffort.low': 'Baixo',
       'virtualEffort.medium': 'Médio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
       'defaultEffort.title': 'Nível de raciocínio do modelo virtual', 'defaultEffort.label': 'Nível padrão',
-      'defaultEffort.help': 'Automático = decidido dinamicamente pelo modelo virtual escolhido e pelo conteúdo da tarefa; um nível manual substitui a decisão automática.',
+      'defaultEffort.autoOption': 'Automático (Recomendado)', 'defaultEffort.help': 'Recomendado: manter Automático para que o sistema decida dinamicamente pelo modelo virtual escolhido e pelo conteúdo da tarefa. Os níveis manuais (Desativado/Baixo/Médio/Alto/Máximo) continuam disponíveis, mas substituem a decisão automática.',
       'chains.cardTitle': 'Cadeias (ordem de alternância dos modelos)',
       'chains.biasHint': 'A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância.',
       'chains.plainTitle': 'Ordem de alternância dos modelos',
@@ -6254,7 +6279,7 @@ const ru = {
       'virtualEffort.auto': 'Авто', 'virtualEffort.off': 'Выключено', 'virtualEffort.low': 'Низкий',
       'virtualEffort.medium': 'Средний', 'virtualEffort.high': 'Высокий', 'virtualEffort.max': 'Максимальный',
       'defaultEffort.title': 'Уровень рассуждений виртуальной модели', 'defaultEffort.label': 'Уровень по умолчанию',
-      'defaultEffort.help': 'Авто = определяется динамически по выбранной виртуальной модели и содержимому задачи; ручной уровень переопределяет автоматический выбор.',
+      'defaultEffort.autoOption': 'Авто (Рекомендуется)', 'defaultEffort.help': 'Рекомендуется: оставить Авто, чтобы система динамически выбирала уровень по виртуальной модели и содержимому задачи. Ручные уровни (Выключено/Низкий/Средний/Высокий/Максимальный) остаются доступными, но переопределяют автоматический выбор.',
       'chains.cardTitle': 'Цепочки (порядок резервирования моделей)',
       'chains.biasHint': 'Смещение по стоимости/скорости задаётся стратегией ранжирования в разделе «Пул аккаунтов + выбор» выше; здесь указывается только порядок резервирования.',
       'chains.plainTitle': 'Порядок резервирования моделей',
