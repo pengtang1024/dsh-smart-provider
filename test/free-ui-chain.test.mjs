@@ -375,7 +375,7 @@ test('P1-2: chain outer keys are Host-valid virtual tiers, never real model ids'
   assert.doesNotMatch(chainsSrcTab, /chainKeyOpts/, 'tier dropdown must be gone')
   assert.doesNotMatch(chainsSrcTab, /select\([^\n]*g\.model/, 'chain key must not be editable')
   assert.doesNotMatch(chainsSrcTab, /t\('action\.addChain'\)/, 'group add button must be gone')
-  assert.match(chainsSrcTab, /h\('span', \{ style: S\.badge \}, t\('virtualModel\.smart'\)\)/,
+  assert.match(chainsSrcTab, /h\('span', \{ style: S\.badge\(.+?\) \}, t\('virtualModel\.smart'\)\)/,
     'the only chain head must be the fixed smart tier')
   assert.match(chainsSrcTab, /const out = \{ smart: chain\.hops\.map/,
     'save must write exactly { chains: { smart: hops } }')

@@ -324,7 +324,7 @@ test('CE-8: single-chain validation, save shape and legacy merge are locked', ()
   assert.doesNotMatch(chains, /chainKeyOpts/, 'tier dropdown must be gone')
   assert.doesNotMatch(chains, /select\([^\n]*g\.model/, 'chain key must not be editable')
   assert.doesNotMatch(chains, /t\('action\.addChain'\)/, 'group add button must be gone')
-  assert.match(chains, /h\('span', \{ style: S\.badge \}, t\('virtualModel\.smart'\)\)/, 'smart chain is fixed')
+  assert.match(chains, /h\('span', \{ style: S\.badge\(.+?\) \}, t\('virtualModel\.smart'\)\)/, 'smart chain is fixed')
   assert.match(chains, /const out = \{ smart: chain\.hops\.map/, 'save writes only chains.smart')
   assert.match(client, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
   assert.match(client, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,

@@ -431,3 +431,154 @@ test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下�
   assert.equal(nextBoundary.props.where, 'tab:routing', `切 Tab 后边界未重建: ${nextBoundary.props.where}`)
   assert.ok(warned.some(line => line.includes('tab=routing')), `切 Tab 未留下轨迹: ${JSON.stringify(warned)}`)
 })
+
+/**
+ * E: 渲染树里任何节点的 `style` 都不能是函数。
+ *
+ * 为什么这条独立成用例：React 对 `style` 要求「映射对象」，传函数会抛
+ * `Minified React error #62`（真机 2026-12-03T08:44:31Z 的 slot.crashed 就是它）。
+ * 崩点在路由页的 `style: S.badge`——S 里的 badge/btn 是**工厂函数**（badge(color)、
+ * btn(active,danger,disabled)），少写一对括号就把函数塞进了 style。
+ *
+ * 上面的 A/B/C/D 都拦不住它：桩的 createElement 不做 prop 类型校验，React 也只在
+ * 真渲染时才报 #62。所以这里对「桩自己构造出的元素树」做一次静态类型检查——
+ * 只要有一条 style 是函数，就等价于真机必崩。
+ */
+/**
+ * E: `style` 位置不得塞进未调用的 S 工厂，且渲染树里 style 不能是函数。
+ *
+ * 为什么这条独立成用例：React 对 `style` 要求「映射对象」，传函数会抛
+ * `Minified React error #62`（真机 2026-12-03T08:44:31Z 的 slot.crashed 就是它）。
+ * 崩点是路由页的 `style: S.badge`——S 里 badge/btn/tab/pill/choiceBtn 都是
+ * **工厂函数**（badge(color)、btn(active,danger,disabled)），少写一对括号就把
+ * 函数塞进了 style。
+ *
+ * 为什么不能只靠渲染树扫描：本文件的 React 桩不执行子组件（case C 的注释同理），
+ * `ChainsTab` 的函数体不会被调用，所以那个函数 prop 永远进不了元素树——
+ * 反向验证证明「只扫树」在 S.badge 未调用时仍然全绿（空转）。因此这里补一条
+ * 源码级判据：解析出 S 里所有函数值的路径，再断言 `style: S.x` 形式的引用
+ * 一律带调用括号。两条判据互补：源码级抓「忘写括号」，树扫描抓「别的来源
+ * 把函数塞进 style」。
+ */
+
+/**
+ * 解析 `const S = {...}` 里所有「值是函数」的键的路径（含嵌套，如 costPill.btn）。
+ * 手写一遍大括号走查而不是正则：S 里既有对象键也有工厂键（btn 在两处含义不同，
+ * 顶层 btn 是对象、costPill.btn 才是函数），正则分不清作用域就会误报。
+ */
+function styleFactoryPaths(src) {
+  const start = src.indexOf('const S = {')
+  assert.ok(start > 0, '未找到 const S = {')
+  let i = src.indexOf('{', start)
+  const fns = new Set()
+  const scopeKeys = [null]
+  let depth = 0
+  let inStr = null
+  while (i < src.length) {
+    const ch = src[i]
+    if (inStr) {
+      if (ch === '\\') { i += 2; continue }
+      if (ch === inStr) inStr = null
+      i += 1
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { inStr = ch; i += 1; continue }
+    // 跳过 // 行注释与 /* */ 块注释：注释里的 '{' 会污染层级。
+    if (ch === '/' && src[i + 1] === '/') { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e + 1; continue }
+    if (ch === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i); i = e < 0 ? src.length : e + 2; continue }
+    if (ch === '{') { depth += 1; scopeKeys[depth] = null; i += 1; continue }
+    if (ch === '}') {
+      if (depth === 0) break
+      depth -= 1
+      if (depth === 0) break
+      i += 1
+      continue
+    }
+    if (ch !== ':') { i += 1; continue }
+    let j = i - 1
+    while (j > 0 && /\s/.test(src[j])) j -= 1
+    let k = j
+    while (k > 0 && /[\w$]/.test(src[k])) k -= 1
+    const key = src.slice(k + 1, j + 1)
+    if (!/^[A-Za-z_$][\w$]*$/.test(key)) { i += 1; continue }
+    let v = i + 1
+    while (v < src.length && /\s/.test(src[v])) v += 1
+    const rest = src.slice(v, v + 240)
+    const isFn = /^\([^)]*\)\s*=>/.test(rest) || /^[A-Za-z_$][\w$]*\s*=>/.test(rest)
+    if (isFn) {
+      const path = []
+      for (let d = 0; d < depth; d += 1) if (scopeKeys[d]) path.push(scopeKeys[d])
+      path.push(key)
+      fns.add(path.join('.'))
+    }
+    scopeKeys[depth] = key
+    i += 1
+  }
+  return fns
+}
+
+test('E: style 里不得出现未调用的 S 工厂，渲染树里 style 也不能是函数', () => {
+  // 0) 源码级判据：`style: S.<factory>` 必须带括号。
+  const factories = styleFactoryPaths(CLIENT_SRC)
+  // 反向证明解析器有效：顶层 btn 是对象（不该进集合），costPill.btn 是函数（必须进）。
+  assert.ok(factories.has('costPill.btn'), `解析器漏了嵌套工厂 costPill.btn: ${[...factories].join(',')}`)
+  assert.ok(!factories.has('btn'), '解析器把顶层对象 btn 误判成工厂')
+  assert.ok(factories.has('badge'), `解析器漏了工厂 badge: ${[...factories].join(',')}`)
+
+  const offenders = []
+  // 只认 `style: S.x` / `style: S.x.y` 这种整值是引用的写法；`S.x(...)` 与
+  // `{ ...S.x }` 都合法（后者展开的是对象）。
+  const re = /style:\s*S\.([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?\s*(?=[,}\n])/g
+  for (const m of CLIENT_SRC.matchAll(re)) {
+    const full = m[2] ? `${m[1]}.${m[2]}` : m[1]
+    if (factories.has(full)) {
+      const line = CLIENT_SRC.slice(0, m.index).split('\n').length
+      offenders.push(`client.js:${line} style: S.${full}（工厂未调用）`)
+    }
+  }
+  assert.deepEqual(offenders, [], `style 拿到了函数值，真机必抛 React #62:\n${offenders.join('\n')}`)
+
+  /** 收集渲染树里 style 为函数的节点；返回的数组必须为空。 */
+  const collect = root => {
+    const bad = []
+    walkTree(root, node => {
+      if (typeof node !== 'object' || node === null) return
+      const style = node.props ? node.props.style : undefined
+      if (typeof style === 'function') {
+        bad.push(`${String(node.type)}: style 是函数 ${style.name || '(anonymous)'}`)
+      }
+    })
+    return bad
+  }
+  // 反向证明检查器本身有效：一个函数 style 必须被抓到。
+  assert.equal(collect({ type: 'div', props: { style: active => ({ color: active }) } }).length, 1,
+    '检查器空转：函数 style 没被抓到')
+
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+
+  stub.begin()
+  const render = () => { stub.nextRender(); return component(props) }
+  let el = component(props)
+
+  let styled = 0
+  const countStyled = root => {
+    walkTree(root, node => {
+      if (node && node.props && node.props.style && typeof node.props.style === 'object') styled += 1
+    })
+  }
+  for (const id of ['overview', 'routing', 'cost']) {
+    const bad = collect(el)
+    assert.deepEqual(bad, [], `${id} 页出现函数 style（真机会抛 React #62）：${bad.join(' | ')}`)
+    countStyled(el)
+    if (id === 'cost') break
+    const next = id === 'overview' ? 'routing' : 'cost'
+    const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${next}`)
+    assert.ok(button, `未找到切到 ${next} 的 Tab 按钮`)
+    button.props.onClick()
+    el = render()
+  }
+  assert.ok(styled >= 20, `扫描面过小（仅 ${styled} 个对象 style），用例接近空转`)
+})

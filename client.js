@@ -1863,7 +1863,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h('div', { style: S.card },
           h('div', { style: S.row },
             h('span', { style: S.label }, t('chains.modelLabel')),
-            h('span', { style: S.badge }, t('virtualModel.smart')),
+            h('span', { style: S.badge('var(--dsw-alias-label-secondary)') }, t('virtualModel.smart')),
             confirmKey === `gen${chainIndex}` ? renderGenerateConfirm(chainIndex) : renderGenerateBtn(chainIndex),
           ),
           renderHops(chainIndex, chain),
