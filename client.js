@@ -3094,64 +3094,96 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
     function CostHealthTab({ t, localConfig, remote, costService, costDiag, availProjection, active = true }) {
       const cfg = obj(localConfig)
-      // 三个数据源各自三态（loading / ok / error）。绝不把"读失败"说成
-      // "没有数据通道"，也绝不把 0 条记录说成"读不到"（item 4 状态分家）。
+      // 三个数据源各自三态（loading / ok / error）。刷新保留旧值、只更新新鲜度标记，
+      // 不把已有数字清空成 loading；失败保留 lastOkAt 供“上次成功时间”显示。
       const [costState, setCostState] = useState({ status: 'loading' })
+      const [costLastOk, setCostLastOk] = useState(null) // { value, at }
+      const [costRefreshing, setCostRefreshing] = useState(false)
       const [detailState, setDetailState] = useState({ status: 'loading' })
       const [page, setPage] = useState(0)
       const [reloadKey, setReloadKey] = useState(0)
+      const lastReloadKeyRef = useRef(0)
       // T3b: 账号健康快照三态。loading 初值 true —— 首屏必须先显示「正在读取」，
       // 绝不能在拿到数据前就渲染成空表（那会被误读成「没有账号 / 一切正常」）。
       const [healthSnap, setHealthSnap] = useState(null)
       const [healthDiag, setHealthDiag] = useState('')
       const [healthLoading, setHealthLoading] = useState(true)
+      const [healthLastOkAt, setHealthLastOkAt] = useState(null)
+      const [healthRefreshing, setHealthRefreshing] = useState(false)
+      const [healthError, setHealthError] = useState(null)
       const [detailOpen, setDetailOpen] = useState(false)
       const [healthOpen, setHealthOpen] = useState(false)
-      // 重新读取按钮复用同一个 loader；不做 setInterval（避免定时器泄漏）。
-      // isAlive 由调用方传入：卸载后不再 setState（避免卸载后写状态）。
-      const loadHealth = useCallback(async (isAlive) => {
+      const loadHealth = useCallback(async (isAlive, isRefresh = false) => {
         const live = typeof isAlive === 'function' ? isAlive : () => true
         if (!live()) return
-        setHealthLoading(true)
+        if (isRefresh) setHealthRefreshing(true)
+        else { setHealthLoading(true); setHealthError(null) }
         let d = `accountHealth.callable=${typeof costService?.accountHealth === 'function'}`
         let next = null
+        let ok = false
+        let err = ''
         try {
           const res = await costService?.accountHealth?.()
           d += ` accountHealth.ok=${res?.ok === true}`
           if (res && res.ok) {
             next = res.value ?? null
+            ok = true
             d += ` enabled=${res.value?.enabled === true}`
           } else {
-            // 拿不到就诚实清空，绝不保留上一次的旧快照冒充当前状态。
-            d += ` accountHealth.err=${String(res?.error?.code ?? res?.error?.message ?? '?')}`
+            err = String(res?.error?.code ?? res?.error?.message ?? 'no-channel')
+            d += ` accountHealth.err=${err}`
           }
         } catch (error) {
-          d += ` accountHealth.throw=${String(error?.message ?? error)}`
+          err = String(error?.message ?? error)
+          d += ` accountHealth.throw=${err}`
         }
         if (!live()) return
-        setHealthSnap(next)
+        if (ok) {
+          setHealthSnap(next)
+          setHealthLastOkAt(Date.now())
+          setHealthError(null)
+        } else if (!isRefresh) {
+          // 首次读取失败：诚实清空，不保留旧快照冒充当前状态。
+          setHealthSnap(null)
+          setHealthError(err || 'no-channel')
+        } else {
+          // refresh 失败保留旧 snap/lastOkAt，只更新错误与 freshness 标记。
+          setHealthError(err || 'no-channel')
+        }
         setHealthDiag(d)
         setHealthLoading(false)
+        setHealthRefreshing(false)
       }, [costService])
+      const isReloadRefresh = reloadKey !== lastReloadKeyRef.current
       useEffect(() => {
         if (!active) return
         let alive = true
-        void loadHealth(() => alive)
+        const isRefresh = isReloadRefresh || !!healthLastOkAt || !!healthSnap
+        void loadHealth(() => alive, isRefresh)
         return () => { alive = false }
       }, [active, loadHealth, reloadKey])
       // 总花费 + 节省账本（成本服务）
       useEffect(() => {
         if (!active) return
         let alive = true
+        const isRefresh = isReloadRefresh || !!costLastOk
         const load = async () => {
-          setCostState({ status: 'loading' })
+          if (isRefresh) setCostRefreshing(true)
+          else setCostState({ status: 'loading' })
           try {
             const res = await costService?.cost?.()
             if (!alive) return
-            if (res && res.ok) setCostState({ status: 'ok', value: res.value ?? {} })
-            else setCostState({ status: 'error', reason: String(res?.error?.code ?? res?.error?.message ?? 'no-channel') })
+            if (res && res.ok) {
+              const value = res.value ?? {}
+              setCostState({ status: 'ok', value })
+              setCostLastOk({ value, at: Date.now() })
+            } else {
+              setCostState({ status: 'error', reason: String(res?.error?.code ?? res?.error?.message ?? 'no-channel') })
+            }
           } catch (error) {
             if (alive) setCostState({ status: 'error', reason: String(error?.message ?? error) })
+          } finally {
+            if (alive) setCostRefreshing(false)
           }
         }
         void load()
@@ -3161,8 +3193,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       useEffect(() => {
         if (!active) return
         let alive = true
+        const isRefresh = isReloadRefresh || detailState.status === 'ok' || detailState.status === 'error'
         const load = async () => {
-          setDetailState({ status: 'loading' })
+          if (!isRefresh) setDetailState({ status: 'loading' })
           try {
             const res = await costService?.costDetail?.({ offset: page * 50, limit: 50 })
             if (!alive) return
@@ -3175,17 +3208,21 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         void load()
         return () => { alive = false }
       }, [active, costService, page, reloadKey])
+      useEffect(() => { lastReloadKeyRef.current = reloadKey }, [reloadKey])
       const refresh = () => { setReloadKey(k => k + 1) }
-      // No snapshot cost fallback: the config schema has no `cost` field, so
-      // that branch was always empty and unreachable.
-      const cost = costState.status === 'ok' ? obj(costState.value) : null
-      const records = Number(cost?.records ?? 0)
-      const totalUsd = Number(cost?.estimatedCostUsd ?? 0)
-      const savingsModels = arr(obj(detailState.detail?.savings).models)
-      const knownSavings = savingsModels.filter(m => m?.known === true && Number.isFinite(Number(m?.estimatedUsd)))
-      const savingsValue = knownSavings.length
-        ? `$${knownSavings.reduce((sum, m) => sum + Number(m.estimatedUsd), 0).toFixed(2)}`
-        : t('cost.noComparable')
+      // 三个结论数字的数据源：总花费/免费占比来自 cost()；健康账号数来自 accountHealth()。
+      const costOk = costState.status === 'ok' ? obj(costState.value) : null
+      const costDisplay = costState.status === 'ok' ? costOk : (costLastOk?.value ? obj(costLastOk.value) : null)
+      const records = Number(costOk?.records ?? costDisplay?.records ?? 0)
+      const totalUsd = Number(costOk?.estimatedCostUsd ?? costDisplay?.estimatedCostUsd ?? 0)
+      const freeCount = Number(costOk?.freeCount ?? costDisplay?.freeCount ?? 0)
+      const freeRatioValue = records > 0 ? `${Math.round((freeCount / records) * 100)}%` : '—'
+      const healthAccounts = arr(healthSnap?.accounts)
+      const healthActive = healthAccounts.filter(a => str(a?.state).toUpperCase() === 'ACTIVE').length
+      const healthTotal = healthAccounts.length
+      const healthEnabled = !healthSnap ? null : healthSnap.enabled !== false
+      const healthHasData = !!healthSnap && healthEnabled !== false && (healthAccounts.length > 0 || arr(healthSnap?.routes).length > 0)
+      const healthNoData = !!healthSnap && healthEnabled !== false && !healthHasData
       const failed = costState.status === 'error' || detailState.status === 'error'
       useEffect(() => { if (failed) setDetailOpen(true) }, [failed])
       const diagLines = [
@@ -3194,38 +3231,134 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         detailState.status === 'error' ? `costDetail: ${str(detailState.reason)}` : '',
         `healthDiag: ${str(healthDiag) || '—'}`,
       ]
-      const overview = costState.status === 'loading'
-        ? h('div', { style: S.muted }, t('cost.loading'))
-        : costState.status === 'error'
-          ? h('div', null,
-            h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-state-error-primary)' } },
-              fmt(t, 'cost.loadFailed', { reason: str(costState.reason) || '?' })),
-            h('div', { style: { ...S.row, marginTop: 8 } },
-              h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.retry')),
-            ),
-          )
-          : h('div', null,
-            h(KV, { k: t('cost.estimated'), v: `$${totalUsd.toFixed(2)}` }),
-            h(KV, { k: t('cost.records'), v: records }),
-            h(KV, { k: t('cost.savings'), v: savingsValue }),
-            costState.status === 'error'
-              ? h('div', { style: { ...S.muted, marginTop: 6, color: 'var(--dsw-alias-state-error-primary)' } },
-                fmt(t, 'cost.loadFailed', { reason: str(costState.reason) || '?' }))
-              : null,
-            records === 0 ? h('div', { style: { ...S.muted, marginTop: 6 } }, t('cost.detailNone')) : null,
-          )
-      useEffect(() => { if (failed) setDetailOpen(true) }, [failed])
+      const anyRefreshing = costRefreshing || healthRefreshing
+      const StatSkeleton = () => h('div', {
+        'aria-hidden': true,
+        style: { height: 28, width: '72%', borderRadius: 'var(--dsw-radius-sm)', background: 'var(--dsw-alias-bg-layer-2)', margin: '4px 0' },
+      })
+      const StatCard = ({ label, status, value, reason, lastOkAt, onRetry }) => {
+        const isErr = status === 'error'
+        const isLoading = status === 'loading'
+        return h('div', {
+          style: {
+            flex: '1 1 160px', minWidth: 0, padding: '10px 12px',
+            border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
+            background: 'var(--dsw-alias-bg-layer-1)',
+          },
+        },
+          h('div', { style: { ...S.muted, marginBottom: 4 } }, label),
+          isLoading
+            ? h(StatSkeleton, null)
+            : h('div', {
+              style: {
+                fontSize: 22, fontWeight: 600, lineHeight: '28px', fontVariantNumeric: 'tabular-nums',
+                color: isErr ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-label-primary)',
+              },
+            }, isErr ? '—' : value),
+          isErr ? h('div', { style: { marginTop: 6 } },
+            h('div', { style: { ...S.muted, color: 'var(--dsw-alias-state-error-primary)' } },
+              fmt(t, 'cost.statReadFailed', { reason: str(reason) || '?' })),
+            lastOkAt ? h('div', { style: { ...S.muted, marginTop: 2 } },
+              fmt(t, 'cost.statLastOk', { time: fmtClock(lastOkAt) })) : null,
+            h('div', { style: { marginTop: 6 } },
+              h('button', { type: 'button', style: S.btn, onClick: onRetry }, t('action.retry'))),
+          ) : null,
+        )
+      }
+      const HealthStatCard = () => {
+        let status = 'ok'
+        let value = '—'
+        let reason = ''
+        let note = ''
+        if (healthLoading && !healthSnap && !healthLastOkAt) {
+          status = 'loading'
+        } else if (healthError) {
+          status = 'error'
+          reason = str(healthError)
+          note = !healthSnap ? t('cost.statHealthNoChannel') : ''
+        } else if (!healthSnap && !healthLoading) {
+          status = 'error'
+          reason = str(healthDiag) || 'no-channel'
+          note = t('cost.statHealthNoChannel')
+        } else if (healthSnap && healthEnabled === false) {
+          status = 'ok'
+          value = '—'
+          note = t('cost.statHealthDisabled')
+        } else if (healthNoData) {
+          status = 'ok'
+          value = '—'
+          note = t('cost.statHealthEmpty')
+        } else if (healthSnap) {
+          status = 'ok'
+          value = fmt(t, 'cost.healthAccountsValue', { active: healthActive, total: healthTotal })
+        } else {
+          status = 'loading'
+        }
+        const isErr = status === 'error'
+        const isLoading = status === 'loading'
+        return h('div', {
+          style: {
+            flex: '1 1 160px', minWidth: 0, padding: '10px 12px',
+            border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
+            background: 'var(--dsw-alias-bg-layer-1)',
+          },
+        },
+          h('div', { style: { ...S.muted, marginBottom: 4 } }, t('cost.statHealthAccounts')),
+          isLoading
+            ? h(StatSkeleton, null)
+            : h('div', {
+              style: {
+                fontSize: 22, fontWeight: 600, lineHeight: '28px', fontVariantNumeric: 'tabular-nums',
+                color: isErr ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-label-primary)',
+              },
+            }, isErr ? '—' : value),
+          note && !isErr && !isLoading ? h('div', { style: { ...S.muted, marginTop: 6 } }, note) : null,
+          isErr ? h('div', { style: { marginTop: 6 } },
+            h('div', { style: { ...S.muted, color: 'var(--dsw-alias-state-error-primary)' } },
+              note || fmt(t, 'cost.statReadFailed', { reason: str(reason) || '?' })),
+            healthLastOkAt ? h('div', { style: { ...S.muted, marginTop: 2 } },
+              fmt(t, 'cost.statLastOk', { time: fmtClock(healthLastOkAt) })) : null,
+            h('div', { style: { marginTop: 6 } },
+              h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.retry'))),
+          ) : null,
+        )
+      }
+      const costErrorReason = costState.status === 'error' ? costState.reason : ''
       return h('div', { style: S.layerStack },
         h('div', { style: S.hero },
           h('div', { style: S.heroTitle }, t('cost.title')),
           h('div', { style: S.heroText }, t('cost.plainExplain')),
         ),
         h('div', { style: S.card },
-          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' } },
             h('span', { style: S.sectionTitle }, t('cost.overviewTitle')),
-            h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.refresh')),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+              anyRefreshing ? h('span', { style: S.muted }, t('cost.refreshing')) : null,
+              h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.refresh')),
+            ),
           ),
-          overview,
+          h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+            h(StatCard, {
+              label: t('cost.statTotal'),
+              status: costState.status,
+              value: `$${totalUsd.toFixed(2)}`,
+              reason: costErrorReason,
+              lastOkAt: costLastOk?.at,
+              onRetry: refresh,
+            }),
+            h(StatCard, {
+              label: t('cost.statFreeRatio'),
+              status: costState.status,
+              value: freeRatioValue,
+              reason: costErrorReason,
+              lastOkAt: costLastOk?.at,
+              onRetry: refresh,
+            }),
+            h(HealthStatCard, null),
+          ),
+          costState.status === 'ok' && records === 0
+            ? h('div', { style: { ...S.muted, marginTop: 8 } }, t('cost.detailNone'))
+            : null,
         ),
         h('details', {
           style: S.layer, open: detailOpen,
@@ -3253,7 +3386,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               snapshot: healthSnap,
               diag: healthDiag,
               loading: healthLoading,
-              onRefresh: () => { void loadHealth(() => true) },
+              onRefresh: () => { void loadHealth(() => true, true) },
               availProjection,
               active: active && healthOpen,
             }),
@@ -4250,6 +4383,16 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'cost.expandAll': '展开全部 {n} 笔',
       'cost.overviewTitle': '概览',
       'cost.overviewLine': '{total} · {n} 笔 · 节省 {savings}',
+      'cost.statTotal': '总花费',
+      'cost.statFreeRatio': '免费占比',
+       'cost.statHealthAccounts': '健康账号数',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': '上次成功：{time}',
+      'cost.statReadFailed': '读取失败：{reason}',
+      'cost.refreshing': '刷新中…',
+      'cost.statHealthDisabled': '健康层已关闭',
+      'cost.statHealthNoChannel': '未拿到健康通道',
+      'cost.statHealthEmpty': '暂无账号数据',
       'cost.loading': '正在读取花费…', 'cost.loadFailed': '读取花费失败：{reason}',
       'cost.detailBlock': '详细数据（共 {n} 条记录）',
       'cost.detailNone': '还没有调用记录',
@@ -4530,6 +4673,16 @@ const en = {
       'cost.expandAll': 'Show all {n} calls',
       'cost.overviewTitle': 'Overview',
       'cost.overviewLine': '{total} · {n} calls · saved {savings}',
+      'cost.statTotal': 'Total spend',
+      'cost.statFreeRatio': 'Free ratio',
+       'cost.statHealthAccounts': 'Healthy accounts',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': 'Last success: {time}',
+      'cost.statReadFailed': 'Read failed: {reason}',
+      'cost.refreshing': 'Refreshing…',
+      'cost.statHealthDisabled': 'Health layer is off',
+      'cost.statHealthNoChannel': 'Health channel unavailable',
+      'cost.statHealthEmpty': 'No account data',
       'cost.loading': 'Reading spend…', 'cost.loadFailed': 'Could not read spend: {reason}',
       'cost.detailBlock': 'Detailed data ({n} records)',
       'cost.detailNone': 'No calls recorded yet',
@@ -4855,6 +5008,16 @@ const de = {
       'cost.expandAll': 'Alle {n} Aufrufe anzeigen',
       'cost.overviewTitle': 'Übersicht',
       'cost.overviewLine': '{total} · {n} Aufrufe · gespart {savings}',
+      'cost.statTotal': 'Gesamtausgaben',
+      'cost.statFreeRatio': 'Kostenlos-Anteil',
+       'cost.statHealthAccounts': 'Gesunde Konten',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': 'Letzter Erfolg: {time}',
+      'cost.statReadFailed': 'Lesen fehlgeschlagen: {reason}',
+      'cost.refreshing': 'Aktualisiere…',
+      'cost.statHealthDisabled': 'Gesundheitsschicht deaktiviert',
+      'cost.statHealthNoChannel': 'Gesundheitskanal nicht verfügbar',
+      'cost.statHealthEmpty': 'Keine Kontodaten',
       'cost.loading': 'Ausgaben werden gelesen…',
       'cost.loadFailed': 'Ausgaben konnten nicht gelesen werden: {reason}',
       'cost.detailBlock': 'Detaillierte Daten ({n} Einträge)',
@@ -5220,6 +5383,16 @@ const es = {
       'cost.expandAll': 'Mostrar las {n} llamadas',
       'cost.overviewTitle': 'Resumen',
       'cost.overviewLine': '{total} · {n} llamadas · ahorrado {savings}',
+      'cost.statTotal': 'Gasto total',
+      'cost.statFreeRatio': 'Proporción gratuita',
+       'cost.statHealthAccounts': 'Cuentas saludables',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': 'Último éxito: {time}',
+      'cost.statReadFailed': 'Lectura fallida: {reason}',
+      'cost.refreshing': 'Actualizando…',
+      'cost.statHealthDisabled': 'Capa de salud desactivada',
+      'cost.statHealthNoChannel': 'Canal de salud no disponible',
+      'cost.statHealthEmpty': 'Sin datos de cuentas',
       'cost.loading': 'Leyendo el gasto…',
       'cost.loadFailed': 'No se pudo leer el gasto: {reason}',
       'cost.detailBlock': 'Datos detallados ({n} registros)',
@@ -5540,6 +5713,16 @@ const es = {
       'cost.expandAll': 'Afficher les {n} appels',
       'cost.overviewTitle': 'Aperçu',
       'cost.overviewLine': '{total} · {n} appels · {savings} économisés',
+      'cost.statTotal': 'Dépense totale',
+      'cost.statFreeRatio': 'Part gratuite',
+       'cost.statHealthAccounts': 'Comptes sains',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': 'Dernier succès : {time}',
+      'cost.statReadFailed': 'Échec de lecture : {reason}',
+      'cost.refreshing': 'Actualisation…',
+      'cost.statHealthDisabled': 'Couche santé désactivée',
+      'cost.statHealthNoChannel': 'Canal santé indisponible',
+      'cost.statHealthEmpty': 'Aucune donnée de compte',
       'cost.loading': 'Lecture des dépenses…', 'cost.loadFailed': 'Impossible de lire les dépenses : {reason}',
       'cost.detailBlock': 'Données détaillées ({n} enregistrements)',
       'cost.detailNone': 'Aucun appel enregistré pour le moment',
@@ -5821,6 +6004,16 @@ const es = {
       'cost.expandAll': 'Mostrar todas as {n} chamadas',
       'cost.overviewTitle': 'Visão geral',
       'cost.overviewLine': '{total} · {n} chamadas · economizados {savings}',
+      'cost.statTotal': 'Gasto total',
+      'cost.statFreeRatio': 'Proporção gratuita',
+       'cost.statHealthAccounts': 'Contas saudáveis',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': 'Último sucesso: {time}',
+      'cost.statReadFailed': 'Falha na leitura: {reason}',
+      'cost.refreshing': 'Atualizando…',
+      'cost.statHealthDisabled': 'Camada de saúde desativada',
+      'cost.statHealthNoChannel': 'Canal de saúde indisponível',
+      'cost.statHealthEmpty': 'Sem dados de conta',
       'cost.loading': 'Lendo gastos…', 'cost.loadFailed': 'Não foi possível ler os gastos: {reason}',
       'cost.detailBlock': 'Dados detalhados ({n} registros)',
       'cost.detailNone': 'Nenhuma chamada registrada ainda',
@@ -6146,6 +6339,16 @@ const ru = {
       'cost.expandAll': 'Показать все вызовы ({n})',
       'cost.overviewTitle': 'Обзор',
       'cost.overviewLine': '{total} · {n} вызовов · экономия {savings}',
+      'cost.statTotal': 'Общие расходы',
+      'cost.statFreeRatio': 'Доля бесплатных',
+       'cost.statHealthAccounts': 'Здоровые аккаунты',
+      'cost.healthAccountsValue': '{active}/{total}',
+      'cost.statLastOk': 'Последний успех: {time}',
+      'cost.statReadFailed': 'Ошибка чтения: {reason}',
+      'cost.refreshing': 'Обновление…',
+      'cost.statHealthDisabled': 'Слой здоровья отключён',
+      'cost.statHealthNoChannel': 'Канал здоровья недоступен',
+      'cost.statHealthEmpty': 'Нет данных аккаунтов',
       'cost.loading': 'Чтение расходов…',
       'cost.loadFailed': 'Не удалось прочитать расходы: {reason}',
       'cost.detailBlock': 'Подробные данные ({n} записей)',
