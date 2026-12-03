@@ -12,6 +12,9 @@
  *      —— injected() 里 `smartProvider?.uiState ?? ctx.uiState` 直接读了未注入
  *         的 ctx 属性；Cordis 的 ctx 代理对 inject 白名单外的属性会抛错，而
  *         那个抛错 getter 在 `??` 右侧，左侧的 smartProvider 兜不住。
+ *   C. ReferenceError: openExternal is not defined
+ *      —— 路由页 `h(PositionCard, { ..., openExternal })` 里那个裸标识符全模块
+ *         从未声明。它只在 routing Tab 渲染时求值，所以只看总览页的用例拦不住。
  *
  * 做法：用 node:vm 把**真实的 client.js 全文**跑起来（不是切片、不是正则），
  * 因此堆栈里的行号与 client.js 完全一致；再伪造最小可用的 React 与
@@ -44,7 +47,11 @@ const NOOP = () => {}
 function createReactStub() {
   let cells = []
   let cursor = 0
+  // begin = 一次全新挂载（清空 hooks）；nextRender = 同一挂载的后续渲染
+  // （保留 hooks 状态，只把读取游标复位）。两者必须分开：否则重渲染会读不到
+  // 更新后的 state，用例 C 的 Tab 切换就永远是空转。
   const begin = () => { cells = []; cursor = 0 }
+  const nextRender = () => { cursor = 0 }
   const cell = () => {
     const i = cursor++
     if (cells[i] === undefined) cells[i] = { ready: false, value: undefined }
@@ -52,6 +59,7 @@ function createReactStub() {
   }
   return {
     begin,
+    nextRender,
     react: {
       createElement: (type, props, ...children) => {
         const out = Object.assign({}, props || {})
@@ -65,7 +73,9 @@ function createReactStub() {
           c.ready = true
           c.value = typeof initial === 'function' ? initial() : initial
         }
-        return [c.value, NOOP]
+        // 真 setter：用例 C 靠它点真实 Tab 按钮切换页面。cells 不随重渲染清空
+        // （只有 begin() 清），所以第二次 component() 会读到更新后的 state。
+        return [c.value, next => { c.value = typeof next === 'function' ? next(c.value) : next }]
       },
       useEffect: () => { cell() },
       useCallback: fn => { cell(); return fn },
@@ -234,6 +244,21 @@ function sandboxRequire() {
 }
 let CURRENT_REACT = null
 
+/** 深度遍历 createElement 产出的元素树（props.children 可能是元素/数组/字符串）。 */
+function walkTree(node, visit) {
+  if (node === null || node === undefined) return
+  if (Array.isArray(node)) { for (const child of node) walkTree(child, visit); return }
+  if (typeof node !== 'object') return
+  visit(node)
+  if (node.props) walkTree(node.props.children, visit)
+}
+
+function findElement(root, predicate) {
+  let found = null
+  walkTree(root, node => { if (found === null && predicate(node)) found = node })
+  return found
+}
+
 test('A: SmartSettingsSection 渲染不抛 TDZ（overviewPillOpen 声明顺序）', () => {
   const { mod, stub } = loadClientModule()
   const { ctx, store } = makePermissiveCtx()
@@ -286,3 +311,51 @@ test('B: injected() 在 Cordis inject 门禁下不越权访问 ctx.uiState / ctx
   }, 'uiState/onUIStateChange 为 undefined 时渲染抛错')
   assert.equal(el.type, 'div')
 })
+
+/**
+ * C: 逐个 Tab 真实切换，覆盖「只有切到某页才渲染」的分支。
+ *
+ * 这是 A/B 漏掉的最关键一条：`overviewPillOpen` 与 `uiState` 都在总览页的
+ * 必经路径上，所以 A/B 全绿；但 `ReferenceError: openExternal is not defined`
+ * （client.js:4186，路由页 PositionCard 的 props）只在该页渲染时才求值，
+ * 于是测试全绿、真机照崩。本用例点真实的 Tab 按钮把三个页面都渲染一遍。
+ */
+test('C: 三个 Tab 依次切换渲染均不抛（覆盖 routing 页 PositionCard 等子组件）', () => {
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+
+  // 首屏是 overview：先渲染一次拿到导航按钮。
+  stub.begin()
+  // 同一挂载的后续渲染只复位游标，保留 state（否则 Tab 永远停在 overview）。
+  const render = () => { stub.nextRender(); return component(props) }
+  let el = component(props)
+  assert.equal(el.type, 'div', '首屏渲染失败')
+
+  for (const id of ['routing', 'cost', 'overview']) {
+    const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${id}`)
+    assert.ok(button, `未找到 ${id} 的 Tab 按钮`)
+    assert.equal(typeof button.props.onClick, 'function', `${id} 的 Tab 按钮缺少 onClick`)
+
+    button.props.onClick()
+    assert.doesNotThrow(() => { el = render() }, `切到 ${id} 页后渲染抛错`)
+    assert.equal(el.type, 'div', `${id} 页渲染后顶层不是 div`)
+  }
+
+  // 反向证明用例不空转：必须真的渲染到 routing 页的高级层。
+  // 注意 stub 的 createElement 不调用子组件函数，所以 PositionCard 函数体不会执行；
+  // 真正的崩溃点（client.js:4186）是 SmartSettingsSection 自己求值的那个 props 对象。
+  // 因此这里断言「与它同一个 children 列表里的兄弟按钮 preset.balanced 存在」——
+  // 兄弟被构造出来，就说明整条实参列表（含 PositionCard 的 props）都已求值。
+  const routingButton = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'tab.routing')
+  assert.ok(routingButton, '未找到 routing 的 Tab 按钮')
+  routingButton.props.onClick()
+  el = render()
+
+  const advancedLayer = findElement(el, node => node.type === 'details' && node.props && node.props['data-advanced'] === 'true')
+  assert.ok(advancedLayer, 'routing 页未渲染出高级层（用例未覆盖到崩溃点所在的层）')
+  const balancedPreset = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'preset.balanced')
+  assert.ok(balancedPreset, '高级层未渲染出预设按钮（PositionCard 所在实参列表未被求值，用例覆盖不到崩溃点）')
+})
+

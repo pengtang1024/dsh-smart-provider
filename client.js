@@ -4183,7 +4183,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 cfg: obj(rankingDraft?.routing),
                 onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
               }),
-              h(PositionCard, { t, costService: activeCostService, openExternal }),
+              h(PositionCard, { t, costService: activeCostService }),
               h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
                 h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
                 h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost') }, t('preset.cost')),
