@@ -3964,6 +3964,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // Re-read ctx.remote.smartProvider on a short delay and on pi settle to
       // trigger a re-render once the mount has installed it. Never fabricate.
       // R1: 仅在成本相关 UI 展开/可见时重试挂载，避免折叠层无意义轮询。
+      // R1 成本可见性判定要读 overviewPillOpen，故该开合状态必须先于此声明（TDZ 修复）。
+      const [overviewPillOpen, setOverviewPillOpen] = useState(false)
       const costUiVisible = tab === 'cost' || (tab === 'overview' && overviewPillOpen)
       const [costReady, setCostReady] = useState(!!costService)
       useEffect(() => {
@@ -4047,7 +4049,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
       // R1: layer open state drives collapsed-timer correctness (no mount / pause timers while closed).
       const [overviewModelsOpen, setOverviewModelsOpen] = useState(false)
-      const [overviewPillOpen, setOverviewPillOpen] = useState(false)
+      // overviewPillOpen 的声明已上移到 costUiVisible 之前（见上）。
       const [routingChainsOpen, setRoutingChainsOpen] = useState(false)
       const [routingAccountsOpen, setRoutingAccountsOpen] = useState(false)
       const [routingAdvancedOpen, setRoutingAdvancedOpen] = useState(false)
@@ -6544,7 +6546,14 @@ const ru = {
           // ONE lookup shared by smartProvider/costService: the two call sites used
           // to duplicate the probe with a subtly different fallback chain.
           let smartProvider
-          try { smartProvider = ctx.get?.('remote.smartProvider') ?? ctx.smartProvider ?? ctx.remote?.smartProvider } catch { smartProvider = undefined }
+          try { smartProvider = ctx.get?.('remote.smartProvider') ?? ctx.get?.('smartProvider') ?? ctx.remote?.smartProvider } catch { smartProvider = undefined }
+          // inject 白名单之外的属性一律只能经 ctx.get 软探测：直接读 ctx.uiState /
+          // ctx.onUIStateChange 会被 Cordis 拦截并抛 `cannot get property "…" without inject`，
+          // 整段 inject() 崩掉会导致 settings 分片渲染失败（设置页空白）。缺失即 undefined。
+          let uiState
+          try { uiState = smartProvider?.uiState ?? ctx.get?.('uiState') } catch { uiState = undefined }
+          let onUIStateChange
+          try { onUIStateChange = smartProvider?.onUIStateChange ?? ctx.get?.('onUIStateChange') } catch { onUIStateChange = undefined }
           // 显式透传子服务：即便 slot 框架只把 inject() 返回值交给组件，
           // llm/session 也一定在手（真机上一版只靠 ctx.remote 传递拿不到）。
           return {
@@ -6557,8 +6566,8 @@ const ru = {
             costService: smartProvider,
             mountDiag,
             t,
-            uiState: smartProvider?.uiState ?? ctx.uiState,
-            onUIStateChange: smartProvider?.onUIStateChange ?? ctx.onUIStateChange,
+            uiState,
+            onUIStateChange,
           }
         }
 
