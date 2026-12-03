@@ -716,10 +716,10 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   // First screen returns heroCard, presetCard, defaultEffortLine.
   assert.match(ov, /heroCard,[\s\S]*?presetCard,[\s\S]*?defaultEffortLine/)
 
-  // Advanced layer carries data-advanced; only that advanced layer in the section does.
-  const advCount = (sec.match(/data-advanced="true"/g) || []).length
+  // R3: only the routing advanced <details> is marked with the data-advanced prop.
+  const advCount = (sec.match(/'data-advanced': 'true'/g) || []).length
   assert.equal(advCount, 1, 'only routing advanced layer should carry data-advanced="true"')
-  assert.match(sec, /routingAdvancedOpen[\s\S]*?data-advanced="true"|data-advanced="true"[\s\S]*?routingAdvancedOpen/)
+  assert.match(sec, /routingAdvancedOpen[\s\S]*?'data-advanced': 'true'|'data-advanced': 'true'[\s\S]*?routingAdvancedOpen/)
 
   // Collapsed timer gating: CostPill/AccountHealthPanel accept active and gate timers.
   const pill = client.slice(client.indexOf('function CostPill('), client.indexOf('function SmartSettingsSection('))
@@ -740,6 +740,7 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
     'overview.layerModels', 'overview.layerPill',
     'routing.layerChains', 'routing.layerAccounts', 'routing.layerAdvanced',
     'routing.summaryAuto', 'routing.summaryCustom',
+    'routing.editChains', 'routing.summaryReadFailed', 'routing.summaryDiscovering',
     'cost.layerDetail', 'cost.layerHealth',
     'overview.healthRetry', 'overview.errorLastOk', 'overview.defaultEffortLine', 'overview.change',
     'preset.legacy', 'preset.legacySub',
@@ -747,6 +748,55 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   for (const key of r1Keys) {
     for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
   }
+})
+
+test('R3: routing page is a read-only summary plus two collapsed professional layers', () => {
+  const secStart = client.indexOf('function SmartSettingsSection(')
+  const secEnd = client.indexOf('function SmartSectionIcon(', secStart)
+  const sec = client.slice(secStart, secEnd)
+  const accountsStart = client.indexOf('function AccountsTab(')
+  const accountsEnd = client.indexOf('function RankingForm(', accountsStart)
+  const accountsTab = client.slice(accountsStart, accountsEnd > -1 ? accountsEnd : accountsStart + 18000)
+
+  // R3-1: the invalid `chains.default` criterion is gone. Health comes from the
+  // snapshot and the effective chains from normalizeChainKeys, never a write.
+  assert.doesNotMatch(sec, /config\?\.chains\?\.default/, 'summary must not use the invalid chains.default key')
+  assert.match(sec, /normalizeChainKeys\(config\?\.chains\)/, 'summary must read effective chains')
+  assert.match(sec, /str\(snap\.status\) === 'failed'/, 'read failure must be its own health state')
+  assert.match(sec, /t\('routing\.summaryReadFailed'\)/)
+  assert.match(sec, /t\('routing\.summaryDiscovering'\)/)
+  assert.match(sec, /t\('routing\.summaryAuto'\)/)
+  assert.match(sec, /t\('routing\.summaryCustom'\)/)
+  assert.match(sec, /onClick: editRoutingChains/, 'summary has a read-only entry into chains')
+  assert.match(sec, /setRoutingChainsOpen\(true\)/)
+  assert.ok(sec.includes("onUIStateChange?.({ ...uiState, routingChainsOpen: true, routingAccountsOpen: false, routingAdvancedOpen: false })"))
+  assert.match(sec, /requestAnimationFrame/)
+  assert.match(sec, /routingChainsTitleRef/)
+  assert.match(sec, /scrollIntoView/)
+  assert.match(sec, /\.querySelector\('summary'\)/)
+  assert.match(sec, /\.focus\(\)/)
+
+  // R3-2: ranking and routing forms were moved into the advanced layer.
+  assert.doesNotMatch(accountsTab, /h\(RankingForm,/, 'RankingForm must leave AccountsTab')
+  assert.doesNotMatch(accountsTab, /h\(RoutingForm,/, 'RoutingForm must leave AccountsTab')
+  const advAt = sec.indexOf("h('details', { style: S.layer, open: routingAdvancedOpen")
+  assert.notEqual(advAt, -1, 'advanced layer anchor is missing')
+  const advanced = sec.slice(advAt)
+  for (const name of ['AdvancedSettingsCard', 'RankingForm', 'RoutingForm', 'PositionCard']) {
+    assert.match(advanced, new RegExp('h\\(' + name + ','), 'advanced layer must render ' + name)
+  }
+  assert.match(advanced, /t\('account\.generateAll'\)/, 'generate all remains available in advanced layer')
+  assert.match(advanced, /t\('preset\.balanced'\)/, 'batch presets remain available in advanced layer')
+
+  // R3-3: ranking dirty/save/reset semantics survive the lift out of AccountsTab.
+  assert.match(sec, /const configuredRanking = obj\(config\?\.ranking\)/)
+  assert.match(sec, /const rankingBaseline = stableSig\(configuredRanking\)/)
+  assert.match(sec, /const \[rankingDraft, setRankingDraft\] = useState/)
+  assert.match(sec, /setRankingDraft\(clone\(configuredRanking\) \|\| \{\}\)/)
+  assert.match(accountsTab, /const dirty = stableSig\(\{ rows, ranking: rankingDraft \}\) !== accountsBaseline/)
+  assert.match(accountsTab, /if \(stableSig\(rankingDraft\) !== rankingBaseline\)/)
+  assert.match(sec, /rankingDraft\.probeEnabled === undefined && config\?\.probeEnabled !== undefined \? \{ \.\.\.rankingDraft, probeEnabled: config\.probeEnabled \} : rankingDraft/)
+  assert.match(sec, /h\(AccountsTab, \{[\s\S]*?rankingDraft, setRankingDraft/)
 })
 
 test('v2.24: account card exposes the pool strategy and writes ranking.poolStrategy', () => {

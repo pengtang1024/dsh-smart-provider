@@ -2182,7 +2182,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       )
     }
 
-    function AccountsTab({ t, config, revision, mutate, applyPreset, working, pi, costService, onDirty, availProjection, probeVerdicts }) {
+    function AccountsTab({ t, config, revision, mutate, working, pi, costService, onDirty, rankingDraft, setRankingDraft, availProjection, probeVerdicts }) {
       // 账号数三态（loading / ok / error）：不能永远停在「正在读取」，也不能
       // 把读失败说成 0 个账号。数据源与成本页健康面板同一个 accountHealth()。
       const [accountState, setAccountState] = useState({ status: 'loading' })
@@ -2276,16 +2276,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         return ['', ...[...seen].sort()]
       })()
       const configuredRanking = obj(config?.ranking)
-      // 初值只能是「真实已存的 ranking」，绝不合成 enabled:false 的默认块：
-      // ranking 整体缺省时 Host 是 enabled=true（lib/ranking.js
-      // DEFAULT_RANKING_CONFIG），合成出来的 false 一旦被保存，就成了
-      // "只想加个账号，结果把择优全关掉"。
       const rankingBaseline = stableSig(configuredRanking)
-      const [rankingDraft, setRankingDraft] = useState(() => clone(configuredRanking) || {})
       const [msg, setMsg] = useState(null)
       const [rowErrors, setRowErrors] = useState({})
-      useEffect(() => { setRankingDraft(clone(obj(config?.ranking)) || {}) }, [config?.ranking])
-      // dirty = 账号草稿 + 择优/路由草稿 vs 打开时快照。
+      // dirty = 账号草稿 + 择优/路由草稿 vs 打开时快照。rankingDraft 提升到
+      // SmartSettingsSection：编辑控件移到路由高级层，保存/重置仍由本卡统一负责。
       const accountsBaseline = stableSig({ rows: rowsFromConfig(config?.accounts), ranking: configuredRanking })
       const dirty = stableSig({ rows, ranking: rankingDraft }) !== accountsBaseline
       useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
@@ -2365,6 +2360,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           routing: { ...routing, enabled: routing.enabled !== false },
           probeEnabled: d.probeEnabled !== false,
         }
+      }
+      // 重置同时清空账号草稿与提升到外层的 ranking 草稿，保持原语义：
+      // dirty 归零，保存不会再带上旧的 ranking/routing 改动。
+      const resetAccounts = () => {
+        setRows(rowsFromConfig(config?.accounts))
+        setRankingDraft(clone(configuredRanking) || {})
       }
       const save = async () => {
         const problems = {}
@@ -2464,6 +2465,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           ),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
             msg ? h('span', { style: msg.ok ? S.ok : S.err }, msg.msg) : null,
+            h('button', { type: 'button', style: S.btn, onClick: resetAccounts }, t('action.reset')),
             h('button', { type: 'button', style: S.primary, onClick: save }, t('action.save')),
           ),
         ),
@@ -2603,24 +2605,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             rowErrors[i] ? h('div', { style: S.err }, rowErrors[i]) : null,
           )),
           h('button', { type: 'button', style: S.btn, onClick: () => setRows(p => [...p, blankAccount()]) }, t('action.addAccount')),
-          h('div', { style: S.card },
-            h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('ranking.title')),
-            h('div', { style: { ...S.muted, marginBottom: 8 } }, t('ranking.priorityHelp')),
-            h(RankingForm, {
-              t,
-              // task-65 边缘：遗留顶层 probeEnabled 在 schema 里不存在；
-              // 只作展示兜底，保存走 withOnDefaults 的 ranking 判据。
-              cfg: rankingDraft.probeEnabled === undefined && config?.probeEnabled !== undefined
-                ? { ...rankingDraft, probeEnabled: config.probeEnabled }
-                : rankingDraft,
-              onChange: setRankingDraft,
-            }),
-          ),
-          h('div', { style: S.card },
-            h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('routing.title')),
-            h('div', { style: { ...S.muted, marginBottom: 8 } }, t('routing.intro')),
-            h(RoutingForm, { t, cfg: obj(rankingDraft?.routing), onChange: v => setRankingDraft(d => ({ ...d, routing: v })) }),
-          ),
         ),
       )
     }
@@ -3509,7 +3493,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       )
     }
 
-    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close }) {
+    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close, uiState, onUIStateChange }) {
       const [tab, setTab] = useState('overview')
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
@@ -3550,7 +3534,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         return () => { alive = false; try { off?.() } catch {} }
       }, [form])
       const readSnapshot = useCallback(() => {
-        try { return obj(form?.getSnapshot?.()) } catch { return {} }
+        try {
+          const raw = form?.getSnapshot?.()
+          return { ...obj(raw), ...(raw && typeof raw === 'object' && typeof raw.status === 'string' ? { status: raw.status } : {}) }
+        } catch (err) {
+          // R3: a failed config read is a health state, not "no chains / auto".
+          return { status: 'failed', writable: false, value: {}, revision: 0, detail: str(err?.message) }
+        }
       }, [form])
       // configTick 只是重渲染触发器；读值始终走 form 当前快照（包括 revision）。
       void configTick
@@ -3561,6 +3551,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // settings-conflict。mutate() 内部现读 revision；这里保留 0 仅供
       // 渲染展示/兼容调用点。
       const revision = Number.isFinite(snap.revision) ? snap.revision : 0
+      // R3: rankingDraft 提升到路由页共享层；账号卡负责保存/重置，
+      // 高级层负责编辑 RankingForm/RoutingForm。缺省时只表示「未存过 ranking」，
+      // Host 仍按 enabled=true 解释，因此绝不合成 enabled:false 的默认块。
+      const configuredRanking = obj(config?.ranking)
+      const rankingBaseline = stableSig(configuredRanking)
+      const [rankingDraft, setRankingDraft] = useState(() => clone(configuredRanking) || {})
+      useEffect(() => { setRankingDraft(clone(configuredRanking) || {}) }, [config?.ranking])
       // task-65 边缘：ranking.probeEnabled 是唯一读写路径。遗留顶层
       // probeEnabled（schema 无此键）只在 ranking 未设置该键时兜底，
       // 与 RankingForm 勾选 / 执行路径的 `!== false` 判定保持一致。
@@ -3895,7 +3892,18 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const [routingChainsOpen, setRoutingChainsOpen] = useState(false)
       const [routingAccountsOpen, setRoutingAccountsOpen] = useState(false)
       const [routingAdvancedOpen, setRoutingAdvancedOpen] = useState(false)
+      const routingChainsTitleRef = useRef(null)
       const onLayerToggle = setter => e => setter(e.currentTarget.open === true)
+      // Summary card entry is read-only: it only opens/focuses the chains layer.
+      const editRoutingChains = useCallback(() => {
+        setRoutingChainsOpen(true)
+        onUIStateChange?.({ ...uiState, routingChainsOpen: true, routingAccountsOpen: false, routingAdvancedOpen: false })
+        requestAnimationFrame(() => {
+          const title = routingChainsTitleRef.current
+          title?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+          title?.querySelector('summary')?.focus()
+        })
+      }, [onUIStateChange, uiState])
 
       return h('div', { className: 'dsh-smart-wrap', style: S.wrap },
         h('style', { 'data-dsh-smart-ui': 'true' }, `
@@ -3964,13 +3972,20 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         // Routing: Layer 0 read-only summary + entry; Layer 1 chains/accounts; Layer 2 advanced.
         tab === 'routing' ? h('div', { style: S.layerStack },
           h('div', { style: S.card },
-            h('div', { style: { ...S.sectionTitle, marginBottom: 6 } }, t('tab.routing')),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
+              h('span', { style: S.sectionTitle }, t('tab.routing')),
+              h('button', { type: 'button', style: S.btn, onClick: editRoutingChains }, t('routing.editChains')),
+            ),
             h('div', { style: S.muted },
-              (Array.isArray(config?.chains?.default) && config.chains.default.length > 0)
-                ? t('routing.summaryCustom')
-                : t('routing.summaryAuto')),
+              str(snap.status) === 'failed'
+                ? t('routing.summaryReadFailed')
+                : ['loading', 'pending', 'initializing'].includes(str(snap.status))
+                  ? t('routing.summaryDiscovering')
+                  : Object.keys(normalizeChainKeys(config?.chains)).length === 0
+                    ? t('routing.summaryAuto')
+                    : t('routing.summaryCustom')),
           ),
-          h('details', { style: S.layer, open: routingChainsOpen, onToggle: onLayerToggle(setRoutingChainsOpen) },
+          h('details', { ref: routingChainsTitleRef, style: S.layer, open: routingChainsOpen, onToggle: onLayerToggle(setRoutingChainsOpen) },
             h('summary', { style: S.layerSummary },
               h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
               h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerChains')),
@@ -3985,7 +4000,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAccounts')),
             ),
             h('div', { style: S.layerBody },
-              h(AccountsTab, { t, config, revision, mutate, applyPreset, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), availProjection, probeVerdicts }),
+              h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), rankingDraft, setRankingDraft, availProjection, probeVerdicts }),
             ),
           ),
           h('details', { style: S.layer, open: routingAdvancedOpen, onToggle: onLayerToggle(setRoutingAdvancedOpen), 'data-advanced': 'true' },
@@ -3994,8 +4009,26 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAdvanced')),
             ),
             h('div', { style: S.layerBody },
-              h(PositionCard, { t, costService: activeCostService }),
               h(AdvancedSettingsCard, { t, config, revision, mutate }),
+              h(RankingForm, {
+                t,
+                // 遗留顶层 probeEnabled 只在 ranking 未设置该键时作展示兜底，
+                // 保存仍由 withOnDefaults 统一物化，绝不复制进 ranking。
+                cfg: rankingDraft.probeEnabled === undefined && config?.probeEnabled !== undefined ? { ...rankingDraft, probeEnabled: config.probeEnabled } : rankingDraft,
+                onChange: setRankingDraft,
+              }),
+              h(RoutingForm, {
+                t,
+                cfg: obj(rankingDraft?.routing),
+                onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
+              }),
+              h(PositionCard, { t, costService: activeCostService, openExternal }),
+              h(S.batchBar,
+                h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
+                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost') }, t('preset.cost')),
+                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed') }, t('preset.speed')),
+                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => generateAll() }, t('account.generateAll')),
+              ),
             ),
           ),
         ) : null,
@@ -4279,6 +4312,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'routing.layerAdvanced': '高级参数与模型定位',
       'routing.summaryAuto': '自动推荐 · 当前使用系统默认回退链路',
       'routing.summaryCustom': '自定义回退链路 · 已按你的配置生效',
+      'routing.editChains': '编辑回退链路',
+      'routing.summaryReadFailed': '读取失败 · 当前状态无法确认',
+      'routing.summaryDiscovering': '自动发现中 · 正在确认回退链路',
       'cost.layerDetail': '详细数据',
       'cost.layerHealth': '账号健康与计费',
       'ranking.w.cost': '成本',
@@ -4297,6 +4333,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'health.freeMeasuredProbe': '实测免费（探测）',
       'health.freeMeasuredBilling': '实测免费（账单）',
       'health.freeMeasuredLedger': '实测免费（账本）',
+      'action.reset': '重置', 'account.generateAll': '生成全部',
     }
 const en = {
       nav: 'Smart provider',
@@ -4555,6 +4592,9 @@ const en = {
       'routing.layerAdvanced': 'Advanced params & model positioning',
       'routing.summaryAuto': 'Auto recommended · using the built-in fallback chain',
       'routing.summaryCustom': 'Custom fallback chain · your configuration is active',
+      'routing.editChains': 'Edit fallback chain',
+      'routing.summaryReadFailed': 'Read failed · current routing cannot be confirmed',
+      'routing.summaryDiscovering': 'Discovering · confirming fallback chain',
       'cost.layerDetail': 'Detailed data',
       'cost.layerHealth': 'Account health & billing',
       'ranking.w.cost': 'Cost',
@@ -4573,6 +4613,7 @@ const en = {
       'health.freeMeasuredProbe': 'Measured free (probe)',
       'health.freeMeasuredBilling': 'Measured free (billing)',
       'health.freeMeasuredLedger': 'Measured free (ledger)',
+      'action.reset': 'Reset', 'account.generateAll': 'Generate all',
     }
 const de = {
       nav: 'Smart-Provider',
@@ -4916,6 +4957,9 @@ const de = {
       'routing.layerAdvanced': 'Erweiterte Parameter & Modellpositionierung',
       'routing.summaryAuto': 'Automatisch empfohlen · eingebaute Fallback-Kette aktiv',
       'routing.summaryCustom': 'Benutzerdefinierte Fallback-Kette · deine Konfiguration ist aktiv',
+      'routing.editChains': 'Fallback-Kette bearbeiten',
+      'routing.summaryReadFailed': 'Lesefehler · aktueller Routing-Status nicht bestätigt',
+      'routing.summaryDiscovering': 'Automatische Erkennung · Fallback-Kette wird geprüft',
       'cost.layerDetail': 'Detaildaten',
       'cost.layerHealth': 'Kontostatus & Abrechnung',
       'ranking.w.cost': 'Kosten',
@@ -4934,6 +4978,7 @@ const de = {
       'health.freeMeasuredProbe': 'Gemessen kostenlos (Sonde)',
       'health.freeMeasuredBilling': 'Gemessen kostenlos (Abrechnung)',
       'health.freeMeasuredLedger': 'Gemessen kostenlos (Ledger)',
+      'action.reset': 'Zurücksetzen', 'account.generateAll': 'Alle generieren',
     }
 const es = {
       nav: 'Proveedor inteligente',
@@ -5277,6 +5322,9 @@ const es = {
       'routing.layerAdvanced': 'Parámetros avanzados y posición de modelos',
       'routing.summaryAuto': 'Recomendado automáticamente · usando la cadena de respaldo integrada',
       'routing.summaryCustom': 'Cadena de respaldo personalizada · tu configuración está activa',
+      'routing.editChains': 'Editar cadena de respaldo',
+      'routing.summaryReadFailed': 'Error de lectura · no se puede confirmar el enrutamiento actual',
+      'routing.summaryDiscovering': 'Descubriendo automáticamente · confirmando la cadena de respaldo',
       'cost.layerDetail': 'Datos detallados',
       'cost.layerHealth': 'Salud de cuentas y facturación',
       'ranking.w.cost': 'Costo',
@@ -5295,6 +5343,7 @@ const es = {
       'health.freeMeasuredProbe': 'Gratis medido (sonda)',
       'health.freeMeasuredBilling': 'Gratis medido (facturación)',
       'health.freeMeasuredLedger': 'Gratis medido (libro de registro)',
+      'action.reset': 'Restablecer', 'account.generateAll': 'Generar todo',
     }
     const fr = {
       nav: 'Fournisseur intelligent',
@@ -5553,6 +5602,9 @@ const es = {
       'routing.layerAdvanced': 'Paramètres avancés et positionnement des modèles',
       'routing.summaryAuto': 'Recommandé automatiquement · chaîne de repli intégrée active',
       'routing.summaryCustom': 'Chaîne de repli personnalisée · votre configuration est active',
+      'routing.editChains': 'Modifier la chaîne de repli',
+      'routing.summaryReadFailed': 'Échec de lecture · routage actuel non confirmé',
+      'routing.summaryDiscovering': 'Découverte automatique · confirmation de la chaîne de repli',
       'cost.layerDetail': 'Données détaillées',
       'cost.layerHealth': 'Santé des comptes et facturation',
       'ranking.w.cost': 'Coût',
@@ -5571,6 +5623,7 @@ const es = {
       'health.freeMeasuredProbe': 'Gratuit mesuré (sonde)',
       'health.freeMeasuredBilling': 'Gratuit mesuré (facturation)',
       'health.freeMeasuredLedger': 'Gratuit mesuré (registre)',
+      'action.reset': 'Réinitialiser', 'account.generateAll': 'Tout générer',
     }
     const pt = {
       nav: 'Provedor inteligente',
@@ -5830,6 +5883,9 @@ const es = {
       'routing.layerAdvanced': 'Parâmetros avançados e posicionamento de modelos',
       'routing.summaryAuto': 'Recomendado automaticamente · usando a cadeia de fallback integrada',
       'routing.summaryCustom': 'Cadeia de fallback personalizada · sua configuração está ativa',
+      'routing.editChains': 'Editar cadeia de fallback',
+      'routing.summaryReadFailed': 'Falha de leitura · roteamento atual não confirmado',
+      'routing.summaryDiscovering': 'Descoberta automática · confirmando a cadeia de fallback',
       'cost.layerDetail': 'Dados detalhados',
       'cost.layerHealth': 'Saúde das contas e faturamento',
       'ranking.w.cost': 'Custo',
@@ -5848,6 +5904,7 @@ const es = {
       'health.freeMeasuredProbe': 'Gratuito medido (sonda)',
       'health.freeMeasuredBilling': 'Gratuito medido (faturamento)',
       'health.freeMeasuredLedger': 'Gratuito medido (razão)',
+      'action.reset': 'Redefinir', 'account.generateAll': 'Gerar tudo',
     }
 const ru = {
       nav: 'Умный провайдер',
@@ -6191,6 +6248,9 @@ const ru = {
       'routing.layerAdvanced': 'Расширенные параметры и позиционирование моделей',
       'routing.summaryAuto': 'Авто-рекомендация · используется встроенная резервная цепочка',
       'routing.summaryCustom': 'Пользовательская резервная цепочка · ваша конфигурация активна',
+      'routing.editChains': 'Изменить резервную цепочку',
+      'routing.summaryReadFailed': 'Ошибка чтения · текущая маршрутизация не подтверждена',
+      'routing.summaryDiscovering': 'Автообнаружение · проверка резервной цепочки',
       'cost.layerDetail': 'Подробные данные',
       'cost.layerHealth': 'Состояние аккаунтов и биллинг',
       'ranking.w.cost': 'Стоимость',
@@ -6209,6 +6269,7 @@ const ru = {
       'health.freeMeasuredProbe': 'Бесплатно (по зонду)',
       'health.freeMeasuredBilling': 'Бесплатно (по счёту)',
       'health.freeMeasuredLedger': 'Бесплатно (по журналу)',
+      'action.reset': 'Сбросить', 'account.generateAll': 'Создать все',
     }
     return {
       // 组件级 inject 列出 Host 提供的 remote.<子服务>（llm/session/settings 等）。
@@ -6267,6 +6328,8 @@ const ru = {
             costService: smartProvider,
             mountDiag,
             t,
+            uiState: smartProvider?.uiState ?? ctx.uiState,
+            onUIStateChange: smartProvider?.onUIStateChange ?? ctx.onUIStateChange,
           }
         }
 
