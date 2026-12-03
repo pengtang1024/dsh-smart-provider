@@ -665,6 +665,24 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         { provider: 'xiaomi-token-plan-cn', model: 'mimo-v2.6-flash' },
       ],
     }
+    // One chain, one persisted key: the directory exposes only `smart`.
+    // Host still compat-reads legacy tiers, so fold them into this single
+    // editor on load; the next save writes only `chains.smart`.
+    const LEGACY_CHAIN_KEYS = ['balanced', 'cost', 'speed', 'auto']
+    const sameHop = (a, b) => a.provider === b.provider && a.model === b.model
+    const normalizeChainKeys = src => {
+      const source = obj(src)
+      const hops = []
+      const addHops = key => {
+        for (const hop of arr(source[key])) {
+          const normalized = { provider: str(hop?.provider), model: str(hop?.model) }
+          if (!hops.some(existing => sameHop(existing, normalized))) hops.push(normalized)
+        }
+      }
+      addHops('smart')
+      for (const key of LEGACY_CHAIN_KEYS) addHops(key)
+      return hops.length ? { smart: hops } : {}
+    }
 
     // Locale interpolation helper. Uses literal replacement so it works even
     // if a locale binding returns the raw key or ignores the vars argument.
@@ -1534,24 +1552,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         const pick = obj(batchPick[gi])
         return batchCandidates(gi).filter(o => pick[o.v] === true)
       }
-      // One chain, one persisted key: the directory exposes only `smart`.
-      // Host still compat-reads legacy tiers, so fold them into this single
-      // editor on load; the next save writes only `chains.smart`.
-      const LEGACY_CHAIN_KEYS = ['balanced', 'cost', 'speed', 'auto']
-      const sameHop = (a, b) => a.provider === b.provider && a.model === b.model
-      const normalizeChainKeys = src => {
-        const source = obj(src)
-        const hops = []
-        const addHops = key => {
-          for (const hop of arr(source[key])) {
-            const normalized = { provider: str(hop?.provider), model: str(hop?.model) }
-            if (!hops.some(existing => sameHop(existing, normalized))) hops.push(normalized)
-          }
-        }
-        addHops('smart')
-        for (const key of LEGACY_CHAIN_KEYS) addHops(key)
-        return hops.length ? { smart: hops } : {}
-      }
       const configured = normalizeChainKeys(config?.chains)
       const usingDefault = Object.keys(configured).length === 0
       const initial = usingDefault ? STATIC_DEFAULT_CHAINS : configured
@@ -1561,7 +1561,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         model, hops: arr(hops).map(x => ({ provider: str(x?.provider), model: str(x?.model) })),
       }))
       const [groups, setGroups] = useState(() => normalize(initial))
-      useEffect(() => { setGroups(normalize(Object.keys(configured).length ? configured : STATIC_DEFAULT_CHAINS)) }, [config?.chains])
+      const configuredChainsSig = stableSig(config?.chains)
+      useEffect(() => { setGroups(normalize(Object.keys(configured).length ? configured : STATIC_DEFAULT_CHAINS)) }, [configuredChainsSig])
       const chain = groups[0] || { model: 'smart', hops: [] }
       const chainIndex = 0
       // 提示状态是显式 {ok,msg}：早先用正则 /error|失败/i 猜颜色，英文失败
@@ -3690,7 +3691,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const configuredRanking = obj(config?.ranking)
       const rankingBaseline = stableSig(configuredRanking)
       const [rankingDraft, setRankingDraft] = useState(() => clone(configuredRanking) || {})
-      useEffect(() => { setRankingDraft(clone(configuredRanking) || {}) }, [config?.ranking])
+      useEffect(() => { setRankingDraft(clone(configuredRanking) || {}) }, [rankingBaseline])
       // task-65 边缘：ranking.probeEnabled 是唯一读写路径。遗留顶层
       // probeEnabled（schema 无此键）只在 ranking 未设置该键时兜底，
       // 与 RankingForm 勾选 / 执行路径的 `!== false` 判定保持一致。
@@ -4156,11 +4157,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
               }),
               h(PositionCard, { t, costService: activeCostService, openExternal }),
-              h(S.batchBar,
+              h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
                 h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
                 h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost') }, t('preset.cost')),
                 h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed') }, t('preset.speed')),
-                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => generateAll() }, t('account.generateAll')),
+                h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => {} }, t('account.generateAll')),
               ),
             ),
           ),

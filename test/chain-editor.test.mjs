@@ -326,8 +326,8 @@ test('CE-8: single-chain validation, save shape and legacy merge are locked', ()
   assert.doesNotMatch(chains, /t\('action\.addChain'\)/, 'group add button must be gone')
   assert.match(chains, /h\('span', \{ style: S\.badge \}, t\('virtualModel\.smart'\)\)/, 'smart chain is fixed')
   assert.match(chains, /const out = \{ smart: chain\.hops\.map/, 'save writes only chains.smart')
-  assert.match(chains, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
-  assert.match(chains, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
+  assert.match(client, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
+  assert.match(client, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
     'legacy tiers are merged smart-first')
-  assert.match(chains, /hops\.some\(existing => sameHop\(existing, normalized\)\)/, 'duplicate hops are skipped')
+  assert.match(client, /hops\.some\(existing => sameHop\(existing, normalized\)\)/, 'duplicate hops are skipped')
 })

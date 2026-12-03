@@ -379,10 +379,10 @@ test('P1-2: chain outer keys are Host-valid virtual tiers, never real model ids'
     'the only chain head must be the fixed smart tier')
   assert.match(chainsSrcTab, /const out = \{ smart: chain\.hops\.map/,
     'save must write exactly { chains: { smart: hops } }')
-  assert.match(chainsSrcTab, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
-  assert.match(chainsSrcTab, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
+  assert.match(client, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
+  assert.match(client, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
     'legacy tiers merge smart-first')
-  assert.match(chainsSrcTab, /hops\.some\(existing => sameHop\(existing, normalized\)\)/,
+  assert.match(client, /hops\.some\(existing => sameHop\(existing, normalized\)\)/,
     'duplicate legacy hops are skipped')
   assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/,
     'an unconfigured Overview must say auto-discovery, not a bogus chain count')
