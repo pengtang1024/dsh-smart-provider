@@ -382,6 +382,39 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     })()
     // $mount 的真实失败原因会写进这里，随成本页诊断文案一起显示，避免 err=? 静默。
     let mountDiag = 'unmounted'
+
+    // TEMP-DIAG(section-boundary) —— 排查完可整块删除。
+    // 为什么必须有自带边界：宿主 SlotCore 对 single slot（settings.section）只用一次
+    // 机会——渲染错误一旦越过条目边界，宿主就把该注册从投影里一次性摘除（abdicated），
+    // 此后余生不再渲染也不再报错，于是表现为「一点 Tab 就整块设置页空白、日志无痕」。
+    // 在本组件内部接住错误后，异常不再越界 ⇒ section 不被摘除，切 Tab 仍可用，
+    // 并把失败原因写进宿主渲染日志（renderer.client/log）供事后定位。
+    let diagSink = null
+    const uiDiag = text => { try { diagSink?.(String(text)) } catch {} }
+    // 测试桩没有 React.Component：降级成能 new/setState 的最小基类，边界语义保持不变。
+    const BoundaryBase = typeof React.Component === 'function'
+      ? React.Component
+      : class { constructor(props) { this.props = props; this.state = {} } setState(next) { this.state = { ...this.state, ...next } } }
+    class SectionBoundary extends BoundaryBase {
+      constructor(props) { super(props); this.state = { failure: null } }
+      static getDerivedStateFromError(error) {
+        return { failure: { message: String(error?.message ?? error), stack: String(error?.stack ?? '') } }
+      }
+      componentDidCatch(error, info) {
+        const where = String(this.props?.where ?? '?')
+        const trail = String(info?.componentStack ?? '').split('\n').map(s => s.trim()).filter(Boolean).slice(0, 4).join(' < ')
+        uiDiag(`crash where=${where} ${String(error?.message ?? error)} :: ${trail}`)
+      }
+      render() {
+        const failure = this.state.failure
+        if (!failure) return this.props?.children ?? null
+        const head = failure.stack.split('\n').slice(0, 6).join('\n')
+        return h('div', { style: { ...S.err, display: 'block', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 } },
+          'Smart Provider 本区块渲染失败（其余设置项不受影响，可切换到其它标签页）：', '\n', failure.message,
+          head ? `\n\n${head}` : '',
+        )
+      }
+    }
     // CF-3: config keys/defaults mirror schema.js (volatile, off by default).
     const COST_PILL_ENABLED_KEY = 'costPillEnabled'
     const COST_PILL_POSITION_KEY = 'costPillPosition'
@@ -3667,6 +3700,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setPendingTab(null)
         setDirtyParts({ chains: false, accounts: false })
         setTab(id)
+        uiDiag(`tab=${id}`)
       }, [])
       const requestTab = useCallback(id => {
         if (id === tab) return
@@ -3676,6 +3710,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
       // 绝不把它加进模块 inject —— 那是本模块 $mount 产出的，会死锁。
       const costService = smartProvider ?? propCostService
+
+      // TEMP-DIAG(section-boundary)：确认 settings.section 真挂载过。宿主摘除条目后
+      // 不会再有任何报错，只能靠这行判断「模块还活着」还是「已被摘除」。
+      useEffect(() => { uiDiag('mounted') }, [])
 
       // task-110 TDZ 修复：readSnapshot/snap/config/revision/probeEnabled 必须
       // 提前到所有引用点（runProbe、自动探测 effect）之前定义。原来定义在
@@ -4096,7 +4134,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         // 总览把预设反馈画在按钮下方（首屏就近可见），其它 Tab 仍走顶部提示行。
         presetNotice && tab !== 'overview' ? h('div', { style: presetNotice.ok ? S.ok : S.err }, presetNotice.msg) : null,
 
-        tab === 'overview' ? h('div', { style: S.layerStack },
+        // TEMP-DIAG(section-boundary)：只包住 Tab 内容区，Tab 条留在边界外——
+        // 某一块崩了仍能切到别的 Tab；key=tab 使切 Tab 自动重置边界状态。
+        h(SectionBoundary, { key: tab, where: `tab:${tab}` },
+          tab === 'overview' ? h('div', { style: S.layerStack },
           // Layer 0: main info/status/preset/default tier (always visible).
           h(Overview, {
             t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
@@ -4200,6 +4241,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           availProjection,
           active: tab === 'cost',
         }) : null,
+        ),
       )
     }
 
@@ -6511,6 +6553,15 @@ const ru = {
       // 不能进 inject。官方 qoder 客户端亦有同样的中文警示。
       inject: ['slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.session', 'remote.settings'],
       apply(ctx) {
+        // TEMP-DIAG(section-boundary)：渲染期诊断的唯一跨进程出口。客户端 ctx.logger
+        // 的 warn/error 会被宿主诊断管线以 renderer.client/log 落进 jsonl；万一被
+        // inject 门禁拦下就退回 console（不静默吞掉）。
+        diagSink = text => {
+          const line = `[smart-provider] ${text}`
+          try { ctx.logger?.warn?.(line) } catch { try { console.warn(line) } catch { /* 无通道可用 */ } }
+        }
+        uiDiag('apply')
+
         ctx.effect(() => ctx.locale.register(NS, { zh, en, de, es, fr, pt, ru }), 'smart-provider: client locale')
 
         // Mount the typed @Remote contribution so `remote.smartProvider.cost()`

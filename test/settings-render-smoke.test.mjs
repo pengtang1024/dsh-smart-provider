@@ -359,3 +359,75 @@ test('C: 三个 Tab 依次切换渲染均不抛（覆盖 routing 页 PositionCar
   assert.ok(balancedPreset, '高级层未渲染出预设按钮（PositionCard 所在实参列表未被求值，用例覆盖不到崩溃点）')
 })
 
+/**
+ * D: Tab 内容必须被 SectionBoundary 包住，错误在边界内消化并上报诊断。
+ *
+ * 为什么这条治的是「切 Tab 整块空白」：宿主 SlotCore 对 single slot
+ * （settings.section）只给一次机会——错误一旦越过条目边界
+ * （reportEntryError + info.abdicate），整个注册就被一次性摘除，此后余生
+ * 不再渲染、也不再报错，所以真机日志里既没有新的 slot.crashed，页面却永远
+ * 空白。自带边界后异常在本组件内被接住，section 不会被摘除。
+ *
+ * 桩的 createElement 不执行子组件，也没有 React.Component / 错误传播语义，
+ * 因此这里按 React 的调用契约手工驱动（抛错 → getDerivedStateFromError →
+ * render 出卡片 → componentDidCatch 上报），而不是用 doesNotThrow 假装覆盖。
+ */
+function findBoundary(root) {
+  return findElement(root, node => typeof node.type === 'function' && typeof node.type.getDerivedStateFromError === 'function')
+}
+
+test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下诊断', () => {
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  const warned = []
+  // 必须先装捕获 logger 再 boot：diagSink 在 apply() 里接上 ctx.logger。
+  ctx.logger = { warn: m => warned.push(String(m)), error: m => warned.push(String(m)) }
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+
+  // 0) 诊断通道自身可用（真机排查只靠这一行落进 renderer.client/log）。
+  assert.ok(warned.some(line => line.includes('[smart-provider] apply')), `apply 未接通诊断通道: ${JSON.stringify(warned)}`)
+
+  stub.begin()
+  let el
+  assert.doesNotThrow(() => { el = component(props) })
+
+  const boundary = findBoundary(el)
+  assert.ok(boundary, 'Tab 内容区没有被 SectionBoundary 包住（宿主仍会一次性摘除整个 section）')
+  assert.equal(boundary.props.where, 'tab:overview', `边界未标注当前 Tab: ${boundary.props.where}`)
+  assert.ok(Array.isArray(boundary.props.children), '边界没有包住三个 Tab 的内容（应当是多 children）')
+
+  const inst = new boundary.type(boundary.props)
+  // 1) 无错误时原样透传 children，正常渲染路径不被包装改变。
+  assert.equal(inst.render(), boundary.props.children, '边界在无错误时改写了 children')
+
+  // 2) 失败路径：按 React 的契约手工驱动，卡片必须显示消息+堆栈。
+  const boom = new Error('boom-from-tab-body')
+  inst.state = { ...inst.state, ...boundary.type.getDerivedStateFromError(boom) }
+  assert.doesNotThrow(() => {
+    inst.componentDidCatch(boom, { componentStack: '\n    in BrokenChild\n    in SmartSettingsSection' })
+  }, 'componentDidCatch 自身抛错（诊断路径不能二次崩溃）')
+  const card = inst.render()
+  assert.equal(card.type, 'div', '失败态没有渲染成可见卡片')
+  const text = JSON.stringify(card.props.children)
+  assert.match(text, /boom-from-tab-body/, '失败卡片未显示错误消息')
+  // 卡片必须带真实堆栈帧（真机里第一帧就是 client.js 的行号）；这里用通用的
+  // 「at ...」帧标记断言，避免把用例绑死在本测试自身的文件路径上。
+  assert.match(text, /at [^\\"]+/, '失败卡片未显示堆栈（无法定位崩溃点）')
+
+  // 3) 上报内容必须带 Tab 与组件栈——这是宿主日志里唯一能查到的线索。
+  const hit = warned.find(line => line.includes('crash where=tab:overview'))
+  assert.ok(hit, `componentDidCatch 未上报诊断: ${JSON.stringify(warned)}`)
+  assert.match(hit, /boom-from-tab-body/)
+  assert.match(hit, /BrokenChild/)
+
+  // 4) 切 Tab 后边界跟着换（key=tab 使坏掉的一块不连累其它 Tab），并留下轨迹。
+  const routingButton = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'tab.routing')
+  assert.ok(routingButton, '未找到 routing 的 Tab 按钮')
+  routingButton.props.onClick()
+  stub.nextRender()
+  el = component(props)
+  const nextBoundary = findBoundary(el)
+  assert.equal(nextBoundary.props.where, 'tab:routing', `切 Tab 后边界未重建: ${nextBoundary.props.where}`)
+  assert.ok(warned.some(line => line.includes('tab=routing')), `切 Tab 未留下轨迹: ${JSON.stringify(warned)}`)
+})
