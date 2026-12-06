@@ -62,6 +62,9 @@ const UNIT_TESTS = [
   'test/speed-sla.test.mjs',
   'test/evidence-recency.test.mjs',
   'test/ledger-read.test.mjs',
+  // Daily shards + incremental window snapshot: pure Node (ledger files in a
+  // temp dir, no DSH imports), so it belongs in the any-Node subset.
+  'test/ledger-incremental.test.mjs',
   // Electron-only wiring suite: imports index.js (DSH app.asar). It is
   // registered here so --unit never silently misses it; under plain Node its
   // cases self-skip, and the full gate always runs them with the real runtime.
@@ -97,6 +100,15 @@ const UNIT_TESTS = [
   'test/implicit-coupling.test.mjs',
   // Failure matrix: pure adapter/taxonomy assertions, no DSH runtime needed.
   'test/failure-matrix.test.mjs',
+  // Hop evidence + extensible scoring registry (P2): pure ledger aggregation
+  // and registry scoring, no DSH imports — runs under any Node.
+  'test/hop-scoring.test.mjs',
+  // Cache affinity, task-kind weights, quota pacing degradation (pure).
+  'test/affinity.test.mjs',
+  // Ledger task_kind: optional metadata, sanitization, old-row tolerance.
+  'test/ledger-task-kind.test.mjs',
+  // Task-kind weight shrinkage: monotone λ, tiny samples ~ global, gated activation.
+  'test/task-shrink.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

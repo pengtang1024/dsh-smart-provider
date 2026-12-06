@@ -89,7 +89,8 @@ test('C3-2: unknown model -> estimated tier guess with known:false', async () =>
   assert.equal(cost.known, false)
   assert.equal(cost.estimated, true)
   assert.equal(cost.priceTier, est.priceTier)
-  assert.equal(typeof cost.estimatedCostUsd, 'number')
+  // Unknown price is NOT zero: no money figure exists until a real row does.
+  assert.equal(cost.estimatedCostUsd, null)
 })
 
 test('C3-2b: free-suffixed unknown model guesses tier "free" (zero estimate)', async () => {

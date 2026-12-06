@@ -29,16 +29,29 @@ const EXPECTED_STATE_WEIGHTS = Object.freeze({
   HALF_OPEN: 0.5,
   COOLING: 0,
 })
-// account-health.js:66-76 KIND_ALIASES (verbatim snapshot)
+// Canonical alias table (legacy account-health.js keys + the extended
+// failure families added in 2.27.0). account-health.js re-exports this table.
 const EXPECTED_KIND_ALIASES = Object.freeze({
   QUOTA: 'QUOTA', ACCOUNT_QUOTA: 'ACCOUNT_QUOTA', CODE_402: 'QUOTA',
+  INSUFFICIENT_BALANCE: 'QUOTA', BALANCE_LOW: 'QUOTA', FREE_QUOTA: 'QUOTA',
   AUTH: 'AUTH', INVALID_CREDENTIAL: 'INVALID_CREDENTIAL', CODE_401: 'AUTH',
+  ACCOUNT_BANNED: 'AUTH', ACCOUNT_SUSPENDED: 'AUTH', ACCOUNT_DISABLED: 'AUTH',
+  MINIMAX_H3_CREDENTIALS: 'AUTH',
   RATE_LIMIT: 'RATE_LIMIT', RATELIMIT: 'RATE_LIMIT', CODE_429: 'RATE_LIMIT',
+  FREE_COOLDOWN: 'RATE_LIMIT',
   SERVER: 'SERVER_JITTER', TIMEOUT: 'SERVER_JITTER', TRANSPORT: 'SERVER_JITTER',
   STREAM_CLOSED: 'SERVER_JITTER', SERVER_JITTER: 'SERVER_JITTER',
+  MALFORMED_RESPONSE: 'SERVER_JITTER', TOOL_CALL_INVALID: 'SERVER_JITTER',
+  SSE_PARSE_ERROR: 'SERVER_JITTER', RESPONSE_PARSE_ERROR: 'SERVER_JITTER',
+  NETWORK: 'SERVER_JITTER', DNS: 'SERVER_JITTER', TLS: 'SERVER_JITTER', PROXY: 'SERVER_JITTER',
   SESSION_HEADER: 'SESSION_HEADER', PARAM_COMPAT: 'PARAM_COMPAT',
+  CONTEXT_WINDOW_EXCEEDED: 'PARAM_COMPAT', CONTEXT_OVERFLOW: 'PARAM_COMPAT',
+  CONTENT_FILTER: 'PARAM_COMPAT', CAPABILITY_UNSUPPORTED: 'PARAM_COMPAT',
+  UNSUPPORTED_CAPABILITY: 'PARAM_COMPAT', PAYLOAD_TOO_LARGE: 'PARAM_COMPAT',
+  UNPROCESSABLE: 'PARAM_COMPAT',
   RENAMED: 'RENAMED', OFFLINE: 'OFFLINE', VIRTUAL: 'VIRTUAL', UNKNOWN_MODEL: 'RENAMED',
   MODEL_UNSUPPORTED: 'RENAMED', UNSUPPORTED_REASONING_EFFORT: 'PARAM_COMPAT',
+  MODEL_RETIRED: 'OFFLINE', MODEL_DEPRECATED: 'OFFLINE', REGION_BLOCKED: 'OFFLINE',
   UNKNOWN: 'UNKNOWN', EMPTY_RESPONSE: 'UNKNOWN', ABORTED: 'UNKNOWN',
 })
 // account-health.js:49-56 BASE_COOLDOWN_MS (verbatim snapshot)
@@ -80,7 +93,7 @@ test('taxonomy STATE_WEIGHTS matches legacy account-health.js', () => {
   assert.deepEqual(STATE_WEIGHTS, EXPECTED_STATE_WEIGHTS)
 })
 
-test('taxonomy KIND_ALIASES matches legacy account-health.js verbatim', () => {
+test('taxonomy KIND_ALIASES matches the canonical alias table', () => {
   assert.deepEqual(KIND_ALIASES, EXPECTED_KIND_ALIASES)
   // Guard against alias drift in either direction, not just key equality.
   assert.deepEqual(Object.keys(KIND_ALIASES).sort(), Object.keys(EXPECTED_KIND_ALIASES).sort())
@@ -113,6 +126,26 @@ test('normalizeKind: bare HTTP status codes', () => {
   assert.equal(normalizeKind('429'), 'RATE_LIMIT')
   assert.equal(normalizeKind('503'), 'SERVER_JITTER')
   assert.equal(normalizeKind('404'), 'RENAMED')
+  assert.equal(normalizeKind('408'), 'SERVER_JITTER')
+  assert.equal(normalizeKind('413'), 'PARAM_COMPAT')
+  assert.equal(normalizeKind('422'), 'PARAM_COMPAT')
+  assert.equal(normalizeKind('451'), 'OFFLINE')
+  assert.equal(normalizeKind('504'), 'SERVER_JITTER')
+})
+
+test('normalizeKind: extended symbolic failure families', () => {
+  assert.equal(normalizeKind('INSUFFICIENT_BALANCE'), 'QUOTA')
+  assert.equal(normalizeKind('ACCOUNT_BANNED'), 'AUTH')
+  assert.equal(normalizeKind('MALFORMED_RESPONSE'), 'SERVER_JITTER')
+  assert.equal(normalizeKind('TOOL_CALL_INVALID'), 'SERVER_JITTER')
+  assert.equal(normalizeKind('NETWORK'), 'SERVER_JITTER')
+  assert.equal(normalizeKind('DNS'), 'SERVER_JITTER')
+  assert.equal(normalizeKind('TLS'), 'SERVER_JITTER')
+  assert.equal(normalizeKind('CONTEXT_WINDOW_EXCEEDED'), 'PARAM_COMPAT')
+  assert.equal(normalizeKind('CONTENT_FILTER'), 'PARAM_COMPAT')
+  assert.equal(normalizeKind('CAPABILITY_UNSUPPORTED'), 'PARAM_COMPAT')
+  assert.equal(normalizeKind('MODEL_RETIRED'), 'OFFLINE')
+  assert.equal(normalizeKind('REGION_BLOCKED'), 'OFFLINE')
 })
 
 test('normalizeKind: unknown / null codes never throw', () => {

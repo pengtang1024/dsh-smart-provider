@@ -2,6 +2,33 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.28.0
+
+功能版本（2.27.0 → 2.28.0，2026-12-06）：路由打分从单一效率维度升级为 provider/model 级多维证据，未知成本与已知免费显式区分，补上会话缓存亲和、任务类型权重收缩、账本分片增量读取与任务类型记录，并用离线回放锁定聚合算法与死路由清理。
+
+### 新增
+
+- **provider/model 级多维打分（`lib/hop-evidence.js`、`lib/hop-dimensions.js`、`lib/hop-scoring.js`）**：激活时从窗口内账本一次性聚合 12 个维度——TTFT（冷缓存口径）、输出速度、成功率（置信度收缩 + 24h 半衰期）、真实成本、缓存命中、能力、限流恢复、稳定性、错误构成、新鲜度、趋势、额度节奏；主链与兜底轮共用同一份 hop 证据，无证据保持中立，配置链 `priority` 仍是硬分层。
+- **hardFail 聚合与死路由清理**：综合分改为 `0.4·加权和 + 0.6·最差有证据维度`，由离线回放选定；账本证明从未成功的 hop（0 成功且 ≥3 次失败）从主链前置与兜底候选淘汰，保留「淘汰导致空集时回退未过滤列表」的安全阀；冷缓存 TTFT 单独成维，避免把缓存命中误当成普遍低延迟。
+- **离线回放（`scripts/replay-rank.mjs`，`npm run replay`）**：按 `request_id` 重建历史候选集与请求前可见证据，比较 linear / geometric / power / hardFail / rankNorm，训练与评估切片分离，输出 p50/p90/p99、失败路由比例、综合 regret、缓存命中与主链顺序；只读账本，不进入请求路径。
+- **会话缓存亲和（`lib/affinity.js`）**：同一会话优先回到上一次成功且未过期的 hop（TTL 30 分钟、分数差 ≤0.08、负载不超 `2×最小+4`）；硬门禁与死路由优先，不因亲和把已失效路由拉回。
+- **任务类型权重收缩（`lib/task-weights.js`）**：`λ=n/(n+1000)`，`W=(1-λ)·全局+λ·类型`，n 为带 `task_kind` 且 ≥2 跳的有效样本；类型权重默认休眠，只有回放出现显著成对改善才允许激活，无证据一律保持全局。
+- **账本记录任务类型（`lib/ledger-schema.js`、`lib/cost-meter.js`）**：新增可选 `task_kind` 与 `task_signals`，只包含分类枚举与信号标签（image/tools/longctx 等），不记录 prompt、会话或可反推输入的字段；旧行缺字段按未知处理、不回填，分类元数据异常不影响整行写入。
+- **账本分片与增量聚合（`lib/ledger-shard.js`、`lib/ledger-snapshot.js`、`lib/ledger-store.js`）**：按日分片、持久化读取偏移与小时聚合快照，正常启动只读新增尾部；token mix 仍按全历史累计，统计口径不变。
+- **限流恢复与额度节奏（`lib/hop-recovery.js`、`lib/hop-quota.js`）**：失败区分限流/参数/其它，恢复时长优先采用声明的 `retry_after`，其次观测中位数；额度节奏仅在存在真实冷却/限流事件时启用，无数据显式关闭，不臆造额度上限。
+
+### 修复
+
+- **未知成本不再当 0（`lib/pricing.js`、`lib/cost-meter.js`、`lib/cost-stats.js`）**：没有真实价格行时成本为 `null`（未知），与已知免费（0）区分；成本因子、统计与免费判定不再把未知当作免费。
+- **兜底链收紧（`lib/adapter.js`）**：兜底只使用已配置的 provider/model 资产，不再自动插入付费路径；与死路由淘汰、请求级早停和账号层冷却保持一致。
+- **失败分类补齐（`lib/availability.js`、`lib/health-taxonomy.js`、`lib/chains.js`）**：补齐额度/免费冷却、账号封禁、模型退役、地区限制、报文/工具调用解析失败、网络/DNS/TLS、上下文溢出/内容策略/能力缺失等真实账本码；请求形状失败不再计入账号或模型健康。
+
+### 验证
+
+- `node scripts/run-tests.mjs`：tests 575 / pass 516 / fail 0 / skipped 59（Electron-only 用例在无 DSH runtime 环境自跳过），EXIT=0
+- `npm run replay -- --random=0`：同一批 2,766 个 eval 请求，before p50 333 / p90 2646 / p99 21819ms，失败 3.2%，综合 965ms；after p50 340 / p90 2833 / p99 21819ms，失败 1.0%，综合 304ms（-68.5%）；请求数不变，匹配成功样本缓存命中 0.7324 未下降。
+- `node --check` 覆盖 `client.js`、`index.js`、`schema.js`、`lib/*.js`、`scripts/run-tests.mjs`、`scripts/replay-rank.mjs`：EXIT=0
+
 ## 2.27.0
 
 功能/可靠性版本（2.26.2 → 2.27.0，2026-12-03）：把请求进入 smart 之后的失败处理收敛为唯一决策表，完成 11 项隐式耦合的显式契约化，并修复设置页「可用账号数」口径与 Tab 导航渲染稳定性。

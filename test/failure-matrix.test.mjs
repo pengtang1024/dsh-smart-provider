@@ -16,6 +16,7 @@ import {
 import {
   ACCOUNT_STATES, CREDENTIAL_KINDS, NON_RETRYABLE_KINDS, normalizeKind,
 } from '../lib/health-taxonomy.js'
+import { classifyFailure } from '../lib/availability.js'
 
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
@@ -130,12 +131,140 @@ test('message inference routes 401/403 to AUTH and keeps the other families', ()
   assert.equal(inferCodeFromMessage('rate limit exceeded'), 'RATE_LIMIT')
   assert.equal(inferCodeFromMessage('HTTP 500 Internal shim error'), 'SERVER')
   assert.equal(inferCodeFromMessage('503 Service Unavailable'), 'SERVER')
-  assert.equal(inferCodeFromMessage('upstream timeout'), 'SERVER')
-  assert.equal(inferCodeFromMessage('socket transport error'), 'SERVER')
-  assert.equal(inferCodeFromMessage('stream closed before finish'), 'SERVER')
+  assert.equal(inferCodeFromMessage('upstream timeout'), 'TIMEOUT')
+  assert.equal(inferCodeFromMessage('socket transport error'), 'TRANSPORT')
+  assert.equal(inferCodeFromMessage('stream closed before finish'), 'STREAM_CLOSED')
   assert.equal(inferCodeFromMessage('request aborted by user'), 'ABORTED')
   assert.equal(inferCodeFromMessage('402 payment required'), 'QUOTA')
   assert.equal(inferCodeFromMessage('404 model not found'), 'UNKNOWN_MODEL')
+})
+
+test('extended failure categories map to their intended strategy', () => {
+  // Context overflow / 413: request-shape, no cooling, skip the exact target.
+  for (const code of ['CONTEXT_WINDOW_EXCEEDED', 'CONTEXT_OVERFLOW', 'PAYLOAD_TOO_LARGE', '413']) {
+    const s = failureStrategy(code)
+    assert.equal(s.layer, 'request', code)
+    assert.equal(s.cooldownMs, 0, code)
+    assert.equal(s.switchAccount, false, code)
+    assert.equal(s.skipTarget, true, code)
+    assert.equal(s.repeatStop, true, code)
+  }
+  // Content filter / capability gap: request-shape, no cooling, skip target.
+  for (const code of ['CONTENT_FILTER', 'SAFETY_BLOCK', 'CAPABILITY_UNSUPPORTED']) {
+    const s = failureStrategy(code)
+    assert.equal(s.layer, 'request', code)
+    assert.equal(s.cooldownMs, 0, code)
+    assert.equal(s.skipTarget, true, code)
+    assert.equal(s.evidence, false, code)
+  }
+  // Malformed SSE/JSON/tool args: 5s jitter, move route, target stays alive.
+  for (const code of ['MALFORMED_RESPONSE', 'TOOL_CALL_INVALID', 'SSE_PARSE_ERROR']) {
+    const s = failureStrategy(code)
+    assert.equal(s.cooldownMs, 5 * 1000, code)
+    assert.equal(s.switchAccount, true, code)
+    assert.equal(s.skipTarget, false, code)
+    assert.equal(s.evidence, true, code)
+  }
+  // Proxy/DNS/TLS: same short network cooldown, move route.
+  for (const code of ['NETWORK', 'DNS', 'TLS', 'PROXY']) {
+    const s = failureStrategy(code)
+    assert.equal(s.cooldownMs, 5 * 1000, code)
+    assert.equal(s.switchAccount, true, code)
+    assert.equal(s.skipTarget, false, code)
+  }
+  // 408/504 -> timeout; 502/503 -> server; both 5s.
+  for (const code of ['408', '504']) assert.equal(failureStrategy(code).kind, 'TIMEOUT', code)
+  for (const code of ['502', '503']) assert.equal(failureStrategy(code).kind, 'SERVER', code)
+  // 422 -> request-shape, no account penalty.
+  const unprocessable = failureStrategy('422')
+  assert.equal(unprocessable.layer, 'request')
+  assert.equal(unprocessable.cooldownMs, 0)
+  // 451 / region -> model verdict, skip target, no account cooldown.
+  for (const code of ['451', 'REGION_BLOCKED']) {
+    const s = failureStrategy(code)
+    assert.equal(s.layer, 'model', code)
+    assert.equal(s.cooldownMs, 0, code)
+    assert.equal(s.skipTarget, true, code)
+  }
+  // Balance -> 30min account cooldown, target stays reachable.
+  const balance = failureStrategy('INSUFFICIENT_BALANCE')
+  assert.equal(balance.layer, 'account')
+  assert.equal(balance.cooldownMs, 30 * MINUTE)
+  assert.equal(balance.switchAccount, true)
+  assert.equal(balance.skipTarget, false)
+  // Ban -> 24h like auth; retired -> model verdict with no cooldown.
+  assert.equal(failureStrategy('ACCOUNT_BANNED').cooldownMs, 24 * HOUR)
+  assert.equal(failureStrategy('ACCOUNT_BANNED').skipTarget, true)
+  assert.equal(failureStrategy('MODEL_RETIRED').skipTarget, true)
+  assert.equal(failureStrategy('MODEL_RETIRED').cooldownMs, 0)
+  // Real provider-specific codes keep their closest account family.
+  assert.equal(failureStrategy('FREE_COOLDOWN').kind, 'RATE_LIMIT')
+  assert.equal(failureStrategy('FREE_QUOTA').kind, 'QUOTA')
+  assert.equal(failureStrategy('MINIMAX_H3_CREDENTIALS').kind, 'AUTH')
+})
+
+test('real ledger bodies route to the extended categories', () => {
+  assert.equal(
+    inferCodeFromMessage('400: Input token count (442002) exceeds the model\'s maximum context length of (262144)'),
+    'CONTEXT_WINDOW_EXCEEDED',
+  )
+  assert.equal(
+    inferCodeFromMessage('402: {"message":"Insufficient balance. Top up at https://opencode.ai/console"}'),
+    'INSUFFICIENT_BALANCE',
+  )
+  assert.equal(
+    inferCodeFromMessage('410: {"type":"ModelDeprecated","message":"Model hungerg-free has been deprecated."}'),
+    'MODEL_RETIRED',
+  )
+  assert.equal(
+    inferCodeFromMessage('400: {"message":"Model hy4-flash-free isn\'t included in OpenCode Go."}'),
+    'MODEL_RETIRED',
+  )
+  assert.equal(
+    inferCodeFromMessage('Tool call "mnemon_subagent_result": Expected \',\' or \'}\' after property value in JSON ... is not valid JSON'),
+    'TOOL_CALL_INVALID',
+  )
+  assert.equal(inferCodeFromMessage('Streaming response failed: [502] error code: 502'), 'SERVER')
+  assert.equal(inferCodeFromMessage('Connection error.'), 'TRANSPORT')
+  assert.equal(inferCodeFromMessage('Request timed out.'), 'TIMEOUT')
+  assert.equal(
+    inferCodeFromMessage('403: {"type":"RegionError","message":"This model is not available in your country"}'),
+    'REGION_BLOCKED',
+  )
+  assert.equal(inferCodeFromMessage('413 Payload Too Large'), 'CONTEXT_WINDOW_EXCEEDED')
+  assert.equal(inferCodeFromMessage('422 Unprocessable Entity'), 'INVALID_REQUEST')
+  assert.equal(inferCodeFromMessage('451 Unavailable For Legal Reasons'), 'REGION_BLOCKED')
+  assert.equal(inferCodeFromMessage('504 Gateway Timeout'), 'TIMEOUT')
+  assert.equal(inferCodeFromMessage('content filter blocked the response'), 'CONTENT_FILTER')
+  assert.equal(inferCodeFromMessage('getaddrinfo ENOTFOUND api.example.com'), 'DNS')
+  assert.equal(inferCodeFromMessage('certificate has expired'), 'TLS')
+  assert.equal(inferCodeFromMessage('account has been suspended'), 'ACCOUNT_BANNED')
+  assert.equal(inferCodeFromMessage('this model does not support tools'), 'CAPABILITY_UNSUPPORTED')
+  assert.equal(inferCodeFromMessage('400: invalid parameter max_completion_tokens'), 'PARAM_COMPAT')
+  assert.equal(inferCodeFromMessage('MissingSessionID: x-opencode-session required'), 'SESSION_HEADER')
+})
+
+test('classifyFailure: extended families keep health or attribute jitter correctly', () => {
+  const context = classifyFailure({
+    code: 'CONTEXT_WINDOW_EXCEEDED',
+    message: 'maximum context length exceeded',
+  })
+  assert.equal(context.kind, 'PARAM_COMPAT')
+  assert.equal(context.affectsModelHealth, false)
+  assert.equal(classifyFailure({ message: 'content filter triggered' }).kind, 'PARAM_COMPAT')
+  assert.equal(classifyFailure({ message: 'this model does not support tools' }).kind, 'PARAM_COMPAT')
+  const malformed = classifyFailure({
+    code: 'MALFORMED_RESPONSE',
+    message: 'Tool call "x": ... is not valid JSON',
+  })
+  assert.equal(malformed.kind, 'SERVER_JITTER')
+  assert.equal(malformed.affectsModelHealth, true)
+  assert.equal(classifyFailure({ code: 'DNS', message: 'getaddrinfo ENOTFOUND' }).kind, 'SERVER_JITTER')
+  const legal = classifyFailure({ code: '451', message: 'Unavailable For Legal Reasons' })
+  assert.equal(legal.kind, 'OFFLINE')
+  assert.equal(legal.retryable, false)
+  assert.equal(classifyFailure({ message: '403 account has been suspended' }).kind, 'AUTH')
+  assert.equal(classifyFailure({ message: '402 Insufficient balance' }).kind, 'QUOTA')
 })
 
 function pick(strategy) {

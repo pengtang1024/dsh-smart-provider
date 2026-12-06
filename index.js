@@ -16,9 +16,13 @@ import { Config } from './schema.js'
 import { yaml } from './registry/registry-lib.mjs'
 import { SmartAdapter } from './lib/adapter.js'
 import { discoverAutoChain, deriveOrderedChain, migrateChainKeys } from './lib/chains.js'
+import { buildHopEvidence } from './lib/hop-evidence.js'
+import { countTaskSamples } from './lib/task-weights.js'
 import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
 import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
-import { CostMeter, readLedgerRows, LEDGER_READ_CAP_BYTES } from './lib/cost-meter.js'
+import { CostMeter } from './lib/cost-meter.js'
+import { loadLedgerWindow } from './lib/ledger-store.js'
+import { tokenTotalsObject } from './lib/ledger-snapshot.js'
 import { buildHealthDeps } from './lib/health-setup.js' // L7: three-layer health power-on (default-on, opt-out)
 import { hydrateHealthEvidence } from './lib/health-persistence.js' // task-6: cold-start replay of persisted health evidence
 import { createProbe } from './lib/probe.js' // task-107: minimal real probe replaces name guessing
@@ -468,8 +472,10 @@ export function apply(ctx, config = Config({})) {
     const carryOutcome = !!lateRanking?.outcomeEvidence
     // D3 cache-share evidence has no user counterpart either: always carried.
     const carryCacheShare = !!lateRanking?.cacheShareEvidence
+    // P2 hop evidence is ledger-derived too: a settings edit must not erase it.
+    const carryHopEvidence = !!lateRanking?.hopEvidence
     if (!carryMix && !carryReliability && !carrySpeed && !carrySpeedSla && !carryOutcome
-      && !carryCacheShare) {
+      && !carryCacheShare && !carryHopEvidence) {
       return freshRanking // user wins / nothing to carry
     }
 
@@ -485,6 +491,7 @@ export function apply(ctx, config = Config({})) {
     if (carrySpeedSla) next = { ...next, speedSlaEvidence: lateRanking.speedSlaEvidence }
     if (carryOutcome) next = { ...next, outcomeEvidence: lateRanking.outcomeEvidence }
     if (carryCacheShare) next = { ...next, cacheShareEvidence: lateRanking.cacheShareEvidence }
+    if (carryHopEvidence) next = { ...next, hopEvidence: lateRanking.hopEvidence }
     return next
   }
 
@@ -515,31 +522,48 @@ export function apply(ctx, config = Config({})) {
         // D1/D2 + task-13: read the ledger ONCE and derive all signals from the
         // SAME rows. Each signal is independent: an explicit user config for one
         // (tokenMix / speed) blocks only that injection, never the others.
-        const { rows, truncated, bytesRead } = dir
-          ? await readLedgerRows(dir)
-          : { rows: [], truncated: false, bytesRead: 0 }
+        //
+        // The reader is INCREMENTAL and window-bounded: daily shards, persisted
+        // offsets and an hourly aggregate snapshot mean a normal start only reads
+        // the new tail. Token mix is still a FULL-HISTORY aggregate (running
+        // totals are kept across reloads), so this does not change its口径.
+        const windowDays = resolveEvidenceWindowDays(unwrap(config.ranking)?.evidenceWindowDays)
+        const windowMs = windowDays * 86_400_000
+        const loaded = dir
+          ? await loadLedgerWindow(dir, { now: Date.now(), windowMs })
+          : {
+            rows: [], tokenTotals: null, tokenSamples: 0,
+            diagnostics: { mode: 'empty', reason: null, files: 0, bytesRead: 0, rowsRead: 0, windowRows: 0, totalRows: 0, truncated: false },
+          }
         if (cancelled) return
-        if (truncated) {
+        const { rows, diagnostics } = loaded
+        if (diagnostics.truncated) {
           ctx.logger?.warn?.(
-            'dsh-smart-provider: ledger is larger than the %d-byte read cap; only the last %d bytes were read (older evidence is ignored)',
-            LEDGER_READ_CAP_BYTES, bytesRead,
+            'dsh-smart-provider: ledger file exceeds the read cap; only a tail was read (older evidence is ignored)',
           )
         }
-        ctx.logger?.info?.('dsh-smart-provider: ledger read rows=%d bytes=%d truncated=%s',
-          rows.length, bytesRead, truncated)
+        ctx.logger?.info?.(
+          'dsh-smart-provider: ledger read mode=%s reason=%s files=%d windowRows=%d totalRows=%d bytes=%d window=%dd',
+          diagnostics.mode, diagnostics.reason ?? '-', diagnostics.files, rows.length,
+          diagnostics.totalRows, diagnostics.bytesRead, windowDays,
+        )
         // RECENCY: outcome history, reliability, speed and the speed SLA answer
         // "how is this route doing NOW", so they must not be held hostage by
         // week-old rows (one route's 87 successes ended 6 days ago and still led
         // the paid group). The window is configurable in DAYS; token mix remains
         // an aggregate over the full ledger.
-        const windowDays = resolveEvidenceWindowDays(unwrap(config.ranking)?.evidenceWindowDays)
-        const recentRows = filterRecentRows(rows, { maxAgeMs: windowDays * 86_400_000 })
+        const recentRows = filterRecentRows(rows, { maxAgeMs: windowMs })
         // Request-level failures (the same signature on >=4 providers inside ONE
         // request) are not per-route evidence: drop them before reliability /
         // outcome aggregation. Historical rows have unique request ids, so this
         // is a no-op on old ledgers.
         const evidenceRows = dropRequestLevelFailures(recentRows)
-        const mix = hasExplicitTokenMix() ? null : observedTokenMix(rows)
+        // C5: token mix is derived from the WHOLE ledger's running totals (the
+        // incremental reader keeps them across launches). The 20-sample gate is
+        // the same one observedTokenMix applies to a raw row array.
+        const mix = hasExplicitTokenMix() || loaded.tokenSamples < 20
+          ? null
+          : observedTokenMix(tokenTotalsObject(loaded.tokenTotals))
         // window: 0 -> every recent row. The old per-call last-200 slice could be
         // filled by one historical storm (185 one-row accounts), leaving the main
         // route below minSamples and silently nulling this evidence.
@@ -591,16 +615,29 @@ export function apply(ctx, config = Config({})) {
         // Read-only aggregate over the SAME windowed rows; never changes plans.
         const accountDimensions = observedAccountAttempts(evidenceRows)
         const dimensionAccounts = Object.keys(accountDimensions).length
+        // P2: per provider/model evidence for the shared hop scorer (TTFT,
+        // output tokens/s, reliability, known cost, cache hit). Built ONCE at
+        // activation from the same windowed rows; never per request.
+        const hopEvidence = buildHopEvidence(evidenceRows, {
+          now: Date.now(),
+          windowMs: windowDays * 86_400_000,
+        })
+        const hopAccounts = Object.keys(hopEvidence).length
+        // Per-task-kind EFFECTIVE samples (>=2-hop labelled requests) for the
+        // shrinkage in resolveHopWeights. Computed ONCE here; the request path
+        // only reads the resulting numbers.
+        const taskSamples = countTaskSamples(evidenceRows)
+        const taskSampleKinds = Object.keys(taskSamples).length
         // Nothing to inject: skip the pointless reconfigure. The sync-era
         // `return () => {}` cleanup was ignored inside this async IIFE.
         if (!mix && !rel && !speed && !sla && !outcomes && cacheShareAccounts === 0
-          && dimensionAccounts === 0) {
+          && dimensionAccounts === 0 && hopAccounts === 0 && taskSampleKinds === 0) {
           // Never silent again: a ledger that exists but yields no evidence is
           // worth one info line (wrong window / too few samples / all filtered).
           if (rows.length > 0) {
             ctx.logger?.info?.(
               'dsh-smart-provider: ledger has %d row(s) but produced no ranking evidence (window last %dd, %d bytes)',
-              rows.length, windowDays, bytesRead,
+              rows.length, windowDays, diagnostics.bytesRead,
             )
           }
           return
@@ -619,6 +656,8 @@ export function apply(ctx, config = Config({})) {
         if (outcomes) next = { ...next, outcomeEvidence: outcomes }
         if (cacheShareAccounts > 0) next = { ...next, cacheShareEvidence: cacheShare }
         if (dimensionAccounts > 0) next = { ...next, accountDimensions }
+        if (hopAccounts > 0) next = { ...next, hopEvidence }
+        if (taskSampleKinds > 0) next = { ...next, taskSamples }
         lateRanking = next
         commitLateState()
         const injected = [
@@ -626,10 +665,12 @@ export function apply(ctx, config = Config({})) {
           speed && 'speed evidence', sla && 'speed SLA',
           outcomes && 'outcome evidence', cacheShareAccounts > 0 && 'cache-share evidence',
           dimensionAccounts > 0 && 'account dimensions',
+          hopAccounts > 0 && 'hop evidence',
+          taskSampleKinds > 0 && 'task samples',
         ].filter(Boolean).join(' + ')
         ctx.logger?.info?.(
           'dsh-smart-provider: injected ledger-derived %s into ranking (evidence window: last %dd, %d/%d ledger rows, %d bytes, request-level dropped=%d, cache-share accounts=%d, dimension accounts=%d)',
-          injected, windowDays, recentRows.length, rows.length, bytesRead,
+          injected, windowDays, recentRows.length, rows.length, diagnostics.bytesRead,
           recentRows.length - evidenceRows.length, cacheShareAccounts, dimensionAccounts,
         )
       } catch (error) {

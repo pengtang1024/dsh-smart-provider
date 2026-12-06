@@ -24,13 +24,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { format } from 'node:util'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { observedOutcomes, normalizeRankingConfig, dropRequestLevelFailures } from '../lib/ranking.js'
 import { SmartAdapter, sanitizeFailureMessage } from '../lib/adapter.js'
-import { CostMeter } from '../lib/cost-meter.js'
+import { CostMeter, readLedgerRows } from '../lib/cost-meter.js'
 import { implicitAccountId } from '../lib/account-pool.js'
 import { buildHealthDeps } from '../lib/health-setup.js'
 
@@ -197,8 +197,7 @@ test('CostMeter.record shares an explicit requestId and defaults to a fresh UUID
     meter.record({ ...base, requestId: '' }) // empty -> fall back to a UUID
     meter.record({ ...base })                 // omitted -> fresh UUID
     await meter.close()
-    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map(line => JSON.parse(line))
+    const rows = (await readLedgerRows(dir)).rows
     assert.equal(rows.length, 4)
     assert.equal(rows[0].request_id, 'req-1')
     assert.equal(rows[1].request_id, 'req-1')
@@ -233,8 +232,7 @@ test('one request stamps every attempt row with the same request_id', adapterOnl
     ]
     await collect(adapter)
     await meter.close()
-    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map(line => JSON.parse(line))
+    const rows = (await readLedgerRows(dir)).rows
     assert.equal(rows.length, 3, 'configured hop + 2 fallback hops are metered')
     const ids = new Set(rows.map(row => row.request_id))
     assert.equal(ids.size, 1, 'all attempts of ONE request share one request_id')

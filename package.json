@@ -1,7 +1,7 @@
 {
   "name": "dsh-smart-provider",
   "displayName": "DSH 智能模型路由（Smart Provider）",
-  "version": "2.27.0",
+  "version": "2.28.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pengtang1024/dsh-smart-provider.git"
@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "test:unit": "node scripts/run-tests.mjs --unit",
+    "replay": "node scripts/replay-rank.mjs",
     "prepublishOnly": "npm run test:unit"
   },
   "engines": {

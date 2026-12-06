@@ -128,9 +128,9 @@ test('ledger schema covers every field the writer emits', () => {
     failureCode: null, failureMessage: null, requestId: 'req-1',
   })
   meter.closeSync()
-  const rows = readdirSync(dir).filter(name => name === 'cost.jsonl')
-  assert.equal(rows.length, 1, 'the meter must write cost.jsonl')
-  const row = JSON.parse(readFileSync(join(dir, 'cost.jsonl'), 'utf8').trim().split('\n')[0])
+  const ledgerFiles = readdirSync(dir).filter(name => name === 'cost.jsonl' || /^cost-\d{8}\.jsonl$/.test(name))
+  assert.equal(ledgerFiles.length, 1, 'the meter must write exactly one ledger file (legacy or a day shard)')
+  const row = JSON.parse(readFileSync(join(dir, ledgerFiles[0]), 'utf8').trim().split('\n')[0])
   for (const field of REQUIRED_LEDGER_FIELDS) assert.ok(Object.hasOwn(row, field), 'writer omitted ' + field)
   for (const key of Object.keys(row)) assert.ok(declared.has(key), 'writer emitted undeclared field ' + key)
 })

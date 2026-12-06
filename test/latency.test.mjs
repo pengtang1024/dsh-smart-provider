@@ -19,12 +19,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SmartAdapter } from '../lib/adapter.js'
-import { CostMeter } from '../lib/cost-meter.js'
+import { CostMeter, readLedgerRows } from '../lib/cost-meter.js'
 import { readCostStats, readCostDetail } from '../lib/cost-stats.js'
 import { measuredSpeedScore, scoreAccounts, rankAccountsForHop, normalizeAccountRanking, normalizeRankingConfig } from '../lib/ranking.js'
 
@@ -81,7 +81,7 @@ test('adapter stamps startedAt <= firstTokenAt <= finishedAt on a real stream', 
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   await meter.close()
 
-  const row = JSON.parse(readFileSync(join(meter.dir, 'cost.jsonl'), 'utf8').trim().split('\n').at(-1))
+  const row = (await readLedgerRows(meter.dir)).rows.at(-1)
   assert.ok(row.started_at, 'started_at present')
   assert.ok(row.first_token_at, 'first_token_at present')
   assert.ok(row.finished_at, 'finished_at present')
@@ -128,7 +128,7 @@ test('fallback-before-first-chunk semantics unchanged: failure without content s
   assert.equal(chunks.at(-1).reason.kind, 'stop', 'second hop succeeded')
   await meter.close()
 
-  const rows = readFileSync(join(meter.dir, 'cost.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+  const rows = (await readLedgerRows(meter.dir)).rows
   assert.equal(rows.length, 2)
   assert.equal(rows[0].failure_code, 'QUOTA')
   // The failed first hop never saw content: no first_token_at / ttft_ms.
@@ -145,7 +145,7 @@ test('CostMeter omits latency fields entirely when no latency data arrives', asy
   const meter = new CostMeter({ dir: mkdtempSync(join(tmpdir(), 'lat3-')) })
   meter.record({ outerModel: 'auto', actualProvider: 'p', actualModel: 'm', usage: { inputTokens: 1, outputTokens: 2 }, hopIndex: 0 })
   await meter.close()
-  const row = JSON.parse(readFileSync(join(meter.dir, 'cost.jsonl'), 'utf8').trim())
+  const row = (await readLedgerRows(meter.dir)).rows[0]
   for (const key of ['started_at', 'first_token_at', 'finished_at', 'ttft_ms', 'duration_ms', 'tokens_per_second']) {
     assert.ok(!(key in row), key + ' absent without latency data (no 0-fake)')
   }
@@ -164,7 +164,7 @@ test('CostMeter degradation: usage missing -> no tokens_per_second; firstToken m
   meter.record({ outerModel: 'auto', actualProvider: 'p', actualModel: 'm', usage: { outputTokens: 0 }, hopIndex: 0,
     latency: { startedAt: started, firstTokenAt: started + 10, finishedAt: Date.now() } })
   await meter.close()
-  const rows = readFileSync(join(meter.dir, 'cost.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+  const rows = (await readLedgerRows(meter.dir)).rows
   assert.ok(!('tokens_per_second' in rows[0]), 'no tps without usage')
   assert.ok('duration_ms' in rows[0] && 'started_at' in rows[0] && 'finished_at' in rows[0])
   assert.ok(!('ttft_ms' in rows[1]), 'no ttft_ms when firstTokenAt < startedAt')

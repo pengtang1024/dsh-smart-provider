@@ -644,7 +644,7 @@ test('compat: pure requestSkipVerdict helpers classify per the taxonomy only', (
   // No literal kind table may be duplicated into the adapter.
   assert.ok(!/['"]SESSION_HEADER['"]\s*:|QUOTA:\s*new Set|CREDENTIAL_KINDS\s*=\s*new Set/.test(src.replace(/const QUOTA_CODES = new Set\(\['QUOTA', 'ACCOUNT_QUOTA'\]\)/, '')),
     'the policy reads the taxonomy import, not a restated table')
-  assert.match(src, /import \{ CREDENTIAL_KINDS, NON_RETRYABLE_KINDS \} from '\.\/health-taxonomy\.js'/)
+  assert.match(src, /import \{ CREDENTIAL_KINDS, NON_RETRYABLE_KINDS(?:, COOLDOWN_MS)? \} from '\.\/health-taxonomy\.js'/)
 })
 
 // ===========================================================================

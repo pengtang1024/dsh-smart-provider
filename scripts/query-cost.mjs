@@ -28,6 +28,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { listLedgerFilesSync } from '../lib/ledger-shard.js'
 
 const BOOL_FLAGS = new Set(['--help', '-h', '--by-account'])
 
@@ -55,6 +56,15 @@ function load(file) {
     } catch {
       // A truncated last line from an interrupted append is not fatal.
     }
+  }
+  return rows
+}
+
+/** Default source: legacy `cost.jsonl` + every daily shard, oldest first. */
+function loadAll(dir) {
+  const rows = []
+  for (const file of listLedgerFilesSync(dir)) {
+    for (const row of load(file.path)) rows.push(row)
   }
   return rows
 }
@@ -199,8 +209,8 @@ a mean of one or two rows is not a trend.
 function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.help) return printHelp()
-  const file = args.file ?? join(homedir(), '.dsh', 'smart-provider', 'cost.jsonl')
-  const allRows = load(file)
+  const dir = join(homedir(), '.dsh', 'smart-provider')
+  const allRows = args.file ? load(args.file) : loadAll(dir)
   const globalTotal = allRows.reduce((sum, r) => sum + num(r.estimated_cost_usd), 0)
   let rows = allRows
 
@@ -229,7 +239,7 @@ function main() {
   const unknown = rows.filter(r => r.price_known === false)
   const incomplete = rows.filter(r => r.usage_complete === false)
 
-  console.log(`file: ${file}`)
+  console.log(`file: ${args.file ?? dir}`)
   console.log(`records: ${rows.length}`)
   console.log(`estimated total: $${total.toFixed(6)} USD`)
   console.log(`  price-unknown rows (counted as $0): ${unknown.length}`)

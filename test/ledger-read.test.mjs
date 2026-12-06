@@ -12,11 +12,16 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { readLedgerRows, LEDGER_READ_CAP_BYTES, CostMeter } from '../lib/cost-meter.js'
+
+/** Read every ledger file the meter wrote (legacy `cost.jsonl` + day shards). */
+async function readBack(dir) {
+  return (await readLedgerRows(dir)).rows
+}
 
 async function withDir(run) {
   const dir = mkdtempSync(join(tmpdir(), 'ledger-read-'))
@@ -151,13 +156,12 @@ test('CostMeter.closeSync flushes the queued batch and ignores later records', a
     assert.ok(meter.timer, 'a flush timer is pending before the synchronous close')
     meter.closeSync()
     assert.equal(meter.timer, undefined, 'closeSync clears the flush timer')
-    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map(text => JSON.parse(text))
+    const rows = await readBack(dir)
     assert.equal(rows.length, 3, 'every queued row is written')
     assert.equal(rows[1].request_id, 'r-2')
     meter.record(row(4)) // closed -> ignored
     meter.closeSync() // empty queue -> no throw
-    const after = readFileSync(join(dir, 'cost.jsonl'), 'utf8').split('\n').filter(Boolean)
+    const after = await readBack(dir)
     assert.equal(after.length, 3, 'records after closeSync are ignored')
   })
 })
@@ -181,15 +185,14 @@ test('CostMeter.closeSync defers to an in-flight flush and preserves seq order',
       'closeSync must defer instead of writing before the in-flight batch')
 
     await meter.close()
-    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map(text => JSON.parse(text))
+    const rows = await readBack(dir)
     assert.equal(rows.length, 4, 'no row is lost')
     assert.deepEqual(rows.map(entry => entry.seq), [1, 2, 3, 4],
       'rows land in seq order despite the mid-flight close')
 
     meter.record(row(5)) // closed -> ignored
     meter.closeSync()
-    const after = readFileSync(join(dir, 'cost.jsonl'), 'utf8').split('\n').filter(Boolean)
+    const after = await readBack(dir)
     assert.equal(after.length, 4, 'records after closeSync stay ignored')
   })
 })
@@ -207,7 +210,7 @@ test('CostMeter writes non-finite token counts as 0, never null', async () => {
       },
     })
     await meter.close()
-    const row = JSON.parse(readFileSync(join(dir, 'cost.jsonl'), 'utf8').trim())
+    const row = (await readBack(dir))[0]
     assert.equal(row.input_tokens, 0, 'NaN -> 0')
     assert.equal(row.output_tokens, 0, 'Infinity -> 0')
     assert.equal(row.cache_read_tokens, 0, 'string -> 0')
@@ -228,8 +231,7 @@ test('CostMeter writes pool dimensions only when present (old rows stay readable
       failureMessage: 'quota', retryAfterMs: 30000, cooldownUntilMs: 1_700_000_000_000,
     })
     meter.closeSync()
-    const rows = readFileSync(join(dir, 'cost.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map(text => JSON.parse(text))
+    const rows = await readBack(dir)
     assert.equal(rows.length, 2)
     assert.equal(rows[0].attempt_index, 1, 'attempt_index is stamped on success rows too')
     assert.equal(Object.hasOwn(rows[0], 'retry_after_ms'), false, 'success rows omit retry dimensions')
@@ -239,7 +241,11 @@ test('CostMeter writes pool dimensions only when present (old rows stay readable
     assert.equal(rows[1].cooldown_until_ms, 1_700_000_000_000)
 
     // A row written by an older build (no attempt/cooldown keys) is still read
-    // back unchanged by the ledger reader.
+    // back unchanged by the ledger reader. Drop this test's shards first so the
+    // legacy file is the only source.
+    for (const name of readdirSync(dir)) {
+      if (name !== 'cost.jsonl') rmSync(join(dir, name), { force: true })
+    }
     const legacy = { seq: 9, failure_code: 'SERVER', failure_message: 'old' }
     writeFileSync(join(dir, 'cost.jsonl'), JSON.stringify(legacy) + '\n', 'utf8')
     const out = await readLedgerRows(dir)
