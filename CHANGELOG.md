@@ -2,6 +2,20 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.2.0
+
+功能版本（3.1.0 → 3.2.0，2026-12-07）：设置页可直接调整 hop 打分层的 12 维权重，不用再手写配置。
+
+### 新增
+
+- **设置页可调 12 维 hop 权重**：Ranking 卡片新增 hop 打分层的维度滑杆（未设置时跟随策略预设，可一键恢复），写入 `ranking.hopWeights`；client 的静态镜像由 `test/free-ui-chain.test.mjs` 对照 `lib/hop-dimensions.js` 校验，7 种语言文案齐全。
+
+### 验证
+
+- `node --test test/free-ui-chain.test.mjs`：29/29 pass，EXIT=0
+- `node scripts/run-tests.mjs --unit`：tests 611 / pass 550 / fail 0 / skipped 61，EXIT=0
+- `npm test`（全量）：792→795 用例全绿，EXIT=0
+
 ## 3.1.0
 
 功能版本（3.0.1 → 3.1.0，2026-12-07）：新增 shadow 决策日志，让「打分是否选对」第一次有决策级证据；并补齐决策级离线指标。**路由行为不变**（只多写一份诊断日志；默认权重、聚合系数、半衰期均未改动）。
@@ -12,7 +26,6 @@
 - **决策级离线指标（`lib/accuracy-panel.js`、`lib/accuracy-metrics.js`）**：`buildDecisionPanel` 按 `(t, t+labelMs]` 把决策日志与账本标签对齐；`decideDecision` / `decisionLogQuality` / `decisionPredictionQuality` 输出 top-1 命中（含随机基线）、失败率、平均 regret、Brier、校准分桶与逐维秩相关。
 - `scripts/replay-accuracy.mjs` 第 5 节：读取决策日志并输出上述指标；日志为空时明确说明「尚无决策」，不伪造证据。
 - `test/decision-log.test.mjs`（12 条）：写入/解析/轮转、越界目录不抛错、标签窗口不取未来行、决策指标数学；已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
-- **设置页可调 12 维 hop 权重**：Ranking 卡片新增 hop 打分层的维度滑杆（未设置时跟随策略预设，可一键恢复），写入 `ranking.hopWeights`；client 的静态镜像由 `test/free-ui-chain.test.mjs` 对照 `lib/hop-dimensions.js` 校验，7 种语言文案齐全。
 - **成功率先验可参数化并完成 A/B**：`buildAccuracyPanel` 可选透传 `priorSuccess` / `priorWeight`（生产调用方不传，默认不变），回放脚本新增 4 个先验变体。实测 `prior=.5/.7`、`w=2/8` 的 eval 决策指标与默认完全一致，Brier 只从 0.1851 变到 0.1792–0.1852，**不改默认先验**。
 
 ### 修复
