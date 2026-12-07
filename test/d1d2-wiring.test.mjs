@@ -34,18 +34,6 @@ import {
 // is set globally in this shell even for plain Node, so it cannot distinguish.
 const hasDshRuntime = !!process.versions.electron
 const electronOnly = hasDshRuntime ? {} : { skip: 'needs Electron runtime (DSH app.asar) to import index.js' }
-const flush = () => new Promise(resolve => setImmediate(resolve))
-
-/**
- * The ledger is now loaded with a STREAMING async read, so an activation can
- * finish before the evidence injection. Settle the event loop for a bounded
- * number of ticks (tiny temp ledgers finish in one or two) instead of relying
- * on an exact flush count.
- */
-async function settle(ticks = 50) {
-  for (let i = 0; i < ticks; i++) await flush()
-}
-
 /** Minimal cordis-shaped ctx; captures every adapter.reconfigure() argument. */
 function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   const handlers = new Map()
@@ -88,7 +76,44 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
       error() {},
     },
   }
-  return { ctx, reconfigureCalls, emit, warnings, infos, adapter: () => adapterRef }
+
+  /**
+   * Resolve once this activation's ASYNC ledger read has finished.
+   *
+   * v2.28.0 moved the cold-start read to `await loadLedgerWindow()` (async fs +
+   * incremental snapshot), so counting macrotask ticks is a race against the OS:
+   * measured under this runtime, two `setImmediate` ticks reach the assertion
+   * ~2ms after apply() while the read needs ~5ms (why the old fixed 50-tick
+   * flush was flaky, not reliable). The flush-then-assert read the PRE-injection
+   * state and saw `reconfigureCalls.length === 0` — the "no evidence -> skip
+   * reconfigure" early return had not even been reached yet.
+   *
+   * Wait on the real completion signal instead of a duration: apply() logs
+   * `ledger read …` immediately after that await resolves, and the injection +
+   * reconfigure run synchronously in the same continuation. The second loop then
+   * drains the concurrent chain-discovery path (microtask-only) until the
+   * reconfigure log stops growing. Both loops are bounded, so a regression fails
+   * loudly instead of hanging.
+   */
+  async function settle({ timeoutMs = 10_000 } = {}) {
+    const deadline = Date.now() + timeoutMs
+    while (!infos.some(line => line.includes('ledger read '))) {
+      if (Date.now() > deadline) {
+        throw new Error(`ledger read did not settle within ${timeoutMs}ms; last log lines: ${JSON.stringify(infos.slice(-3))}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    let previous = -1
+    let stable = 0
+    while (stable < 3 && Date.now() <= deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      const seen = reconfigureCalls.length
+      stable = seen === previous ? stable + 1 : 0
+      previous = seen
+    }
+  }
+
+  return { ctx, reconfigureCalls, emit, warnings, infos, settle, adapter: () => adapterRef }
 }
 
 /**
@@ -125,7 +150,7 @@ test('cold-start ledger reliability is injected and demotes the scored account',
     const { apply } = await import('../index.js')
     // Explicit chains keep discovery out of the reconfigure log; only the
     // ledger injection can call reconfigure here.
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
@@ -170,7 +195,7 @@ test('volatile ranking edit preserves the injected reliabilityEvidence', electro
       costDir: dir,
       ranking: { get: () => rankingHolder.value },
     }
-    const { ctx, reconfigureCalls, emit } = makeHarness({
+    const { ctx, reconfigureCalls, emit, settle } = makeHarness({
       listProviders: () => ['p-alpha', 'p-beta'],
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
@@ -200,7 +225,7 @@ test('explicit user tokenMix coexists with the injected reliabilityEvidence', el
     writeFileSync(join(dir, 'cost.jsonl'),
       reliabilityRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
@@ -227,7 +252,7 @@ test('default cold start: last reconfigure keeps smart chain + reliabilityEviden
     writeFileSync(join(dir, 'cost.jsonl'),
       reliabilityRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness({
+    const { ctx, reconfigureCalls, settle } = makeHarness({
       listProviders: () => ['p-alpha', 'p-beta'],
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
@@ -267,7 +292,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { get: () => rankingHolder.value },
     })
-    await settle()
+    await noUser.settle()
     const injected = noUser.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(injected?.speedSlaEvidence, expected,
       'cold-start calibration must reach ranking.speedSlaEvidence')
@@ -290,7 +315,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { strategy: 'balanced', speedSla: { fastMs: 5000, normalMs: 7000, extremeMs: 10000 } },
     })
-    await settle()
+    await validUser.settle()
     const userRanking = validUser.reconfigureCalls.at(-1)?.ranking
     assert.equal(userRanking?.speedSlaEvidence, undefined,
       'a valid explicit SLA suppresses the evidence injection')
@@ -307,7 +332,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { strategy: 'balanced', speedSla: { fastMs: 3000 } },
     })
-    await settle()
+    await invalidUser.settle()
     const fallbackRanking = invalidUser.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(fallbackRanking?.speedSlaEvidence, expected,
       'an invalid explicit SLA must not suppress the ledger calibration')
@@ -327,7 +352,7 @@ test('speed SLA wiring: evidence injection, user precedence, invalid-config warn
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { strategy: 'balanced', speedSla: {} },
     })
-    await settle()
+    await emptyUser.settle()
     const emptyRanking = emptyUser.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(emptyRanking?.speedSlaEvidence, expected,
       'an empty user SLA must not suppress the ledger calibration')
@@ -366,7 +391,7 @@ test('evidence window: configurable days gate reliability/speed, and window=0 st
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { evidenceWindowDays: 1 },
     })
-    await settle()
+    await one.settle()
     const tight = one.reconfigureCalls.at(-1)?.ranking
     assert.equal(tight.reliabilityEvidence['acc-old'], undefined,
       'a 1-day window must exclude rows from 2 days ago')
@@ -385,7 +410,7 @@ test('evidence window: configurable days gate reliability/speed, and window=0 st
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await settle()
+    await dflt.settle()
     const wide = dflt.reconfigureCalls.at(-1)?.ranking
     assert.deepEqual(wide.reliabilityEvidence['acc-old'], { failRate: 0, slowRate: 0, samples: 20 },
       'the default 3-day window includes the older batch')
@@ -410,7 +435,7 @@ test('D3 cache-share evidence is injected per account from the ledger', electron
     }))
     writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls, infos } = makeHarness()
+    const { ctx, reconfigureCalls, infos, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
@@ -464,7 +489,14 @@ test('default costDir resolves to the default ledger dir and injects evidence', 
       }
       const { apply } = await import(${JSON.stringify(indexPath)})
       apply(ctx, { health: false, chains: { smart: [{ provider: 'mine', model: 'private' }] } })
-      await new Promise(resolve => setTimeout(resolve, 600))
+      // Wait for the real completion signal (bounded) instead of a fixed 600ms
+      // sleep: the ledger read is async, and the injection ends with either the
+      // "injected ledger-derived" line or the "produced no ranking evidence"
+      // diagnostic.
+      const done = () => logs.some(entry => entry.includes('injected ledger-derived')
+        || entry.includes('produced no ranking evidence'))
+      const deadline = Date.now() + 30_000
+      while (!done() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
       console.log(JSON.stringify(logs))
     `
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
@@ -478,8 +510,17 @@ test('default costDir resolves to the default ledger dir and injects evidence', 
       .find(text => text.startsWith('['))
     assert.ok(line, `child did not print logs: ${result.stdout}`)
     const logs = JSON.parse(line)
-    assert.ok(logs.some(entry => entry.includes('ledger read rows=%d bytes=%d truncated=%s 20')),
-      `default dir ledger must be read (rows=20): ${JSON.stringify(logs)}`)
+    // v2.28.0 replaced the old `ledger read rows=%d bytes=%d truncated=%s` line
+    // with the incremental-loader diagnostics (mode/reason/files/windowRows/
+    // totalRows/bytes/window). Assert the CURRENT contract: the stale shape is
+    // what kept this case red, not a missing ledger read — the child's own log
+    // shows rebuild/no-snapshot over one file with 20 rows.
+    const read = logs.find(entry => entry.includes('ledger read mode='))
+    assert.ok(read, `default dir ledger must be read: ${JSON.stringify(logs)}`)
+    assert.match(read, /mode=%s reason=%s files=%d windowRows=%d totalRows=%d bytes=%d window=%dd/,
+      'the read log must carry the incremental-loader diagnostics')
+    assert.match(read, /rebuild no-snapshot 1 20 20 \d+ 3$/,
+      `one legacy file, 20 window rows / 20 total rows from the default dir: ${read}`)
     const injected = logs.find(entry => entry.includes('injected ledger-derived'))
     assert.ok(injected, `evidence must be injected on the default path: ${JSON.stringify(logs)}`)
     assert.match(injected, /reliability evidence/)
@@ -504,7 +545,7 @@ test('v2.24 account dimensions are injected read-only from a temp ledger', elect
   try {
     writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
@@ -540,7 +581,7 @@ test('v2.24 no ledger -> accountDimensions is an empty public object', electronO
   const dir = mkdtempSync(join(tmpdir(), 'account-dim-empty-'))
   try {
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls, adapter, warnings } = makeHarness()
+    const { ctx, reconfigureCalls, adapter, warnings, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,

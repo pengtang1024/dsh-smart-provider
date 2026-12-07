@@ -24,8 +24,6 @@ import { observedSpeed, scoreAccounts, rankAccountsForHop } from '../lib/ranking
 
 const hasDshRuntime = !!process.versions.electron
 const electronOnly = hasDshRuntime ? {} : { skip: 'needs Electron runtime (DSH app.asar) to import index.js' }
-const flush = () => new Promise(resolve => setImmediate(resolve))
-
 function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   const handlers = new Map()
   const on = (event, fn) => {
@@ -37,6 +35,7 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     for (const fn of [...(handlers.get(event) ?? [])]) fn(payload)
   }
   const reconfigureCalls = []
+  const infos = []
   const runtime = {
     registerAdapter(_names, adapter) {
       const original = adapter.reconfigure.bind(adapter)
@@ -57,9 +56,49 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
     effect(fn) { fn(); return () => {} },
     get() { return undefined },
     reflect: { provide() {} },
-    logger: { info() {}, warn() {}, error() {} },
+    logger: {
+      info: (...args) => infos.push(args.map(String).join(' ')),
+      warn: (...args) => infos.push(args.map(String).join(' ')),
+      error() {},
+    },
   }
-  return { ctx, reconfigureCalls, emit }
+
+  /**
+   * Resolve once this activation's ASYNC ledger read has finished.
+   *
+   * v2.28.0 moved the cold-start read to `await loadLedgerWindow()` (async fs +
+   * incremental snapshot), so counting macrotask ticks is a race against the OS:
+   * measured under this runtime, two `setImmediate` ticks reach the assertion
+   * ~2ms after apply() while the read needs ~5ms. The old flush-then-assert read
+   * the PRE-injection state and saw `reconfigureCalls.length === 0` — the "no
+   * evidence -> skip reconfigure" early return had not even been reached yet.
+   *
+   * Wait on the real completion signal instead of a duration: apply() logs
+   * `ledger read …` immediately after that await resolves, and the injection +
+   * reconfigure run synchronously in the same continuation. The second loop then
+   * drains the concurrent chain-discovery path (microtask-only) until the
+   * reconfigure log stops growing. Both loops are bounded, so a regression fails
+   * loudly instead of hanging.
+   */
+  async function settle({ timeoutMs = 10_000 } = {}) {
+    const deadline = Date.now() + timeoutMs
+    while (!infos.some(line => line.includes('ledger read '))) {
+      if (Date.now() > deadline) {
+        throw new Error(`ledger read did not settle within ${timeoutMs}ms; last log lines: ${JSON.stringify(infos.slice(-3))}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    let previous = -1
+    let stable = 0
+    while (stable < 3 && Date.now() <= deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      const seen = reconfigureCalls.length
+      stable = seen === previous ? stable + 1 : 0
+      previous = seen
+    }
+  }
+
+  return { ctx, reconfigureCalls, emit, infos, settle }
 }
 
 /** 20 successes for acc-a (ttft=200, tps=50) + failed rows with absurd values. */
@@ -90,13 +129,13 @@ test('cold-start ledger speed evidence is injected and drives the speed factor',
   try {
     writeFileSync(join(dir, 'cost.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await flush(); await flush()
+    await settle()
 
     assert.equal(reconfigureCalls.length, 1, 'ledger injection reconfigures exactly once')
     const { ranking } = reconfigureCalls[0]
@@ -135,12 +174,12 @@ test('volatile ranking edit preserves the injected speedEvidence', electronOnly,
       costDir: dir,
       ranking: { get: () => rankingHolder.value },
     }
-    const { ctx, reconfigureCalls, emit } = makeHarness({
+    const { ctx, reconfigureCalls, emit, settle } = makeHarness({
       listProviders: () => ['p-alpha', 'p-beta'],
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
     apply(ctx, config)
-    await flush(); await flush(); await flush()
+    await settle()
 
     const before = reconfigureCalls.at(-1)
     assert.deepEqual(before.ranking?.speedEvidence?.['acc-a'], { ...EXPECTED },
@@ -164,14 +203,14 @@ test('explicit user speed config blocks only the ledger speed injection', electr
     writeFileSync(join(dir, 'cost.jsonl'),
       speedRows().map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { speed: { 'acc-a': { ttftMs: 9000, samples: 3 } } },
     })
-    await flush(); await flush()
+    await settle()
 
     assert.equal(reconfigureCalls.length, 1,
       'an explicit speed config blocks only speed injection, not other signals')

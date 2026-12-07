@@ -326,13 +326,13 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv` —— 已
 
 ### L1 —— 免费/付费的证据等级
 
-不靠模型名猜。**用户口径「名字带 free 或者倍率为 0 的可以默认认为免费」已实现为弱信号 / 用户声明默认值（free-signal-v2，未实测）**：名字含 `free`、`priceMultiplier=0`（或 `costModel=free` / `priceTier=free`）即「默认免费（未实测）」：只用于候选收录 / 筛选 / 排序代理与显示「可能免费（未实测）」，等级为 `weak` / `declared`，**不写 L1 billingTier=FREE**；可被真实付费证据（probe `metered`、账本正成本、付费 billingSource、真实正价）推翻。
+不靠模型名猜。**「真免费」自 v2.28.2 起只认三类证据（规则版本仍是 `free-signal-v2`，只收紧口径、未换版本号）**：① provider / model / name / group 名称含 `free`（大小写不敏感，等级 `weak`，未实测）；② 倍率或价格为 0 —— `priceMultiplier`/`multiplier === 0`、`costModel=free`（等级 `declared`，用户声明）或真实价格表零价行（等级 `measured`）；③ 探测 `probeVerdict === 'free'`（等级 `measured`）。名字与倍率两类可用于候选收录 / 筛选 / 排序代理，并显示「可能免费（未实测）」/「默认免费（未实测）」，**不写 L1 billingTier=FREE**；可被真实付费证据（probe `metered`、账本正成本、付费 billingSource、真实正价）推翻。**用户声明 `priceTier=free` 不再算免费信号**；账本/上游 `billingSource` 含 free/trial/bonus/allowance 的 billing 推断同样不再算。
 
-`probeVerdict=unknown` 不阻断弱信号；估算零价（`estimated:true`）不是证据；只有有限数值 `0` 算倍率零。真凭实据的强度：上游 `billingSource`/`cost>0`（高，0.95）> 自己的付费样本（高）> 账本里 20 条以上 cost=0 样本（中，0.7）。账本 provenance 确认的真实零成本样本（20+）现在也是 measured 证据；占位零仍不算。只有价格标记、没有任何真实样本时结论是 `UNKNOWN`，不是 `free`。
+`probeVerdict=unknown` 不阻断弱信号；估算零价（`estimated:true`）不是证据；只有有限数值 `0` 算倍率零。付费证据仍然最高优先，但只走否决方向：`verdict==='metered'`、真实正价行、正成本账本 / 付费 `billingSource`（高，0.95）> 自己的付费样本（高）。账本里 20 条以上 `cost=0` 样本（`confirmedFree`）**从 v2.28.2 起只作否决方向，不授予免费**；占位零从不作证。只有价格标记、没有任何真实样本时结论是 `UNKNOWN`，不是 `free`。L1 侧同步收紧：`lib/availability.js` 里裸 `cost <= 0` 不再累加 `freeSamples`，`billingTier=FREE` 只由 `confirmedFree` / 真实免费来源推出——「价格未知的占位 0」不再把模型标成免费档。
 
 **重命名会强制清零计费证据**：旧价格不能顺延给新 id，必须重新确认，否则“省钱”就是假的。设置页账号行的「价格倍率」可直接修改（留空 / 非法值按 1，`0` = 声明免费）；当前部分路由 probe 多为 `unknown` 的根因已定论：探测经 `runtime.stream` 直连宿主未注册的 provider id，宿主未发上游即返回合成 error finish（`reason.failure.code=UNKNOWN`），故 verdict 恒为 unknown；即便透传 usage 也无 cost/billingSource，插件侧不在 verdictOf 放宽规则，不据此宣称任何模型一定免费。
 
-免费标签分实测 / 声明 / 未实测三档；实测档按来源显示「已确认免费·价格表 / ·探测 / ·账单」后缀，且按 `(provider, modelId)` 元组取证据（同名模型不跨 provider 串标）；账号倍率 0 属声明级，可被实测付费证据推翻。
+免费标签分实测 / 声明 / 未实测三档；实测档按来源显示「已确认免费·价格表 / ·探测」后缀（v2.28.2 起 Host 不再产出 `billing` / `ledger` 两个来源标签，`client.js` 保留这两个键名只为新 client + 旧 Host 混版兼容），且按 `(provider, modelId)` 元组取证据（同名模型不跨 provider 串标）；账号倍率 0 属声明级，可被实测付费证据推翻。
 
 ### L2 —— 半开恢复，而不是时间到点自动复活
 
@@ -784,7 +784,7 @@ ELECTRON_RUN_AS_NODE=1 "$NODE" "$ASAR/lib/desktop-cli.js" --profile headless \
 - **对话页 pill 默认不显示（2.4.0；2.4.1 起设置页首屏可开关）**：`costPillEnabled` 默认 `false`，定时监控默认关；只有显式开启并配置 `costPillRefreshMs` 才轮询。它显示的是按统计起点过滤的**估算**累计成本（公开标价口径，不是 provider 真实账单），金额两位小数；默认挂载点是 `conversation.input.right`，其它挂载点依赖宿主提供的对话页插槽，插槽不可用时不要假设 pill 一定出现。
 - **自动探测复选框与执行口径（2.4.1）**：未配置 `probeEnabled` 时显示勾选且确实执行自动探测，只有显式保存 `false` 才关闭；不再出现「界面显示关、后台却探测」的分叉。
 - **「从现在重新统计」不是清账（2.4.0）**：`clearStats()` 只写 `stats-state.json` 的统计起点，`cost.jsonl` 与既有健康证据都不动；历史花费仍在磁盘上，只是不再计入显示金额。不要把它当作隐私清除或账单删除功能。
-- **免费标签的「已确认免费」现在带来源后缀（2.4.0）**：价格表声明显示 `已确认免费·价格表`，探测显示 `已确认免费·探测`，账本显示 `已确认免费·账单`；弱信号仍是「可能免费（未实测）」。免费标签按 `(provider, modelId)` 元组取证据，不再让同名模型跨 provider 串标；probe 多为 `unknown` 的根因已定论：探测经 `runtime.stream` 直连宿主未注册的 provider id，宿主未发上游即返回合成 error finish（`reason.failure.code=UNKNOWN`），故 verdict 恒为 unknown；即便透传 usage，其 TokenUsage 无 cost/billingSource，最多只能得到诚实的 unknown（evidence: `cost=0 without billing-source confirmation`），插件侧不在 verdictOf 放宽规则。
+- **免费标签的「已确认免费」自 2.4.0 起带来源后缀**：价格表声明显示 `已确认免费·价格表`，探测显示 `已确认免费·探测`；v2.28.2 收紧后 Host 不再产出账本 / 账单来源的实测免费标签（`billing` / `ledger` 键在 `client.js` 只为新旧混版兼容保留），账本只保留否决方向。弱信号仍是「可能免费（未实测）」。免费标签按 `(provider, modelId)` 元组取证据，不再让同名模型跨 provider 串标；probe 多为 `unknown` 的根因已定论：探测经 `runtime.stream` 直连宿主未注册的 provider id，宿主未发上游即返回合成 error finish（`reason.failure.code=UNKNOWN`），故 verdict 恒为 unknown；即便透传 usage，其 TokenUsage 无 cost/billingSource，最多只能得到诚实的 unknown（evidence: `cost=0 without billing-source confirmation`），插件侧不在 verdictOf 放宽规则。
 - **`yaml` 依赖的探测链（无写死家目录）**：`registry/registry-lib.mjs` 只在 DSH profile 里找 `yaml`，按 `DSH_HOME` → `HOME` → `os.homedir()` 的优先级组候选锚点（三者都指向**当前用户**，重复项去重后逐个尝试）。全部失败时抛错并列出试过的每个锚点，提示用 `DSH_HOME` 指安装根；**不再**回退到任何写死的他人家目录。该文件没有独立测试文件，因此这条改动靠全量门禁的语法检查 + 本机三种环境（普通 `HOME`、`env -u HOME -u DSH_HOME`、显式 `DSH_HOME`）的加载冒烟来守。
 - **仓库目录移动后插件不加载（link 指向旧路径）**：profile 里用 `link:` 装本包时记录的是安装当时的绝对路径，仓库被移动 / 改名 / 重新克隆后这条 link 仍指向旧目录 —— 表现为设置页分区消失、插件状态不是 ACTIVE、日志里找不到 `plugin:dsh-smart-provider` 而是加载失败。修法：在 profile 上重新 link 到新路径（`dsh plugin --profile <p> add link:<新路径>`，或编辑 profile 清单里那条 link 指向），然后**重启 App**（或触发一次 profile 重组合）让宿主重新解析。注意 HMR 也救不了这种情况：监听的是旧路径。
 - **桌面壳的 locale preference 当前读不到（宿主限制，待验证）**：DSH 桌面壳目前把 locale preference 读数恒定为 `null`，插件无法从该字段判断用户指定语言，因此界面语言跟随系统 / 浏览器设置（由 Host 的 locale 链决定），而不是用户在壳里选的语言。这是当前宿主的实际表现，插件不做 hack 去猜测或强行覆盖；宿主未来是否提供可读取、可指定的语言设置**尚待验证**，届时再按官方通道接入。

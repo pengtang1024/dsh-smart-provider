@@ -25,8 +25,6 @@ import { priceForExact } from '../lib/pricing.js'
 import { observedTokenMix, scoreAccounts } from '../lib/ranking.js'
 import { noteFailure } from '../lib/account-health.js'
 
-const flush = () => new Promise(resolve => setImmediate(resolve))
-
 /** Minimal cordis-shaped ctx; captures every adapter.reconfigure() argument. */
 function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   const handlers = new Map()
@@ -41,6 +39,7 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
   const reconfigureCalls = []
   const adapters = []
   const commands = new Map()
+  const infos = []
   const runtime = {
     registerAdapter(_names, adapter) {
       adapters.push(adapter)
@@ -72,9 +71,49 @@ function makeHarness({ listProviders = () => [], listModels = () => [] } = {}) {
       return undefined
     },
     reflect: { provide() {} },
-    logger: { info() {}, warn() {}, error() {} },
+    logger: {
+      info: (...args) => infos.push(args.map(String).join(' ')),
+      warn: (...args) => infos.push(args.map(String).join(' ')),
+      error() {},
+    },
   }
-  return { ctx, reconfigureCalls, emit, adapters, commands }
+
+  /**
+   * Resolve once this activation's ASYNC ledger read has finished.
+   *
+   * v2.28.0 moved the cold-start read to `await loadLedgerWindow()` (async fs +
+   * incremental snapshot), so counting macrotask ticks is a race against the OS:
+   * measured under this runtime, two `setImmediate` ticks reach the assertion
+   * ~2ms after apply() while the read needs ~5ms. The old flush-then-assert read
+   * the PRE-injection state and saw `reconfigureCalls.length === 0` — the "no
+   * evidence -> skip reconfigure" early return had not even been reached yet.
+   *
+   * Wait on the real completion signal instead of a duration: apply() logs
+   * `ledger read …` immediately after that await resolves, and the injection +
+   * reconfigure run synchronously in the same continuation. The second loop then
+   * drains the concurrent chain-discovery path (microtask-only) until the
+   * reconfigure log stops growing. Both loops are bounded, so a regression fails
+   * loudly instead of hanging.
+   */
+  async function settle({ timeoutMs = 10_000 } = {}) {
+    const deadline = Date.now() + timeoutMs
+    while (!infos.some(line => line.includes('ledger read '))) {
+      if (Date.now() > deadline) {
+        throw new Error(`ledger read did not settle within ${timeoutMs}ms; last log lines: ${JSON.stringify(infos.slice(-3))}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    let previous = -1
+    let stable = 0
+    while (stable < 3 && Date.now() <= deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      const seen = reconfigureCalls.length
+      stable = seen === previous ? stable + 1 : 0
+      previous = seen
+    }
+  }
+
+  return { ctx, reconfigureCalls, emit, adapters, commands, infos, settle }
 }
 
 function ledgerRows(count, input, output) {
@@ -86,12 +125,12 @@ test('auto-chain discovery reconfigure carries exactly one smart chain', async (
   const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
   try {
   const { apply } = await import('../index.js')
-  const { ctx, reconfigureCalls } = makeHarness({
+  const { ctx, reconfigureCalls, settle } = makeHarness({
     listProviders: () => ['p-alpha', 'p-beta'],
     listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
   })
   apply(ctx, { health: false, costDir: dir })
-  await flush(); await flush()
+  await settle()
 
   assert.ok(reconfigureCalls.length >= 1, 'discovery must reach adapter.reconfigure()')
   const { chains } = reconfigureCalls.at(-1)
@@ -108,14 +147,14 @@ test('cost-first smart head needs exact price evidence, not a "free" model name 
   const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
   try {
   const { apply } = await import('../index.js')
-  const { ctx, reconfigureCalls } = makeHarness({
+  const { ctx, reconfigureCalls, settle } = makeHarness({
     listProviders: () => ['workbuddy', 'x-opencode-free'],
     listModels: provider => provider === 'workbuddy'
       ? ['hy4flash-free', 'alpha-model']
       : ['hy4-flash-free'],
   })
   apply(ctx, { health: false, costDir: dir, ranking: { strategy: 'cost-first' } })
-  await flush(); await flush()
+  await settle()
 
   const { chains } = reconfigureCalls.at(-1)
   assert.deepEqual(Object.keys(chains ?? {}), ['smart'])
@@ -138,7 +177,7 @@ test('explicitly configured chains stay authoritative: discovery does not reconf
   const dir = mkdtempSync(join(tmpdir(), 'p1-hermetic-'))
   try {
   const { apply } = await import('../index.js')
-  const { ctx, reconfigureCalls } = makeHarness({
+  const { ctx, reconfigureCalls, settle } = makeHarness({
     listProviders: () => ['p-alpha'],
     listModels: () => ['a-1'],
   })
@@ -147,7 +186,7 @@ test('explicitly configured chains stay authoritative: discovery does not reconf
     costDir: dir,
     chains: { smart: [{ provider: 'mine', model: 'private' }] },
   })
-  await flush(); await flush()
+  await settle()
 
   assert.equal(reconfigureCalls.length, 0,
     'discovery must skip reconfigure entirely when the user configured chains')
@@ -165,13 +204,13 @@ test('cold-start ledger mix is injected as effectiveMix and reaches scoreAccount
     const { apply } = await import('../index.js')
     // Explicit chains keep discovery out of the reconfigure log; only the
     // ledger injection can call reconfigure here.
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await flush(); await flush()
+    await settle()
 
     assert.equal(reconfigureCalls.length, 1, 'ledger injection reconfigures exactly once')
     const { ranking } = reconfigureCalls[0]
@@ -182,8 +221,14 @@ test('cold-start ledger mix is injected as effectiveMix and reaches scoreAccount
     // Prove the injected mix really drives scoreAccounts' cost factor.
     // Account a: cheap input / expensive output. Account b: the reverse.
     // Default mix (input-heavy) favors a; the observed output-heavy mix favors b.
-    const a = { id: 'a', provider: 'p', ranking: { priceOverrides: { input: 0, output: 1 } } }
-    const b = { id: 'b', provider: 'p', ranking: { priceOverrides: { input: 1, output: 0 } } }
+    // The overrides must cover EVERY field the compared mixes weight: an
+    // unknown weighted field makes estimateTypicalCost report rankable=false and
+    // the cost factor stays neutral (0.5) for both accounts — with input/output
+    // only, the default mix's cacheRead/cacheWrite weights would neutralize the
+    // baseline and the "default favors a" comparison would be a tie, not a bias.
+    const prices = overrides => ({ ranking: { priceOverrides: { cacheRead: 0, cacheWrite: 0, ...overrides } } })
+    const a = { id: 'a', provider: 'p', ...prices({ input: 0, output: 1 }) }
+    const b = { id: 'b', provider: 'p', ...prices({ input: 1, output: 0 }) }
     const costOnly = { strategy: 'custom', weights: { cost: 1, speed: 0, tier: 0, load: 0 } }
     // scoreAccounts returns entries in input order (it maps, not sorts), so
     // compare per-account scores rather than array position.
@@ -205,14 +250,14 @@ test('explicit tokenMix blocks the cold-start ledger injection', async () => {
     writeFileSync(join(dir, 'cost.jsonl'),
       ledgerRows(24, 10, 100).map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness()
+    const { ctx, reconfigureCalls, settle } = makeHarness()
     apply(ctx, {
       health: false,
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
       ranking: { tokenMix: { input: 10, output: 1, cacheRead: 5 } },
     })
-    await flush(); await flush()
+    await settle()
 
     assert.equal(reconfigureCalls.length, 0,
       'an explicitly configured tokenMix must win over ledger evidence')
@@ -231,12 +276,12 @@ test('default startup: last reconfigure carries BOTH the smart chain and effecti
     writeFileSync(join(dir, 'cost.jsonl'),
       ledgerRows(24, 10, 100).map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
     const { apply } = await import('../index.js')
-    const { ctx, reconfigureCalls } = makeHarness({
+    const { ctx, reconfigureCalls, settle } = makeHarness({
       listProviders: () => ['p-alpha', 'p-beta'],
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
     apply(ctx, { health: false, costDir: dir }) // NO chains, NO ranking overrides
-    await flush(); await flush(); await flush()
+    await settle()
 
     assert.ok(reconfigureCalls.length >= 1, 'at least one reconfigure must happen')
     const last = reconfigureCalls.at(-1) // final live adapter state
@@ -268,12 +313,12 @@ test('volatile update preserves smart chain + effectiveMix (no explicit config)'
       costDir: dir,
       ranking: { get: () => rankingHolder.value },
     }
-    const { ctx, reconfigureCalls, emit } = makeHarness({
+    const { ctx, reconfigureCalls, emit, settle } = makeHarness({
       listProviders: () => ['p-alpha', 'p-beta'],
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
     apply(ctx, config)
-    await flush(); await flush(); await flush()
+    await settle()
 
     // Sanity: before the edit, both P1 pieces are present.
     const before = reconfigureCalls.at(-1)
@@ -314,12 +359,12 @@ test('volatile update: explicit user chains / tokenMix stay authoritative', asyn
     chains: { get: () => chainsHolder.value },
     ranking: { get: () => rankingHolder.value },
   }
-  const { ctx, reconfigureCalls, emit } = makeHarness({
+  const { ctx, reconfigureCalls, emit, settle } = makeHarness({
     listProviders: () => ['p-alpha'],
     listModels: () => ['a-1'],
   })
   apply(ctx, config)
-  await flush(); await flush()
+  await settle()
 
   chainsHolder.value = { smart: [{ provider: 'new-mine', model: 'new-private' }] }
   rankingHolder.value = { tokenMix: { input: 9, output: 2 } }
@@ -355,12 +400,12 @@ test('volatile accounts edit survives a later chain discovery (single late state
       costDir: dir,
       accounts: { get: () => accountsHolder.value },
     }
-    const { ctx, reconfigureCalls, emit } = makeHarness({
+    const { ctx, reconfigureCalls, emit, settle } = makeHarness({
       listProviders: () => ['p-alpha', 'p-beta'],
       listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
     })
     apply(ctx, config)
-    await flush(); await flush(); await flush()
+    await settle()
 
     // Sanity: startup state holds the startup accounts + all P1 pieces.
     const before = reconfigureCalls.at(-1)
@@ -376,7 +421,7 @@ test('volatile accounts edit survives a later chain discovery (single late state
 
     // 2) a later registry refresh re-runs chain discovery (async).
     emit('llm/models-updated')
-    await flush(); await flush()
+    await settle()
 
     const last = reconfigureCalls.at(-1)
     assert.deepEqual(last.accounts, userAccounts,
@@ -398,13 +443,13 @@ test('smart-health reads the authoritative health layer when singleCooldown is o
   const dir = mkdtempSync(join(tmpdir(), 'p1-health-'))
   try {
     const { apply } = await import('../index.js')
-    const { ctx, adapters, commands } = makeHarness()
+    const { ctx, adapters, commands, settle } = makeHarness()
     apply(ctx, {
       health: { healthSingleCooldown: true },
       costDir: dir,
       chains: { smart: [{ provider: 'mine', model: 'private' }] },
     })
-    await flush()
+    await settle()
 
     const adapter = adapters.at(-1)
     assert.ok(adapter?.accountHealth, 'the health layer must be constructed')

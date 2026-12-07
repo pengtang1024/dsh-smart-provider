@@ -2,6 +2,26 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.28.3
+
+文档与测试同步版本（2.28.2 → 2.28.3，2026-12-07）：把文档里的免费判定口径对齐到 v2.28.2 的真实实现，并修掉冷启动 ledger 证据注入连线族的 8 条既有测试失败。**无产品代码变更**，运行时行为与 2.28.2 完全一致。
+
+### 文档
+
+- **免费判定口径同步（`README.md`、`docs/DETAIL.md`、`docs/DETAIL.en.md`、`docs/免费模型探测分组可行性调研报告.md`）**：真免费只认三类可验证证据——名称含 `free`、倍率/价格为 0、探测 `verdict=free`。`priceTier=free` 声明、账本/上游 `billingSource` 推断、20+ 零成本样本推断均已不再算免费。免费标签的实测来源只剩「价格表 / 探测」两种后缀。
+- **免费样本累加口径（`lib/availability.js`）**：补充说明已不再用裸 `cost <= 0` 累加免费样本，只接受来源确认过的真实零成本。
+
+### 修复
+
+- **冷启动 ledger 证据注入连线族（`test/d1d2-wiring.test.mjs`、`test/efficiency-wiring.test.mjs`、`test/p1-wiring.test.mjs`）**：修复 8 条既有失败。根因是测试用固定 tick（`setImmediate`/`setTimeout`）等待异步分片读取，而读盘实际约需 5ms、断言点只推进约 2ms，因此必然读到「尚无证据 → skip reconfigure」。改为轮询真实完成信号（`ledger read` 日志）加计数稳定判定，设 10s 硬上限，超时抛错而不是静默放过。
+- **两条断言旧行为的用例对齐当前契约**：`default costDir…` 的日志格式断言、`cold-start ledger mix…` 的基线 fixture（补 `cacheRead`/`cacheWrite` 单价）。
+
+### 验证
+
+- 全量 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/run-tests.mjs`：tests 762 / pass 762 / fail 0 / skipped 0，EXIT=0（修复前 754 pass / 8 fail）；连跑 6 次稳定
+- `npm run test:unit`：tests 580 / pass 519 / fail 0 / skipped 61，EXIT=0
+- `node --check test/d1d2-wiring.test.mjs`、`node --check test/efficiency-wiring.test.mjs`、`node --check test/p1-wiring.test.mjs` 逐个执行：EXIT=0
+
 ## 2.28.2
 
 修复版本（2.28.1 → 2.28.2，2026-12-07）：修复准入判据与免费判定。2.28.1 用 `allowPaidFallback` 开关把主链回退限制在「免费路由」上，判据本身是成本推断，既会放过未配置的发现路由，又会因推断失真把已配置的备份 hop 一起挡掉；本版把准入判据换成「用户是否配置过」，并把免费判定收紧为只有三类可验证证据。
