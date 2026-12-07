@@ -1,12 +1,14 @@
 # dsh-smart-provider
 
-[![npm](https://img.shields.io/npm/v/dsh-smart-provider?logo=npm&color=cb3837)](https://www.npmjs.com/package/dsh-smart-provider)
+[![npm](https://img.shields.io/npm/v/%40pengtang1024%2Fdsh-smart-provider?logo=npm&color=cb3837)](https://www.npmjs.com/package/@pengtang1024/dsh-smart-provider)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![powered by dsh](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
 > DSH 元提供商：在你**已配置的供应商路由**之间按序故障转移，并提供离线成本统计。它是**通用智能路由**，不是某个账号的「省钱脚本」。
 
 虚拟目录只暴露一个智能模型 `smart`。旧别名 `balanced` / `cost` / `speed` 是路线偏向而非独立目录条目——偏向入口为 `ranking.strategy`：`cost-first` 用真实价格证据把免费 hop 置前，`speed-first` 按已测 TTFT 升序、未测量排后，其余保持中性池顺序。
+
+安装（npm 包，需 DSH 插件管理命令）：
 
 ```bash
 dsh plugin --profile <profile> add @pengtang1024/dsh-smart-provider
@@ -97,7 +99,11 @@ dsh-smart-provider/
 
 ## 安装与运行时契约
 
-DSH 的安装单位是「组合包」：profile 的 `dependencies` 里要有这个包，`dsh.profile.bundles` 里要选中它，它的 `cordis.patch.yml` 才会进入 patch 链。官方 `installBundle` 三件事一起做：
+DSH 的安装单位是「组合包」：profile 的 `dependencies` 里要有这个包，`dsh.profile.bundles` 里要选中它，它的 `cordis.patch.yml` 才会进入 patch 链。
+
+**包名**：npm 包名已改为 `@pengtang1024/dsh-smart-provider`（npmjs.com 与 GitHub Packages 均已发布 2.28.3）。社区市场索引目前仍指向过渡期的旧名 `dsh-smart-provider`（[同步 PR #19449](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/19449) 待合并后自动切换）。旧包保留不删（仍是 2.28.3，为改名前构建的产物）；新安装优先用 scoped 名。
+
+官方 `installBundle` 三件事一起做：
 
 - 图形界面：插件 → 添加插件 → 选择本目录；
 - `dsh plugin --profile <profile> add link:<本包绝对目录>`；
