@@ -95,3 +95,27 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv`），因�
 `chains` 只编辑/保存 1 个外层键 `smart`（旧 4 键仍可读）；`chains` / `accounts` / `ranking` / `ranking.routing` / `health` 都是 volatile，改完即时生效。
 
 兜底轮排序：免费/零价优先 → 账本成功历史 → 发现顺序，再按 provider 层内轮转（同 provider 的最佳路由先于其第 2 条），避免预算被单一 provider 吃满；无证据时比较器与旧版一致。三个限制（`fallbackMaxAttempts`、`fallbackBudgetMs`、同类失败签名早停）彼此独立、取最先触发者；早停口径与 `dropRequestLevelFailures` 共用 `failureSignature`（≥4 个不同 provider 覆盖同一签名即结束该轮，`ABORTED` 与已发内容后的失败不计入）。逐键默认值见 [`configuration.md`](configuration.md)。
+
+## 5. 三处关键修复（历史 P0）
+
+这三点当年是 P0 级缺陷，如今已是稳定的实现契约，记录在此供维护者理解「为什么这么写」：
+
+### P0-1 —— 重试叠加
+
+`providerRetryPolicy()` 返回显式零重试策略 `resolveRetryPolicy({mode:'normal', maxRetries:0, retryableCodes:['SERVER']})`；`retryableCodes` 必须非空（normal 策略 schema 要求 `.min(1)`）。`maxRetries: 0` 下外层无法把整条链重放多次，`ABORTED` 永远不会被转换成可重试的 finish。
+
+### P0-2 —— 虚拟模型的可发现性与元数据
+
+`SmartAdapter` 覆写：
+
+- `listModels()` —— 只声明 1 个单段虚拟模型 `smart`，并带真实 `contextWindow`（取链首跳的缓存值，缺失时用保守下限），否则宿主压缩预检会以「no context capacity」拒绝切模型。
+- `imageRequestPricing()` —— 委托给第一跳真实 hop，避免图片请求被字符数启发式错误计价。
+- `resolveModel()` → 委托 `runtime.resolveModelInfo()`，**不是** `runtime.resolveModel()`（后者在 `LlmRuntime` 上不存在，第一跳就抛 TypeError）；首跳解析失败时降级为下限窗口，不让整个 catalog group 失败。
+
+### P0-3 —— 真实跳次的可见性
+
+每次跳次尝试前追加一条可忽略插件记录 `plugin:dsh-smart-provider/hop-selected`，载荷 `{event:'smart/hop-selected', hopIndex, provider, model, accountId, failureCode, at}`。
+
+用插件记录而不是原始事件，是因为会话持久化层拒绝恢复含未知**不可忽略**事件类型的日志；插件记录可忽略、fork/恢复时保留、可用 `pluginRecordOf()` 读取。
+
+**验证口径**：在解压后的会话日志上 `grep 'hop-selected'`；不存在名为 `smart/hop-selected` 的顶层事件。

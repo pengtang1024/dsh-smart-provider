@@ -30,7 +30,7 @@ dsh plugin --profile <profile> add dsh-smart-provider
 
 | 文档 | 内容 |
 |---|---|
-| [路由契约](docs/design/routing-contract.md) | 虚拟模型与思考强度、账号池（池化而非扁平跳链）、两层智能路由（P2）、链路解析与兜底 |
+| [路由契约](docs/design/routing-contract.md) | 虚拟模型与思考强度、账号池（池化而非扁平跳链）、两层智能路由（P2）、链路解析与兜底、三处关键修复（历史 P0） |
 | [健康管理层](docs/design/health-layers.md) | L1 路由健康（P0–P4 故障分类、免费证据等级）、L2 账号半开恢复、L2a 拓扑分类、探测与冷启动水合 |
 | [成本与择优](docs/design/cost-and-ranking.md) | 计量链路、账本字段与分片、`query-cost` 报表、P1 多因子评分与速度 SLA 标定 |
 | [配置参考](docs/design/configuration.md) | 关键配置键默认值与作用边界、自建路由、导入真实价格表 |
@@ -62,7 +62,7 @@ dsh-smart-provider/
 ├── schema.js                 配置 schema（schemastery；routing / health / fallback* 等字段 volatile）
 ├── client.js                 设置页（settings.section 三个 Tab）+ 对话页成本 pill，内联七语字典
 ├── lib/
-│   ├── adapter.js            SmartAdapter：双层故障转移、仅在建连前回退、账号冷却、P0-1/2/3、P2 选路接入
+│   ├── adapter.js            SmartAdapter：双层故障转移、仅在建连前回退、账号冷却、虚拟模型元数据、P2 选路接入
 │   ├── dsh.js                DSH 包加载器（createRequire 锚定真实 manifest，读得进 app.asar）
 │   ├── chains.js             内置默认链（刻意空）、discoverAutoChain、evidence 派生链、链校验、resolveChain
 │   ├── tier-ids.js           虚拟模型 / 六档强度 id、名称键、旧 id 别名、原生 effort 声明
@@ -102,28 +102,6 @@ dsh-smart-provider/
 ├── icon.svg                  源图标（SVG）
 └── assets/icon-180.png       市场条目用位图图标（由 icon.svg 渲染）
 ```
-
-## 三处 P0 修复
-
-### P0-1 —— 重试叠加
-
-`providerRetryPolicy()` 返回显式零重试策略 `resolveRetryPolicy({mode:'normal', maxRetries:0, retryableCodes:['SERVER']})`；`retryableCodes` 必须非空（normal 策略 schema 要求 `.min(1)`）。`maxRetries: 0` 下外层无法把整条链重放多次，`ABORTED` 永远不会被转换成可重试的 finish。
-
-### P0-2 —— 虚拟模型的可发现性与元数据
-
-`SmartAdapter` 覆写：
-
-- `listModels()` —— 只声明 1 个单段虚拟模型 `smart`，并带真实 `contextWindow`（取链首跳的缓存值，缺失时用保守下限），否则宿主压缩预检会以「no context capacity」拒绝切模型。
-- `imageRequestPricing()` —— 委托给第一跳真实 hop，避免图片请求被字符数启发式错误计价。
-- `resolveModel()` → 委托 `runtime.resolveModelInfo()`，**不是** `runtime.resolveModel()`（后者在 `LlmRuntime` 上不存在，第一跳就抛 TypeError）；首跳解析失败时降级为下限窗口，不让整个 catalog group 失败。
-
-### P0-3 —— 真实跳次的可见性
-
-每次跳次尝试前追加一条可忽略插件记录 `plugin:dsh-smart-provider/hop-selected`，载荷 `{event:'smart/hop-selected', hopIndex, provider, model, accountId, failureCode, at}`。
-
-用插件记录而不是原始事件，是因为会话持久化层拒绝恢复含未知**不可忽略**事件类型的日志；插件记录可忽略、fork/恢复时保留、可用 `pluginRecordOf()` 读取。
-
-**验证口径**：在解压后的会话日志上 `grep 'hop-selected'`；不存在名为 `smart/hop-selected` 的顶层事件。
 
 ## 安装与运行时契约
 
