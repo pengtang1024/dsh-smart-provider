@@ -31,15 +31,16 @@
 
 1. **可靠性维度的排序有效，但绝对水平系统性高估**：eval 的 ρ≈0.7，说明「历史更稳的 hop 下一窗也更稳」；但高分段预测 0.97 / 实际 0.62，Brier 只与常数基线持平（0.185 vs 0.194）。24h 半衰期 + 先验 0.9 在状态切换（eval 窗口整体失败率抬升）下跟不上。
 2. **延迟/输出速度维度可信**：ρ 0.4–0.7，MAE 1.9–2.3s（相对账本约 4.4s 的 TTFT 中位数）。
-3. **三个维度呈反预测**：`stability`（ρ_success −0.35）、`trend`（−0.66，n=22）、`freshness`（≈0）。它们权重只有 0.02–0.06，但 `hardFail` 的 worst-of 项占最终分 60%——**低权重不等于低影响**，一个 2% 权重的维度可以作为最差项决定排序。
-4. **聚合公式没有可改的证据**：`linear` 与 `hardFail` 0.3–0.6 在 eval 上的差异 ≤5%，且只有 14–19 个可评桶；`halfLife=6h` 在 train 上大幅领先、eval 上显著变差，是过拟合，不能采用。审计建议的「worst 只看权重覆盖前 50% 的维度」在 eval 均值上有改善（6h：regret 6197→5268ms、失败 26.3%→21.1%、top1 63.2%→68.4%；24h：5400→4517ms、25%→20%、70%→75%；train 均不变），但**同桶配对显示这个优势只来自 1 个桶**（6h：1 胜 0 负 18 平；24h：1 胜 0 负 19 平；符号检验 p=1.0，均值差 930/883ms 全部由该桶贡献），连方向性证据都算不上，**不改默认**。
-5. **成功率先验的 A/B 没有决策级收益**：把 `priorSuccess` 调到 0.5 / 0.7、`priorWeight` 调到 2 / 8，eval 决策指标（top-1、regret、失败率）与默认完全一致，Brier 只从 0.1851 微变到 0.1792–0.1852；不接受任何先验变更。面板已支持透传这两个参数（`priorSuccess` / `priorWeight`）供以后再测，生产默认不变。
-6. **决策级准确性仍未证实**：流量高度集中，每小时有 ≥2 个「下一窗有真实流量」hop 的桶只有 14–19 个（eval 95 桶的 15–20%）。`speed-first` / `tier-first` 的 eval 数字**不可采信**：离线 panel 没有 capability 证据（生产由 `ctx.capability` 注入），`tier-first` 0.42 的 capability 权重落在中性常数上，不是生产行为。
+3. **三个维度呈反预测**：`stability`（ρ_success −0.35）、`trend`（−0.66，n=22）、`freshness`（≈0）。它们权重只有 0.02–0.06，但 `hardFail` 的 worst-of 项占最终分 60%——**低权重不等于低影响**，一个 2% 权重的维度可以作为最差项决定排序。**但把这三维权重置 0 后，19 个配对桶全部打平**（修复回放的空操作 bug 后实测），说明在这个样本上它们并没有改变任何决策：反预测是维度级现象，不是排序结果的主因。
+4. **`latencyRefMs` 维持 1500**：审计建议按账本分位重标定，但把参考调到 2500 / 5000 后 eval 反而更差（regret 6197→6525 / 9134，配对 0 胜 1 / 3 负），方向被证伪。
+5. **聚合公式没有可改的证据**：`linear` 与 `hardFail` 0.3–0.6 在 eval 上的差异 ≤5%，且只有 14–19 个可评桶；`halfLife=6h` 在 train 上大幅领先、eval 上显著变差，是过拟合，不能采用。审计建议的「worst 只看权重覆盖前 50% 的维度」在 eval 均值上有改善（6h：regret 6197→5268ms、失败 26.3%→21.1%、top1 63.2%→68.4%；24h：5400→4517ms、25%→20%、70%→75%；train 均不变），但**同桶配对显示这个优势只来自 1 个桶**（6h：1 胜 0 负 18 平；24h：1 胜 0 负 19 平；符号检验 p=1.0，均值差 930/883ms 全部由该桶贡献），连方向性证据都算不上，**不改默认**。
+6. **成功率先验的 A/B 没有决策级收益**：把 `priorSuccess` 调到 0.5 / 0.7、`priorWeight` 调到 2 / 8，eval 决策指标（top-1、regret、失败率）与默认完全一致，Brier 只从 0.1851 微变到 0.1792–0.1852；不接受任何先验变更。面板已支持透传这两个参数（`priorSuccess` / `priorWeight`）供以后再测，生产默认不变。
+7. **决策级准确性仍未证实**：流量高度集中，每小时有 ≥2 个「下一窗有真实流量」hop 的桶只有 14–19 个（eval 95 桶的 15–20%）。`speed-first` / `tier-first` 的 eval 数字**不可采信**：离线 panel 没有 capability 证据（生产由 `ctx.capability` 注入），`tier-first` 0.42 的 capability 权重落在中性常数上，不是生产行为。
 
 ## 5. 本轮改动
 
 - `hardFail` 的 worst-of 只统计 `weight > 0` 的维度（`lib/hop-scoring.js`、`lib/replay-scoring.mjs`），零权重维度不再通过 60% 的 worst 项决定排序；回归测试 2 条。
-- 新增 `lib/accuracy-panel.js`、`lib/accuracy-metrics.js`、`scripts/replay-accuracy.mjs` 与 `test/accuracy-panel.test.mjs`（10 条）；已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
+- 新增 `lib/accuracy-panel.js`、`lib/accuracy-metrics.js`、`scripts/replay-accuracy.mjs` 与 `test/accuracy-panel.test.mjs`（14 条）；已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
 
 ## 6. 独立审计的确定性缺陷（代码事实，非回放结论）
 

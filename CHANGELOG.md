@@ -14,6 +14,10 @@
 - `test/decision-log.test.mjs`（12 条）：写入/解析/轮转、越界目录不抛错、标签窗口不取未来行、决策指标数学；已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
 - **成功率先验可参数化并完成 A/B**：`buildAccuracyPanel` 可选透传 `priorSuccess` / `priorWeight`（生产调用方不传，默认不变），回放脚本新增 4 个先验变体。实测 `prior=.5/.7`、`w=2/8` 的 eval 决策指标与默认完全一致，Brier 只从 0.1851 变到 0.1792–0.1852，**不改默认先验**。
 
+### 修复
+
+- 回放工具的两处空操作：`defaultWeights` 丢弃权重 override、`scoredEntries` 未传 `variant.ctx`，使 `freshness=0` / `stability=0` / `trend=0` / `latencyRef=*` 变体全部等于默认。已修并补回归测试；此前这些变体的「无效果」结论作废后重跑，结论仍是 no eval gain。
+
 ### 文档
 
 - `docs/design/scoring-accuracy.md` 新增「Shadow 决策日志」一节：记录内容、隐私边界、评估口径，以及「未选中候选的标签来自其它请求、不是反事实」的诚实边界。
@@ -23,6 +27,7 @@
 
 - label=6h：默认 eval top-1 63.2%（随机 42.1%）、失败 26.3%、regret 6197ms；`worst=topHalf` 为 5268ms / 21.1% / 68.4%，但 train 打平、eval 仅 19 个可评桶，仍不足以改默认。
 - label=2h：默认 eval top-1 71.4%，同样没有任何变体同时改善 train 与 eval；`halfLife=6h` 再次被判为过拟合（train 2456ms → eval 9531ms）。
+- 同桶配对 + 精确符号检验：`worst=topHalf` 只在 1 个桶胜出、其余全平（p=1.0），此前的均值优势由该桶单独贡献；`latencyRef` 调到 2500 / 5000 反而更差；剪掉 `stability` / `trend` / `freshness` 后 19 个桶全部打平。
 - 高置信区间持续过自信（预测 ≈0.97 / 实际 0.56–0.62）；`stability`、`trend`、`freshness` 仍呈反预测。
 - 决策日志当前为空（功能刚落地），决策级结论待真实流量积累后重跑。
 

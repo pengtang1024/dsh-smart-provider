@@ -62,7 +62,8 @@
 - 前向校验（label=6h/min10）：可靠性 ρ=0.719 但均值 pred 0.561 / real 0.406，高分段 pred 0.966 / real 0.618，Brier 0.1851 与常数基线 0.1942 基本持平；延迟 MAE 2254ms / ρ=0.421；决策级只有 19/95 桶可评，top1 63.2%。
 - 逐维：output/latency/reliability/recovery 正预测；`stability`（−0.35）、`trend`（−0.66）、`freshness`（≈0）反预测或无效。
 - `linear` 与 `hardFail` 0.3–0.6 差异 ≤5%，`halfLife=6h` 明显过拟合（train 2456ms → eval 9531ms）。
-- A/B：`worst=topHalf`（最差项只看权重覆盖前 50% 的维度）在 eval 上 regret 6197→5268ms、失败 26.3%→21.1%、top1 63.2%→68.4%，train 不变；`freshness=0` 单独无效果。方向与审计一致，但 19 个桶不足以改默认。
+- A/B：`worst=topHalf`（最差项只看权重覆盖前 50% 的维度）在 eval 上 regret 6197→5268ms、失败 26.3%→21.1%、top1 63.2%→68.4%，train 不变。方向与审计一致，但 19 个桶不足以改默认。
+- ⚠️ 更正（2026-12-07 晚）：此前记的「`freshness=0` 单独无效果」**无效**——`defaultWeights(strategy)` 当时丢掉了 override 参数，`freshness=0`、`stability=0`、`trend=0` 全是空操作；同时 `scoredEntries` 没把 `variant.ctx` 传给 scorer，`latencyRef=*` 也全是空操作。两处已修并补测试，数字待重跑。
 
 ### 结论
 
@@ -82,4 +83,6 @@
 - ✅ 候选 4：shadow 决策日志随 3.1.0 落地（`lib/decision-log.js` + 决策级指标 + 回放第 5 节 + 接线测试）；真实目录 `decisions.jsonl` 仍为空，等流量。
 - ✅ 候选 3 的 successRate 部分：先验 A/B（priorSuccess 0.5/0.7、priorWeight 2/8）在真实账本上决策指标与默认完全一致，Brier 仅 0.1851→0.1792–0.1852，**不改默认**；面板已支持透传这两个参数。
 - ❌ 候选 1：`worst=topHalf` 的均值改善只是**一个桶**（6h 与 24h 都是 1 胜 0 负、其余全平，符号检验 p=1.0）；配对检验（`pairedQuality`）推翻了此前的「方向性改善」判断，不改默认。
+- ✅ 候选 3 的其余部分（修复空操作后实测）：`latencyRef` 1500→2500/5000 反而更差（regret 6197→6525/9134，配对 0 胜 1/3 负）；`stability`/`trend`/`freshness` 权重置 0 后 19 个配对桶全平。均不改默认。
+- 🐛 回放工具两处空操作已修：`defaultWeights` 丢 override、`scoredEntries` 未传 `variant.ctx`；此前相关「无效果」结论作废并已重跑。
 - 未动：候选 2（中性 0.5 校准）需要候选集上下文，改动面较大，等决策级证据。
