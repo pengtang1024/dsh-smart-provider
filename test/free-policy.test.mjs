@@ -28,12 +28,44 @@ for (const vector of FREE_POLICY_VECTORS) {
   })
 }
 
-test('confirmedFree threshold: 19 is none, 20 is measured', () => {
-  const below = freeSignal({ model: 'm', billing: { confirmedFree: 19 } })
-  assert.deepEqual({ free: below.free, level: below.level }, { free: false, level: 'none' })
-  const at = freeSignal({ model: 'm', billing: { confirmedFree: 20 } })
-  assert.deepEqual({ free: at.free, level: at.level }, { free: true, level: 'measured' })
-  assert.equal(at.source, 'ledger')
+// v2.28.2 narrowed the contract: only name / zero multiplier / zero price /
+// probe verdict count. Ledger inference, the 20+ zero-cost sample counter and
+// the user-declared priceTier used to classify as free and NO LONGER DO.
+test('v2.28.2: a free upstream billing source no longer classifies as free', () => {
+  // The ledger may only veto a route; an upstream "we are free" source is not
+  // evidence any more (it used to be a measured `free`).
+  for (const billingSource of ['free', 'free-allowance', 'trial-bonus', 'allowance']) {
+    const r = freeSignal({ model: 'm', billing: { billingSource } })
+    assert.deepEqual({ free: r.free, level: r.level }, { free: false, level: 'none' },
+      `billingSource=${billingSource} must not classify as free`)
+    assert.notEqual(r.source, 'billing', 'no billing source may grant free')
+  }
+})
+
+test('v2.28.2: 20+ zero-cost samples (confirmedFree) no longer classify as free', () => {
+  // The counter still exists on the billing wire (health/persistence keep
+  // writing it) but no verdict path reads it.
+  for (const confirmedFree of [19, 20, 21, 25, 213]) {
+    const r = freeSignal({ model: 'm', billing: { confirmedFree } })
+    assert.deepEqual({ free: r.free, level: r.level }, { free: false, level: 'none' },
+      `confirmedFree=${confirmedFree} must not classify as free`)
+  }
+  // A paid ledger still vetoes hard — the removal only drops the grant side.
+  const paid = freeSignal({ model: 'm', billing: { confirmedFree: 25, costUsd: 0.01 } })
+  assert.deepEqual({ free: paid.free, level: paid.level }, { free: false, level: 'none' })
+  assert.equal(paid.source, 'billing', 'the paid veto still reports billing evidence')
+})
+
+test('v2.28.2: user-declared priceTier=free no longer classifies as free', () => {
+  for (const priceTier of ['free', 'FREE', 'Free']) {
+    const r = freeSignal({ model: 'm', priceTier })
+    assert.deepEqual({ free: r.free, level: r.level }, { free: false, level: 'none' },
+      `priceTier=${priceTier} must not classify as free`)
+    assert.notEqual(r.source, 'tier', 'the tier source is retired')
+  }
+  // The name rule is untouched: a free name still wins while tier is ignored.
+  assert.equal(freeSignal({ model: 'm', name: 'free-tier', priceTier: 'free' }).level, 'weak')
+  assert.equal(freeSignal({ model: 'm', name: 'free-tier', priceTier: 'free' }).source, 'name')
 })
 
 test('paid hard evidence beats a measured free verdict and a zero multiplier', () => {
@@ -352,8 +384,9 @@ test('remote projection and adapter fallback share one billing projection (no in
     return src.slice(at, close + 1)
   }
   const noPriceRow = () => ({ known: false, estimated: true, input: 0, output: 0, priceTier: 'mid' })
-  // With no price row and no probe, the ONLY free evidence is the ledger —
-  // which is exactly where a two-chain split would show up.
+  // With no price row and no probe, the ledger is the ONLY extra evidence. It
+  // can veto (paid samples) but — since v2.28.2 — can never grant free, which
+  // is exactly where a two-chain split would still show up.
   const project = new Function('freeSignal', 'priceForExact', 'registryFreeBilling',
     extractFunction(remoteSrc, 'projectFreeSignal') + '\nreturn projectFreeSignal')(
     freeSignal, noPriceRow, registryFreeBilling)
@@ -362,7 +395,7 @@ test('remote projection and adapter fallback share one billing projection (no in
     freeSignal, noPriceRow, registryFreeBilling)
 
   const registry = {
-    // Confirmed-free exact tuple with a matching key: both chains must see it.
+    // Zero-cost samples only: NOT a free signal any more on either chain.
     'prov-confirmed::mid-model': {
       key: { provider: 'prov-confirmed', modelId: 'mid-model' },
       billing: { meteredSamples: 0, freeSamples: 25, confirmedFree: 25,
@@ -373,6 +406,12 @@ test('remote projection and adapter fallback share one billing projection (no in
       key: { provider: 'prov-sibling', modelId: 'mid-model' },
       billing: { meteredSamples: 0, freeSamples: 0, confirmedFree: 0,
         upstreamFree: false, upstreamMetered: false },
+    },
+    // Paid sample on the SAME bare modelId under another provider: the veto is
+    // tuple-scoped and must not leak to prov-confirmed.
+    'prov-metered::mid-model': {
+      key: { provider: 'prov-metered', modelId: 'mid-model' },
+      billing: { meteredSamples: 2, upstreamMetered: true },
     },
     // Strict ruling: virtual / missing key / mismatched key are all rejected.
     'prov-virtual::ghost-model': {
@@ -386,11 +425,17 @@ test('remote projection and adapter fallback share one billing projection (no in
     },
   }
   const cases = [
-    ['prov-confirmed', 'mid-model', true, 'confirmedFree>=20 exact tuple'],
+    // v2.28.2: the old positive case (20+ zero-cost samples = measured free) is
+    // now explicitly negative on both chains.
+    ['prov-confirmed', 'mid-model', false, 'confirmedFree>=20 is not a free signal any more'],
     ['prov-sibling', 'mid-model', false, 'same bare modelId must not leak'],
+    ['prov-metered', 'mid-model', false, 'paid samples still veto'],
     ['prov-virtual', 'ghost-model', false, 'virtual route rejected'],
     ['prov-nokey', 'orphan-model', false, 'missing key rejected'],
     ['prov-mismatch', 'wrong-model', false, 'mismatched key rejected'],
+    // Positive control: a free NAME still reaches both chains, so the shared
+    // helper stays exercised on the grant path too.
+    ['prov-free', 'free-model', true, 'name contains free still counts'],
   ]
   for (const [provider, model, expected, label] of cases) {
     const tag = project(registry, provider, model, undefined)

@@ -268,9 +268,24 @@ function makeAdapter({ accounts, chains = CONFIGURED_CHAIN, scripts = {}, routes
   const runtime = fakeRuntime(scripts)
   const meter = fakeMeter()
   const warnings = []
+  // Admission contract (2026-12 redesign): the automatic last-resort round
+  // plans ONLY hops declared in a configured chain. These cases are about the
+  // fallback round, so every fabricated discovered route is declared as a
+  // configured backup in a non-active chain while `smart` stays the one the
+  // request walks first.
+  const configuredChains = {
+    ...chains,
+    balanced: [
+      ...(chains.balanced ?? []),
+      ...routes.map(route => ({
+        provider: route.provider,
+        model: typeof route.models[0] === 'string' ? route.models[0] : route.models[0].id,
+      })),
+    ],
+  }
   const adapter = new SmartAdapter({
     runtime,
-    chains,
+    chains: configuredChains,
     accounts,
     meter,
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },

@@ -167,21 +167,23 @@ function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'm
       }
     : baseRuntime
   const meter = fakeMeter()
-  // P3 cost gate: the discovered routes this harness fabricates are NOT free
-  // assets (no free signal, no zero-price table row), so the automatic
-  // last-resort round only reaches them when the user explicitly allows a paid
-  // fallback. These cases test the ROUND mechanics (budget, ordering, early
-  // stop), not the cost gate itself.
-  const effectiveRanking = ranking === undefined
-    ? { routing: { allowPaidFallback: true } }
-    : ranking
+  // Admission contract (2026-12 redesign): the automatic last-resort round may
+  // plan ONLY hops declared in the user's `chains` — configured vs discovered is
+  // the judge, not free vs paid. These cases exercise the ROUND mechanics
+  // (budget, ordering, early stop), so every fabricated discovered route is
+  // ALSO declared in a non-active chain: an explicit configured backup, while
+  // `model: 'auto'` still walks the `smart` chain first.
+  const effectiveChains = {
+    ...chains,
+    balanced: [...(chains.balanced ?? []), ...hops],
+  }
   const adapter = new SmartAdapter({
     runtime,
-    chains,
+    chains: effectiveChains,
     meter,
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
     ...(config === undefined ? {} : { config }),
-    ranking: effectiveRanking,
+    ...(ranking === undefined ? {} : { ranking }),
     ...(health === undefined ? {} : { health }),
   })
   adapter.routes = discovered
@@ -230,12 +232,14 @@ test('one request stamps every attempt row with the same request_id', adapterOnl
     const meter = new CostMeter({ dir, batchSize: 16 })
     const adapter = new SmartAdapter({
       runtime: fakeRuntime(scripts),
-      chains: CONFIGURED_CHAIN,
+      // r1/m1 + r2/m2 are declared as configured backups: the fallback round
+      // only plans hops the user configured (configured vs discovered).
+      chains: {
+        ...CONFIGURED_CHAIN,
+        balanced: [{ provider: 'r1', model: 'm1' }, { provider: 'r2', model: 'm2' }],
+      },
       meter,
       logger: { warn() {}, error() {} },
-      // r1/m1 + r2/m2 are not free assets: the last-resort round reaches them
-      // only because paid fallback is explicitly enabled (P3 cost gate).
-      ranking: { routing: { allowPaidFallback: true } },
     })
     adapter.routes = [
       { provider: 'r1', models: ['m1'] },
@@ -381,7 +385,15 @@ test('default attempt cap exceeds a 6-hop round, so all six discovered hops are 
 test('reconfigure syncs the budget and invalid values keep the default', adapterOnly, async () => {
   // A settings-page edit (reconfigure) must reach the live adapter.
   const first = makeAdapter({ routeCount: 10, fallbackCodes: ['SERVER', 'RATE_LIMIT'] })
-  first.adapter.reconfigure({ chains: CONFIGURED_CHAIN, config: { fallbackMaxAttempts: 2 } })
+  // The reconfigure payload replaces the chain table, so it must carry the
+  // configured backups too — the fallback round plans configured hops only.
+  first.adapter.reconfigure({
+    chains: {
+      ...CONFIGURED_CHAIN,
+      balanced: Array.from({ length: 10 }, (_, i) => ({ provider: `prov-${i}`, model: `model-${i}` })),
+    },
+    config: { fallbackMaxAttempts: 2 },
+  })
   const chunks = await collect(first.adapter)
   assert.equal(first.runtime.calls.length, 3, 'reconfigured cap 2 -> configured hop + 2 fallbacks')
   assert.equal(chunks.at(-1).reason.kind, 'error')
@@ -687,17 +699,14 @@ test('invalid fallbackBudgetMs values fall back to the 60s default (not disabled
 test('outcome history orders the fallback: successes > no history > only failures', adapterOnly, async () => {
   // All five candidates are weak-free by name, so the PRIMARY free key ties and
   // the outcome key decides. A paid route with a strong history must still
-  // stay behind every free one (free-first is unchanged).
+  // stay behind every free one (free-first is an ORDERING preference inside the
+  // configured set, never an admission rule).
   //
   // p-bad has 0 successes and 7 failures: that is a PROVEN-DEAD route, so
   // DEAD_ROUTE_MIN_FAILURES evicts it from the candidate set entirely instead
   // of merely ordering it last. Ordering it last still let the capped budget
   // spend real requests on it, which the ledger already proves will fail.
   const ranking = {
-    // p-paid-good/m-paid-good is a PAID hop, so it exists in this round only
-    // under the explicit opt-in (P3 cost gate); free-first ordering still keeps
-    // every free hop ahead of it.
-    routing: { allowPaidFallback: true },
     outcomeEvidence: {
       'hop:p-good/m-free-good': { ok: 5, fail: 0 },
       'hop:p-tie/m-free-tie': { ok: 2, fail: 0 },
@@ -734,24 +743,72 @@ test('outcome history orders the fallback: successes > no history > only failure
     'five candidates survive eviction (p-bad is not planned)')
 })
 
-test('paid-only discovered routes never enter the last-resort round without allowPaidFallback', adapterOnly, async () => {
+test('discovered routes never enter the last-resort round unless configured', adapterOnly, async () => {
   // The 2026-12 billing incident: two configured free x-opencode-free hops were
-  // not dispatchable, the round fell back to the discovered pool, and the ONE
+  // not dispatchable, the round fell back to the DISCOVERED pool, and the one
   // provider with a live account was the paid deepseek-account route — 122 of
   // 131 calls were billed while the user believed he was on a free model.
-  // Without the explicit opt-in a paid hop must never be planned.
-  // Empty ranking = no `routing.allowPaidFallback`, i.e. the shipped default.
-  const { runtime, adapter, warnings } = makeAdapter({
-    routeCount: 3,
-    fallbackCodes: ['SERVER'],
-    ranking: {},
+  // The root cause was the admission rule itself: "free vs paid" treated an
+  // unconfigured route as a special permit. The judge is configured vs
+  // discovered, so a route the user never mentioned is not a candidate at all.
+  const freeHops = [
+    { provider: 'x-opencode-free', model: 'hy4-flash-free' },
+    { provider: 'x-opencode-free', model: 'beam-free' },
+  ]
+  const scripts = {
+    'x-opencode-free/hy4-flash-free': [failureChunk('SERVER', 'a')],
+    'x-opencode-free/beam-free': [failureChunk('SERVER', 'b')],
+    'deepseek-account/deepseek-flash': [failureChunk('SERVER', 'c')],
+  }
+  const warnings = []
+  const adapter = new SmartAdapter({
+    runtime: fakeRuntime(scripts),
+    chains: { smart: freeHops },
+    meter: fakeMeter(),
+    logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
   })
+  adapter.routes = [
+    { provider: 'x-opencode-free', models: ['hy4-flash-free', 'beam-free'] },
+    { provider: 'deepseek-account', models: ['deepseek-flash'] },
+  ]
+
   const chunks = await collect(adapter)
-  assert.deepEqual(runtime.calls, [CONFIGURED_HOP],
-    'only the configured hop is dispatched: no paid route is silently selected')
-  assert.equal(chunks.at(-1)?.reason?.kind, 'error', 'no attempt -> the legacy final error')
-  assert.ok(!warnings.some(w => w.includes('discovered hop(s)')),
-    'a filtered-empty round is never announced as a fallback round')
+
+  assert.deepEqual(adapter.runtime.calls, ['x-opencode-free/hy4-flash-free', 'x-opencode-free/beam-free'],
+    'only the configured hops are dispatched; deepseek-account is never reached')
+  assert.equal(chunks.at(-1)?.reason?.kind, 'error', 'no attempt -> the honest final error')
+  assert.ok(warnings.some(w => w.includes('not part of the configured chains')),
+    'the empty round is explained honestly instead of silently widening the pool')
+})
+
+test('a configured backup hop is reachable even when the active chain is dead', adapterOnly, async () => {
+  // Same catalog, same failing active chain — the ONLY difference is that
+  // deepseek-account/deepseek-flash is now declared in a chain. Configured
+  // therefore means dispatchable, no extra switch required.
+  const scripts = {
+    'x-opencode-free/hy4-flash-free': [failureChunk('SERVER', 'a')],
+    'deepseek-account/deepseek-flash': [failureChunk('SERVER', 'c')],
+  }
+  const adapter = new SmartAdapter({
+    runtime: fakeRuntime(scripts),
+    chains: {
+      smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }],
+      // A non-active chain still counts: the user declared this hop.
+      balanced: [{ provider: 'deepseek-account', model: 'deepseek-flash' }],
+    },
+    meter: fakeMeter(),
+    logger: { warn() {}, error() {} },
+  })
+  adapter.routes = [
+    { provider: 'x-opencode-free', models: ['hy4-flash-free'] },
+    { provider: 'deepseek-account', models: ['deepseek-flash'] },
+  ]
+
+  await collect(adapter)
+
+  assert.deepEqual(adapter.runtime.calls,
+    ['x-opencode-free/hy4-flash-free', 'deepseek-account/deepseek-flash'],
+    'a hop the user configured is planned as a fallback')
 })
 
 test('no outcome evidence keeps the exact discovery order (free-first, then index)', adapterOnly, async () => {

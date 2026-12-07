@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.28.1'
+    const PLUGIN_VERSION = '2.28.2'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -55,8 +55,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // the Host policy. Rule version is shared verbatim; free-verify (task-26)
     // compares FREE_POLICY_VECTORS + this function against the Host copy.
     const FREE_SIGNAL_RULE_VERSION = 'free-signal-v2'
-    // provenance 确认的真实零成本样本阈值；与 Host 端 CONFIRMED_FREE_SAMPLES 锁步。
-    const CONFIRMED_FREE_SAMPLES = 20
+    // v2.28.2: 20+ 零成本样本（confirmedFree）不再判免费，浏览器镜像同步删除该分支。
     // Vectors mirror lib/free-policy.js FREE_POLICY_VECTORS verbatim; free-verify
     // (task-26) compares the two exports. Only {name,input,expected:{free,level}}
     // is checked — evidence/source wording may differ between Host and client.
@@ -78,12 +77,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       { name: 'estimated-zero-price-not-free', input: { model: 'm', price: { known: false, estimated: true, input: 0, output: 0, priceTier: 'free' } }, expected: { free: false, level: 'none' } },
       { name: 'ledger-positive-cost', input: { model: 'free-model', billing: { costUsd: 0.01 } }, expected: { free: false, level: 'none' } },
       { name: 'ledger-paid-source', input: { model: 'free-model', billing: { billingSource: 'subscription-credit' } }, expected: { free: false, level: 'none' } },
-      { name: 'ledger-free-source', input: { model: 'm', billing: { billingSource: 'free-allowance' } }, expected: { free: true, level: 'measured' } },
-      { name: 'confirmed-free-samples-measured', input: { model: 'm', billing: { confirmedFree: 20 } }, expected: { free: true, level: 'measured' } },
+      // v2.28.2: billing 推断 / 零成本样本 / priceTier 声明都不再判免费（Host 同步）。
+      { name: 'billing-free-source-not-free', input: { model: 'm', billing: { billingSource: 'free-allowance' } }, expected: { free: false, level: 'none' } },
+      { name: 'confirmed-free-samples-not-free', input: { model: 'm', billing: { confirmedFree: 20 } }, expected: { free: false, level: 'none' } },
       { name: 'confirmed-free-samples-paid-veto', input: { model: 'free-model', billing: { confirmedFree: 25 }, price: { known: true, estimated: false, input: 1e-6, output: 2e-6 } }, expected: { free: false, level: 'none' } },
       { name: 'no-price-weak-signal', input: { model: 'm', name: 'free-tier' }, expected: { free: true, level: 'weak' } },
       { name: 'flash-not-free', input: { model: 'deepseek-v4-flash', provider: 'opencode-go' }, expected: { free: false, level: 'none' } },
-      { name: 'price-tier-free-weak', input: { model: 'm', priceTier: 'free' }, expected: { free: true, level: 'weak' } },
+      { name: 'price-tier-free-not-free', input: { model: 'm', priceTier: 'free' }, expected: { free: false, level: 'none' } },
       { name: 'uppercase-free', input: { provider: 'OPENCODE-GO', model: 'Beam-FREE' }, expected: { free: true, level: 'weak' } },
       { name: 'group-free', input: { model: 'm', group: 'Free-Tier' }, expected: { free: true, level: 'weak' } },
       { name: 'empty-input', input: {}, expected: { free: false, level: 'none' } },
@@ -123,25 +123,14 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       if (verdict === 'free' || zero) {
         return { free: true, level: 'measured', source: verdict === 'free' ? 'probe' : 'price' }
       }
-      // 2a. provenance 确认的真实零成本样本足够多（20+）时也是 measured 证据；
-      // 占位零不进 confirmedFree，付费硬否决已在规则 1 优先处理。
-      const confirmedFree = b && Number.isFinite(b.confirmedFree) ? b.confirmedFree : 0
-      if (confirmedFree >= CONFIRMED_FREE_SAMPLES) {
-        return { free: true, level: 'measured', source: 'ledger' }
-      }
-      // 2b. Upstream free billing source is real but softer than probe/zero price.
-      if (/free|trial|bonus|allowance/i.test(bs)) {
-        return { free: true, level: 'measured', source: 'billing' }
-      }
+      // 2a. v2.28.2: 20+ 零成本样本（confirmedFree）与上游 billing 来源显示免费
+      // 都不再判免费；账本只能否决，不能授予 free。
       // 3. User-declared defaults (NOT measured): multiplier=0 / costModel=free.
       if (multiplierZero || costModelFree) return { free: true, level: 'declared', source: 'declared' }
-      // 4. Weak name / tier signals. 'unknown' probe never blocks these.
+      // 4. Weak name signal. 'unknown' probe never blocks it.
       if ([i.provider, i.model, i.name, i.group]
         .some(v => typeof v === 'string' && v.toLowerCase().includes('free'))) {
         return { free: true, level: 'weak', source: 'name' }
-      }
-      if (typeof i.priceTier === 'string' && i.priceTier.toLowerCase() === 'free') {
-        return { free: true, level: 'weak', source: 'tier' }
       }
       // 5. Nothing — never claim free.
       return { free: false, level: 'none', source: 'none' }

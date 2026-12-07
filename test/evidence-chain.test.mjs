@@ -266,18 +266,33 @@ function fakeRuntime() {
   }
 }
 
-function makeAdapter({ chains, hops, outcomeEvidence }) {
+function makeAdapter({ chains, hops, outcomeEvidence, accounts }) {
   const warnings = []
   const runtime = fakeRuntime()
   const adapter = new SmartAdapter({
     runtime,
     chains,
+    ...(accounts === undefined ? {} : { accounts }),
     meter: { record() {}, close: async () => {} },
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
     ...(outcomeEvidence === undefined ? {} : { ranking: { outcomeEvidence } }),
   })
   adapter.routes = hops.map(hop => ({ provider: hop.provider, models: [hop.model] }))
   return { runtime, adapter, warnings }
+}
+
+/** One explicit account per hop: a derived chain is a set of provider/model
+ *  pairs that exist in the registry, so a real install serves them from its
+ *  configured accounts. In implicit-pool mode (accounts: []) the pool only
+ *  materialises accounts for hops listed in `chains`, which a derived chain
+ *  by definition is not — providing accounts keeps this suite about the
+ *  derivation instead of testing that artifact. */
+function accountsFor(hops) {
+  return hops.map(hop => ({
+    id: `acct-${hop.provider}-${hop.model}`,
+    provider: hop.provider,
+    models: [hop.model],
+  }))
 }
 
 async function collect(adapter) {
@@ -287,13 +302,15 @@ async function collect(adapter) {
 }
 
 test('an empty smart chain derives hops instead of failing UNKNOWN_MODEL', adapterOnly, async () => {
+  const hops = [
+    { provider: 'p-dead', model: 'm-dead' },   // 0 ok / 900 fail -> excluded
+    { provider: 'p-good', model: 'm-good' },   // 5 ok / 0 fail
+    { provider: 'p-new', model: 'm-new' },     // no history
+  ]
   const { runtime, adapter, warnings } = makeAdapter({
     chains: { smart: [] },
-    hops: [
-      { provider: 'p-dead', model: 'm-dead' },   // 0 ok / 900 fail -> excluded
-      { provider: 'p-good', model: 'm-good' },   // 5 ok / 0 fail
-      { provider: 'p-new', model: 'm-new' },     // no history
-    ],
+    hops,
+    accounts: accountsFor(hops),
     outcomeEvidence: {
       'hop:p-dead/m-dead': { ok: 0, fail: 900 },
       'hop:p-good/m-good': { ok: 5, fail: 0 },
@@ -322,12 +339,18 @@ test('an empty chain with no discovered routes still reports UNKNOWN_MODEL hones
 })
 
 test('a single hop the ledger proves dead is replaced by the derived chain', adapterOnly, async () => {
+  // cfg-dead is still the configured hop and still carries the ledger evidence
+  // that condemns it, but the HOST no longer discovers it: a stale config hop
+  // the registry dropped. That keeps the last-resort round empty after p-good
+  // fails (its all-dead safety valve would otherwise retry the condemned hop).
+  const hops = [
+    { provider: 'p-good', model: 'm-good' },      // 2 ok / 0 fail
+    { provider: 'p-other', model: 'm-other' },    // no history
+  ]
   const { runtime, adapter, warnings } = makeAdapter({
     chains: { smart: [{ provider: 'cfg-dead', model: 'cfg-model' }] },
-    hops: [
-      { provider: 'cfg-dead', model: 'cfg-model' }, // 0 ok / 5231 fail: the real head
-      { provider: 'p-good', model: 'm-good' },      // 2 ok / 0 fail
-    ],
+    hops,
+    accounts: accountsFor(hops),
     outcomeEvidence: {
       'hop:cfg-dead/cfg-model': { ok: 0, fail: 5231 },
       'hop:p-good/m-good': { ok: 2, fail: 0 },

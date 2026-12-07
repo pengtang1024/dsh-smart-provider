@@ -191,13 +191,29 @@ test('updateHealth: quota failures never deprecate the model', () => {
   assert.equal(record.failureKinds[FAILURE_KIND.QUOTA], 5)
 })
 
-test('billing: 20 ledger-sourced free samples promote to FREE with medium confidence', () => {
+test('billing: zero cost without free provenance no longer promotes to FREE', () => {
+  // Unknown cost is not free evidence. The live path passes `cost: usage.cost`,
+  // which is 0 whenever the price table has no real row — exactly the
+  // deepseek-account class that ended up displayed as 免费. 20 such samples used
+  // to reach FREE through freeSamples; FREE now requires real free evidence.
   let registry = {}
   let record
   for (let i = 0; i < 20; i++) {
     record = updateHealth(registry, { ...KEY, success: true, cost: 0 })
     registry = { [registryKey(KEY)]: record }
   }
+  assert.equal(record.billing.freeSamples, 0, 'a bare cost<=0 sample is not free evidence')
+  assert.equal(record.billing.confirmedFree, 0)
+  assert.equal(record.billingTier, BILLING_TIER.UNKNOWN, 'unknown cost stays unknown')
+  assert.deepEqual(billingTierOf(registry, KEY), { tier: BILLING_TIER.UNKNOWN, confidence: 0 })
+
+  // Provenance-confirmed zero-cost samples (hydrated cost.jsonl rows) still do.
+  registry = {}
+  for (let i = 0; i < 20; i++) {
+    record = updateHealth(registry, { ...KEY, success: true, cost: 0, confirmedFree: true })
+    registry = { [registryKey(KEY)]: record }
+  }
+  assert.equal(record.billing.freeSamples, 20)
   assert.equal(record.billingTier, BILLING_TIER.FREE)
   const tier = billingTierOf(registry, KEY)
   assert.equal(tier.tier, BILLING_TIER.FREE)

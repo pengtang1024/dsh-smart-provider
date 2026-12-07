@@ -488,7 +488,18 @@ test('half-open permit: a genuinely reserved ABORTED attempt still returns its p
 
 const FALLBACK_CHAINS = { smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }] }
 
-test('configured chain exhausted: falls back to discovered routes and succeeds', async () => {
+/**
+ * The 2026-12 admission contract: the automatic last-resort round plans ONLY
+ * hops declared in the user's chains (configured vs discovered is the judge,
+ * not free vs paid). These cases exercise fallback reachability, so the hop
+ * they expect the round to reach is declared as a configured backup in a
+ * non-active chain while `model: 'auto'` still walks `smart` first.
+ */
+function fallbackChains(...hops) {
+  return { ...FALLBACK_CHAINS, balanced: hops.map(hop => ({ ...hop })) }
+}
+
+test('configured chain exhausted: falls back to the configured backup hops and succeeds', async () => {
   const runtime = fakeRuntime({
     'x-opencode-free/hy4-flash-free': [failureChunk('SERVER')],
     'p3/free-model': [{ type: 'text-delta', text: 'ok' }, { type: 'finish', reason: { kind: 'stop' } }],
@@ -497,7 +508,10 @@ test('configured chain exhausted: falls back to discovered routes and succeeds',
   const warnings = []
   const adapter = new SmartAdapter({
     runtime,
-    chains: FALLBACK_CHAINS,
+    chains: fallbackChains(
+      { provider: 'p2', model: 'paid-model' },
+      { provider: 'p3', model: 'free-model' },
+    ),
     meter,
     logger: { warn: (...args) => warnings.push(args.map(String).join(' ')), error: () => {} },
   })
@@ -512,7 +526,7 @@ test('configured chain exhausted: falls back to discovered routes and succeeds',
 
   assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`),
     ['x-opencode-free/hy4-flash-free', 'p3/free-model'],
-    'configured hop first, then the free discovered hop; paid route not reached')
+    'configured hop first, then the free configured hop; paid hop not reached')
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.deepEqual(meter.rows.map(r => r.failure_code), ['SERVER', null],
     'both attempts are metered through the existing loop body')
@@ -562,7 +576,12 @@ const runtime = {
 const meter = { rows: [], record() {}, close: async () => {} }
 const adapter = new SmartAdapter({
   runtime,
-  chains: { smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }] },
+  // The round plans configured hops only: the fabricated routes are declared as
+  // configured backups in a non-active chain.
+  chains: {
+    smart: [{ provider: 'x-opencode-free', model: 'hy4-flash-free' }],
+    balanced: routes.map(r => ({ provider: r.provider, model: r.model })),
+  },
   meter,
   logger: { warn() {}, error() {} },
   ...(availabilityRegistry ? { health: { enabled: true, availabilityRegistry } } : {}),
@@ -612,9 +631,13 @@ test('fallback free sort: exact tuple isolation, no cross-provider bare-model le
   ], 'only the provider with the exact zero-price row is free; paid hop is not promoted')
 })
 
-test('fallback free sort: provenance confirmedFree (20+) is measured free', async () => {
+test('fallback free sort: 20+ provenance zero-cost samples no longer promote a hop', async () => {
   // Neutral provider/model names (no "free" substring) and an EMPTY price
-  // table: the only free evidence is the ledger's confirmedFree counter.
+  // table, so the ONLY evidence is the ledger's confirmedFree counter (25).
+  // Before v2.28.2 that counter made prov-confirmed a `measured` free hop; the
+  // free-signal policy no longer reads it (user口径: 账本只能否决，不能授予免费).
+  // Both hops are configured, so both are dispatchable — the counter must buy
+  // no ORDERING privilege either: the plain paid hop is planned first.
   const calls = fallbackOrderWithTable({
     entries: [],
     routes: [
@@ -632,8 +655,8 @@ test('fallback free sort: provenance confirmedFree (20+) is measured free', asyn
     },
   })
   assert.deepEqual(calls, [
-    'x-opencode-free/hy4-flash-free', 'prov-confirmed/mid-model', 'prov-paid/plain-model',
-  ], 'confirmed-free ledger promotes the hop ahead of an unclassified paid hop')
+    'x-opencode-free/hy4-flash-free', 'prov-paid/plain-model', 'prov-confirmed/mid-model',
+  ], 'ledger zero-cost samples neither grant free nor jump the queue')
 })
 
 test('fallback free sort: real positive price vetoes a free-looking name', async () => {
@@ -660,7 +683,14 @@ test('fallback free sort: health disabled still sorts without availabilityRegist
     'pWeak/weak-free': [failureChunk('SERVER')],
     'pPlain/plain-model': [failureChunk('SERVER')],
   })
-  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter: fakeMeter() })
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: fallbackChains(
+      { provider: 'pPlain', model: 'plain-model' },
+      { provider: 'pWeak', model: 'weak-free' },
+    ),
+    meter: fakeMeter(),
+  })
   assert.equal(adapter.availabilityRegistry, undefined, 'health opt-in is off by default')
   adapter.routes = [
     { provider: 'pPlain', models: ['plain-model'] },
@@ -675,14 +705,18 @@ test('fallback free sort: health disabled still sorts without availabilityRegist
   assert.equal(chunks.at(-1).reason.kind, 'error', 'the bounded round still ends cleanly')
 })
 
-test('configured chain and every discovered route fail: bounded single round, final error', async () => {
+test('configured chain and every configured backup hop fail: bounded single round, final error', async () => {
   const runtime = fakeRuntime({
     'x-opencode-free/hy4-flash-free': [failureChunk('SERVER')],
     'p2/m2': [failureChunk('SERVER')],
     'p3/m3': [failureChunk('RATE_LIMIT')],
   })
   const meter = fakeMeter()
-  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter })
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: fallbackChains({ provider: 'p2', model: 'm2' }, { provider: 'p3', model: 'm3' }),
+    meter,
+  })
   adapter.routes = [
     { provider: 'p2', models: ['m2'] },
     { provider: 'p3', models: [{ id: 'm3' }] },
@@ -715,7 +749,11 @@ test('empty routes keep the legacy error path byte-for-byte (no fallback work)',
 
 test('ABORTED is user cancellation: no fallback round is attempted', async () => {
   const runtime = abortedRuntime()
-  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter: fakeMeter() })
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: fallbackChains({ provider: 'p2', model: 'm2' }),
+    meter: fakeMeter(),
+  })
   adapter.routes = [{ provider: 'p2', models: ['m2'] }]
 
   const chunks = await collect(adapter)
@@ -731,7 +769,11 @@ test('content already emitted: a late failure is committed, no fallback round', 
       failureChunk('SERVER'),
     ],
   })
-  const adapter = new SmartAdapter({ runtime, chains: FALLBACK_CHAINS, meter: fakeMeter() })
+  const adapter = new SmartAdapter({
+    runtime,
+    chains: fallbackChains({ provider: 'p2', model: 'm2' }),
+    meter: fakeMeter(),
+  })
   adapter.routes = [{ provider: 'p2', models: ['m2'] }]
 
   const chunks = await collect(adapter)
@@ -751,7 +793,7 @@ test('content already emitted: a late failure is committed, no fallback round', 
 // `this.routes` still held usable hops.
 // ---------------------------------------------------------------------------
 
-test('zero dispatchable account: falls back to discovered routes and succeeds', async () => {
+test('zero dispatchable account: falls back to a configured backup hop and succeeds', async () => {
   const runtime = fakeRuntime({
     'p3/free-model': [{ type: 'text-delta', text: 'ok' }, { type: 'finish', reason: { kind: 'stop' } }],
   })
@@ -759,13 +801,13 @@ test('zero dispatchable account: falls back to discovered routes and succeeds', 
   const warnings = []
   const adapter = new SmartAdapter({
     runtime,
-    chains: FALLBACK_CHAINS,
+    chains: fallbackChains({ provider: 'p3', model: 'free-model' }),
     meter,
     logger: { warn: (...args) => warnings.push(args.map(String).join(' ')), error: () => {} },
   })
   adapter.routes = [
     { provider: 'smart', models: ['never-self'] },              // self-reference: excluded
-    { provider: 'p3', models: ['free-model'] },                 // live discovered hop
+    { provider: 'p3', models: ['free-model'] },                 // live configured backup hop
   ]
   // The configured chain's only account is cooling down -> attempts.length === 0.
   adapter.cooldowns.set(implicitAccountId('x-opencode-free', 'hy4-flash-free'), {
@@ -776,7 +818,7 @@ test('zero dispatchable account: falls back to discovered routes and succeeds', 
   const chunks = await collect(adapter)
 
   assert.deepEqual(runtime.calls.map(c => `${c.provider}/${c.model}`), ['p3/free-model'],
-    'the cooling configured account is skipped; the discovered hop is really dispatched')
+    'the cooling configured account is skipped; the configured backup hop is really dispatched')
   assert.equal(chunks.at(-1).reason.kind, 'stop', 'no RATE_LIMIT early return while a route works')
   assert.deepEqual(meter.rows.map(r => `${r.actualProvider}/${r.actualModel}`), ['p3/free-model'],
     'the fallback attempt is metered through the existing loop body')
@@ -861,7 +903,7 @@ test('timeout aborts the attempt, classifies it as SERVER jitter, and tries the 
   const meter = fakeMeter()
   const adapter = new SmartAdapter({
     runtime,
-    chains: FALLBACK_CHAINS,
+    chains: fallbackChains({ provider: 'p2', model: 'm2' }),
     meter,
     config: { timeoutMs: 15 },
   })
@@ -916,7 +958,7 @@ test('timeout reported as a finish/aborted chunk still cooldowns and falls back'
   }
   const adapter = new SmartAdapter({
     runtime,
-    chains: FALLBACK_CHAINS,
+    chains: fallbackChains({ provider: 'p2', model: 'm2' }),
     meter: fakeMeter(),
     config: { timeoutMs: 15 },
   })

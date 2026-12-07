@@ -2,6 +2,21 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.28.2
+
+修复版本（2.28.1 → 2.28.2，2026-12-07）：修复准入判据与免费判定。2.28.1 用 `allowPaidFallback` 开关把主链回退限制在「免费路由」上，判据本身是成本推断，既会放过未配置的发现路由，又会因推断失真把已配置的备份 hop 一起挡掉；本版把准入判据换成「用户是否配置过」，并把免费判定收紧为只有三类可验证证据。
+
+### 修复
+
+- **回退不再越过用户配置（`lib/adapter.js`）**：新增 `#configuredHopKeys()`，主链回退只允许 `chains` 各链声明过的 `provider/model`——判据是「配置/未配置」而不是成本，`this.routes` 里未配置的发现路由一律不派发。同时删除 2.28.1 引入的 `allowPaidFallback` 开关及其全部闸门、默认值与日志。链挂掉且没有已配置的备份 hop 时诚实报错，不再自行降级到发现路由。
+- **免费判定收紧（`lib/free-policy.js`，`client.js` 镜像同步）**：只有三类算真免费——名称含 `free`、倍率/价格为 0、探测 `verdict=free`。删除「账本 billing 推断」「20+ 零成本样本」「`priceTier=free` 声明」三条实测推断路径，这三类此前会把未经确认的成本当成免费依据。付费硬否决保持最高优先级，任何付费证据（`verdict=metered`、账本付费来源、正价格）仍然一票否决。
+- **未知成本不再冒充免费样本（`lib/availability.js`）**：`cost <= 0` 不再累加 `freeSamples`，只接受来源确认过的真实零成本；`billingTier=FREE` 只由 `confirmedFree`／真实免费来源推出，`billingTierOf()` 的置信度同步修正——单靠 `freeSamples` 无法再抬高 tier。付费否决优先级不变。
+
+### 验证
+
+- `npm run test:unit`：tests 580 / pass 519 / fail 0 / skipped 61，EXIT=0
+- `node --check client.js`、`node --check lib/adapter.js`、`node --check lib/availability.js`、`node --check lib/free-policy.js`、`node --check lib/ranking.js` 逐个执行：EXIT=0
+
 ## 2.28.1
 
 修复版本（2.28.0 → 2.28.1，2026-12-07）：账单止血版。2.28.0 的「只允许免费资产进兜底」契约只压在最末兜底轮，主链回退漏了同一道闸门，配置链免费路由不可调度时唯一有账号的付费模型被静默派发（单日 93% 流量走付费）；同时 `price_known:false` 的占位 0 被当成免费，账单页把未知成本显示成 `$0.000000`，成本明细时间还按 UTC 截断。本版把闸门补到主链回退、成本是否已知统一按账本 `price_known` 判定，并修掉设置页白屏。

@@ -59,6 +59,9 @@ function fakeRuntime(scripts) {
 /**
  * Build one adapter over CONFIGURED_CHAIN whose discovered routes are `hops`.
  * Every discovered hop fails with its own message (never a shared signature).
+ * The hops are ALSO declared in a non-active chain: the last-resort round only
+ * plans hops the user configured (configured vs discovered), so these cases
+ * declare them as explicit backups while `model: 'auto'` walks `smart` first.
  */
 function makeAdapter(hops, ranking) {
   const scripts = { [CONFIGURED_HOP]: [{ type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: 'configured-down' } } }] }
@@ -73,13 +76,10 @@ function makeAdapter(hops, ranking) {
   const runtime = fakeRuntime(scripts)
   const adapter = new SmartAdapter({
     runtime,
-    chains: CONFIGURED_CHAIN,
+    chains: { ...CONFIGURED_CHAIN, balanced: hops.map(hop => ({ ...hop })) },
     meter: { record() {}, close: async () => {} },
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
-    // P3 cost gate: these discovered hops are not free assets (no free signal),
-    // so the last-resort round only plans them with the explicit opt-in. These
-    // cases test dead-route eviction, not the cost gate.
-    ranking: { routing: { allowPaidFallback: true }, ...(ranking ?? {}) },
+    ...(ranking === undefined ? {} : { ranking }),
   })
   adapter.routes = routes
   return { runtime, adapter, warnings }
