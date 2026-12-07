@@ -12,6 +12,7 @@
 - **决策级离线指标（`lib/accuracy-panel.js`、`lib/accuracy-metrics.js`）**：`buildDecisionPanel` 按 `(t, t+labelMs]` 把决策日志与账本标签对齐；`decideDecision` / `decisionLogQuality` / `decisionPredictionQuality` 输出 top-1 命中（含随机基线）、失败率、平均 regret、Brier、校准分桶与逐维秩相关。
 - `scripts/replay-accuracy.mjs` 第 5 节：读取决策日志并输出上述指标；日志为空时明确说明「尚无决策」，不伪造证据。
 - `test/decision-log.test.mjs`（12 条）：写入/解析/轮转、越界目录不抛错、标签窗口不取未来行、决策指标数学；已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
+- **成功率先验可参数化并完成 A/B**：`buildAccuracyPanel` 可选透传 `priorSuccess` / `priorWeight`（生产调用方不传，默认不变），回放脚本新增 4 个先验变体。实测 `prior=.5/.7`、`w=2/8` 的 eval 决策指标与默认完全一致，Brier 只从 0.1851 变到 0.1792–0.1852，**不改默认先验**。
 
 ### 文档
 
@@ -29,7 +30,8 @@
 
 - `node --test test/decision-log.test.mjs`：12/12 pass，连跑 2 次，EXIT=0
 - `node scripts/run-tests.mjs --unit`：tests 605 / pass 544 / fail 0 / skipped 61（Electron-only 套件自跳过），EXIT=0
-- `node scripts/replay-accuracy.mjs --label-hours=6 --min-evidence=10` 与 `--label-hours=2 --min-evidence=20`：在真实账本上均 EXIT=0（47–48s）
+- `node scripts/replay-accuracy.mjs --label-hours=6 --min-evidence=10` 与 `--label-hours=2 --min-evidence=20`：在真实账本上均 EXIT=0（47–48s）；加入先验变体后再次运行 EXIT=0（110.8s）
+- `npm test`（全量）：tests 790 / pass 790 / fail 0 / skipped 0，EXIT=0
 
 ## 3.0.1
 

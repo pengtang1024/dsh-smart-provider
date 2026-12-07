@@ -104,6 +104,24 @@ test('panel: minEvidenceSamples filters sparse hops instead of guessing', () => 
   assert.equal(panel.length, 0)
 })
 
+test('panel: success-rate prior overrides reach the evidence (calibration A/B hook)', () => {
+  // One failure and no success before the T0+1h bucket: base rate = 0.9*4/(1+4)
+  // = 0.72. The second row only exists so that bucket has a non-empty prefix.
+  const rows = [
+    row('p', 'm', T0 + 30 * MIN, { failure_code: 'SERVER' }),
+    row('p', 'm', T0 + 70 * MIN),
+  ]
+  const opts = { bucketMs: HOUR, labelMs: 2 * HOUR, minEvidenceSamples: 0, now: T0 + 3 * HOUR }
+  const base = buildAccuracyPanel(rows, opts)
+  const tight = buildAccuracyPanel(rows, { ...opts, priorSuccess: 0.5, priorWeight: 8 })
+  // The failure row's weight is decayed (not exactly 1), so derive the
+  // denominator from the panel instead of hardcoding it.
+  const w = base[0].hops[0].ev.effectiveSamples
+  assert.ok(Math.abs(base[0].hops[0].ev.successRate - (0.9 * 4) / (w + 4)) < 1e-12)
+  assert.ok(Math.abs(tight[0].hops[0].ev.successRate - (0.5 * 8) / (w + 8)) < 1e-12)
+  assert.ok(tight[0].hops[0].ev.successRate < base[0].hops[0].ev.successRate)
+})
+
 test('metrics: quantile, blended, spearman, brier, mae, calibration', () => {
   assert.equal(quantile([4, 1, 3, 2], 0.5), 2)
   assert.equal(blended(100, 200), 140)

@@ -85,6 +85,12 @@ function variants() {
     { name: 'cost-first', halfLife: 24, weights: defaultWeights('cost-first'), kind: 'hardFail', worstShare: 0.6 },
     { name: 'tier-first', halfLife: 24, weights: defaultWeights('tier-first'), kind: 'hardFail', worstShare: 0.6 },
     { name: 'latencyRef=5000', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, ctx: { latencyRefMs: 5000 } },
+    // Success-rate prior calibration (the reliability dimension is the most
+    // over-confident one in the baseline: predicted 0.97, realized 0.56-0.62).
+    { name: 'prior=.7/w4', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, priorSuccess: 0.7 },
+    { name: 'prior=.5/w4', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, priorSuccess: 0.5 },
+    { name: 'prior=.9/w8', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, priorWeight: 8 },
+    { name: 'prior=.9/w2', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, priorWeight: 2 },
     { name: 'worst=topHalf', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, worstMode: 'topHalf' },
     { name: 'freshness=0', halfLife: 24, weights: defaultWeights('balanced', { freshness: 0 }), kind: 'hardFail', worstShare: 0.6 },
     { name: 'topHalf+freshness0', halfLife: 24, weights: defaultWeights('balanced', { freshness: 0 }), kind: 'hardFail', worstShare: 0.6, worstMode: 'topHalf' },
@@ -99,20 +105,28 @@ function variants() {
   return out
 }
 
+/** A panel is identified by every option that changes its evidence. */
+function panelKey(variant) {
+  return [variant.halfLife, variant.priorSuccess ?? '', variant.priorWeight ?? ''].join('|')
+}
 const panels = new Map()
-for (const hours of new Set(variants().map(v => v.halfLife))) {
+for (const variant of variants()) {
+  const key = panelKey(variant)
+  if (panels.has(key)) continue
   const panel = buildAccuracyPanel(rows, {
     bucketMs: bucketMin * 60_000,
     labelMs: labelHours * HOUR,
     windowMs: windowDays * 24 * HOUR,
-    halfLifeMs: hours * HOUR,
+    halfLifeMs: variant.halfLife * HOUR,
     minEvidenceSamples: minEvidence,
+    priorSuccess: variant.priorSuccess,
+    priorWeight: variant.priorWeight,
   })
-  panels.set(hours, panel)
-  console.log(`panel halfLife=${hours}h buckets=${panel.length}`)
+  panels.set(key, panel)
+  console.log(`panel ${key} buckets=${panel.length}`)
 }
 
-const firstPanel = panels.get(24) ?? [...panels.values()][0]
+const firstPanel = panels.get(panelKey(variants()[0])) ?? [...panels.values()][0]
 if (!firstPanel || firstPanel.length === 0) {
   console.log('no usable panel (not enough rows before the first bucket)')
   process.exit(0)
@@ -171,7 +185,7 @@ console.log('variant                    | trainRegret trainFail top1 | evalRegre
 const allVariants = variants()
 const results = []
 for (const variant of allVariants) {
-  const panel = panels.get(variant.halfLife) ?? firstPanel
+  const panel = panels.get(panelKey(variant)) ?? firstPanel
   const vSplit = splitBuckets(panel, trainRatio)
   const train = rowsFor(variant, vSplit.train)
   const evalMetrics = rowsFor(variant, vSplit.eval)
