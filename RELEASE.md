@@ -33,7 +33,7 @@
    └── assets/icon-180.png
    ```
 
-   压缩包本身可以是 `dsh-smart-provider-<version>.tgz`（文件名沿用不带 scope 的短名，仅 npm 包名带 scope）；生成后先解包核对 `package/package.json` 与上述目录齐全。
+   压缩包本身沿用不带 scope 的短名 `dsh-smart-provider-<version>.tgz`（仅 npm 包名带 scope；注意 `npm pack` 对 scoped 包会产出 `pengtang1024-dsh-smart-provider-<version>.tgz`，上传前重命名为短名，或直接用既有 Release 附件）。生成后先解包核对 `package/package.json` 与上述目录齐全。
 3. 用 `gh release create v<version> <tgz> --title "v<version>" ...` 或 GitHub 网页新建 Release，把 `.tgz` 作为附件上传，记下附件直链（形如 `https://github.com/pengtang1024/dsh-smart-provider/releases/download/v<version>/<asset>.tgz`）。
 4. 只有附件确实上传成功后，才把该直链填入 awesome-dsh-plugin 条目的 `tarball:`；不要预填占位 URL。没有 Release 包时删掉/注释 `tarball`，让市场回退到 GitHub 源码归档。
 5. `icon` 只接受 GitHub 托管的位图（png / jpg / jpeg / webp）。本仓库的 `assets/icon-180.png` 由 `icon.svg` 渲染而来，条目里填它的 `raw.githubusercontent.com` 直链即可（SVG 本身不符合位图约束，不要直接填 `icon.svg`）。
