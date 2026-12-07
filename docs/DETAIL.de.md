@@ -27,7 +27,7 @@ Ein als `smart` Route registrierter Meta-Provider. Er ruft selbst keine LLM-API 
 
 ## Installation
 
-Die Installationseinheit ist ein Bundle: der Markt installiert das öffentliche npm-Paket `dsh-smart-provider` (npm-first); für die lokale Entwicklung erledigt `dsh plugin --profile <profile> add link:<dieses Verzeichnis>` (oder „Plugin hinzufügen“ in der Oberfläche) Abhängigkeiten, Bundle-Auswahl und Patch-Zeile gemeinsam. Ein lokales Verzeichnis wird als `link:` gespeichert, Quelländerungen wirken ohne Neuinstallation; deinstalliert wird mit `remove dsh-smart-provider`. Nach der Aktivierung sollte das Host-Log `registered smart adapter with N chain keys` und `discovered N neutral auto hop(s)` zeigen. Laufzeitvertrag: nur der `llm`-Dienst ist zwingend; DSH-Pakete werden über Manifest-Anker aufgelöst, sodass ein verlinktes Bundle in jedem Profil funktioniert.
+Die Installationseinheit ist ein Bundle: der Markt installiert das öffentliche npm-Paket `@pengtang1024/dsh-smart-provider` (npm-first); für die lokale Entwicklung erledigt `dsh plugin --profile <profile> add link:<dieses Verzeichnis>` (oder „Plugin hinzufügen“ in der Oberfläche) Abhängigkeiten, Bundle-Auswahl und Patch-Zeile gemeinsam. Ein lokales Verzeichnis wird als `link:` gespeichert, Quelländerungen wirken ohne Neuinstallation; deinstalliert wird mit `remove @pengtang1024/dsh-smart-provider`. Nach der Aktivierung sollte das Host-Log `registered smart adapter with N chain keys` und `discovered N neutral auto hop(s)` zeigen. Laufzeitvertrag: nur der `llm`-Dienst ist zwingend; DSH-Pakete werden über Manifest-Anker aufgelöst, sodass ein verlinktes Bundle in jedem Profil funktioniert.
 
 ## Konfiguration
 

@@ -25,7 +25,7 @@ Un méta-fournisseur enregistré comme route `smart`. Il n'appelle lui-même auc
 
 ## Installation
 
-L'unité d'installation est un bundle : le marché installe le paquet npm public `dsh-smart-provider` (npm-first) ; pour le développement local, `dsh plugin --profile <profile> add link:<ce répertoire>` (ou « Ajouter un plugin » dans l'interface) traite ensemble dépendances, sélection du bundle et ligne de patch. Un répertoire local est enregistré en `link:` : les modifications du code prennent effet sans réinstallation ; la désinstallation se fait avec `remove dsh-smart-provider`. Après activation, le journal de l'hôte doit afficher `registered smart adapter with N chain keys` et `discovered N neutral auto hop(s)`. Contrat d'exécution : seul le service `llm` est requis ; les paquets DSH se résolvent via des ancres de manifeste, donc un bundle lié fonctionne dans n'importe quel profil.
+L'unité d'installation est un bundle : le marché installe le paquet npm public `@pengtang1024/dsh-smart-provider` (npm-first) ; pour le développement local, `dsh plugin --profile <profile> add link:<ce répertoire>` (ou « Ajouter un plugin » dans l'interface) traite ensemble dépendances, sélection du bundle et ligne de patch. Un répertoire local est enregistré en `link:` : les modifications du code prennent effet sans réinstallation ; la désinstallation se fait avec `remove @pengtang1024/dsh-smart-provider`. Après activation, le journal de l'hôte doit afficher `registered smart adapter with N chain keys` et `discovered N neutral auto hop(s)`. Contrat d'exécution : seul le service `llm` est requis ; les paquets DSH se résolvent via des ancres de manifeste, donc un bundle lié fonctionne dans n'importe quel profil.
 
 ## Configuration
 

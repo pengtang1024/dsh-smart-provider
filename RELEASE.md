@@ -9,7 +9,7 @@
 | 社区市场 | [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 仓库的 `data/plugins/<owner>__<repo>.yml` | 向该仓库提 PR 新增 YAML；站点/市场自动收录（通常一天内）。不要向市场应用仓库提条目。 |
 | 官方 format-1 索引 | `@deepseek-ai/dsh-plugin-market` / Web Discover 页 / `plugin_market` 工具 | 无中央条目仓库，默认零索引源，工具只读；本节 PR 不会生成 format-1 条目。Discover 页仅可用作查看入口。 |
 
-安装来源优先级：**npm 包 → 作者在 GitHub Release 提供的 `.tgz` 预构建包 → GitHub 源码归档**。本包以公共 npm 包发布（`dsh-smart-provider`、`publishConfig.access=public`），市场条目按 npm-first 填写；`tarball` 只在 Release 附件上传成功后填写，且必须与当前版本同号，未上传时保持注释、不写占位 URL。**某一具体版本是否已上架 npm / 是否已挂 Release 附件，以 npm registry 与 Release 页面为准**（核对命令：`npm view dsh-smart-provider version`、`gh release view v<version>`），文档不预写结论。
+安装来源优先级：**npm 包 → 作者在 GitHub Release 提供的 `.tgz` 预构建包 → GitHub 源码归档**。本包以公共 scoped npm 包发布（`@pengtang1024/dsh-smart-provider`、`publishConfig.access=public`；GitHub Packages 强制要求 `@owner/name`），市场条目按 npm-first 填写；`tarball` 只在 Release 附件上传成功后填写，且必须与当前版本同号，未上传时保持注释、不写占位 URL。**某一具体版本是否已上架 npm / 是否已挂 Release 附件，以 npm registry 与 Release 页面为准**（核对命令：`npm view @pengtang1024/dsh-smart-provider version`（npmjs.com）、`gh release view v<version>`），文档不预写结论。
 
 ## 二、打 GitHub Release 与 `.tgz` 预构建包
 
@@ -33,7 +33,7 @@
    └── assets/icon-180.png
    ```
 
-   压缩包本身可以是 `dsh-smart-provider-<version>.tgz`；生成后先解包核对 `package/package.json` 与上述目录齐全。
+   压缩包本身可以是 `dsh-smart-provider-<version>.tgz`（文件名沿用不带 scope 的短名，仅 npm 包名带 scope）；生成后先解包核对 `package/package.json` 与上述目录齐全。
 3. 用 `gh release create v<version> <tgz> --title "v<version>" ...` 或 GitHub 网页新建 Release，把 `.tgz` 作为附件上传，记下附件直链（形如 `https://github.com/pengtang1024/dsh-smart-provider/releases/download/v<version>/<asset>.tgz`）。
 4. 只有附件确实上传成功后，才把该直链填入 awesome-dsh-plugin 条目的 `tarball:`；不要预填占位 URL。没有 Release 包时删掉/注释 `tarball`，让市场回退到 GitHub 源码归档。
 5. `icon` 只接受 GitHub 托管的位图（png / jpg / jpeg / webp）。本仓库的 `assets/icon-180.png` 由 `icon.svg` 渲染而来，条目里填它的 `raw.githubusercontent.com` 直链即可（SVG 本身不符合位图约束，不要直接填 `icon.svg`）。

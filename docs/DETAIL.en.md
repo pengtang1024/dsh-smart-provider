@@ -25,7 +25,7 @@ A meta-provider registered as the `smart` route. It calls no model API itself â€
 
 ## Installation
 
-The install unit is a bundle: the marketplace installs the public npm package `dsh-smart-provider` (npm-first); for local development, `dsh plugin --profile <profile> add link:<this directory>` (or "Add plugin" in the UI) handles dependencies, bundle selection and the patch line together. A local directory is stored as `link:`, so source edits take effect without reinstalling; uninstall with `remove dsh-smart-provider`. After activation the host log should show `registered smart adapter with N chain keys` and `discovered N neutral auto hop(s)`. Runtime contract: only the `llm` service is hard-required; DSH packages resolve through manifest anchors, so a linked bundle works in any profile.
+The install unit is a bundle: the marketplace installs the public npm package `@pengtang1024/dsh-smart-provider` (npm-first); for local development, `dsh plugin --profile <profile> add link:<this directory>` (or "Add plugin" in the UI) handles dependencies, bundle selection and the patch line together. A local directory is stored as `link:`, so source edits take effect without reinstalling; uninstall with `remove @pengtang1024/dsh-smart-provider`. After activation the host log should show `registered smart adapter with N chain keys` and `discovered N neutral auto hop(s)`. Runtime contract: only the `llm` service is hard-required; DSH packages resolve through manifest anchors, so a linked bundle works in any profile.
 
 ## Configuration
 

@@ -50,7 +50,7 @@
 
 ## 安装
 
-安装单位是组合包：`dsh plugin --profile <profile> add link:<本包目录>`（或插件页「添加插件」）会把依赖、`dsh.profile.bundles` 选中项与 patch 行一起处理。本地目录保存为 `link:`，源码改动即时生效、无需重装；卸载用 `remove dsh-smart-provider`。安装后 host 日志应出现 `registered smart adapter with N chain keys` 与 `discovered N neutral auto hop(s)`。
+安装单位是组合包：`dsh plugin --profile <profile> add link:<本包目录>`（或插件页「添加插件」）会把依赖、`dsh.profile.bundles` 选中项与 patch 行一起处理。本地目录保存为 `link:`，源码改动即时生效、无需重装；卸载用 `remove @pengtang1024/dsh-smart-provider`。安装后 host 日志应出现 `registered smart adapter with N chain keys` 与 `discovered N neutral auto hop(s)`。
 
 运行时只硬依赖 `llm` 服务：`sessions` / `commands` / `credentials` 通过 `ctx.get()` 按需读取，缺失时仅对应能力降级，不会让插件加载失败。所有 DSH 包经 `lib/dsh.js` 的 manifest 锚点解析，因此 `link:` 进任意 profile 都能工作。
 

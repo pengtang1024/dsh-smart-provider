@@ -9,7 +9,7 @@
 虚拟目录只暴露一个智能模型 `smart`。旧别名 `balanced` / `cost` / `speed` 是路线偏向而非独立目录条目——偏向入口为 `ranking.strategy`：`cost-first` 用真实价格证据把免费 hop 置前，`speed-first` 按已测 TTFT 升序、未测量排后，其余保持中性池顺序。
 
 ```bash
-dsh plugin --profile <profile> add dsh-smart-provider
+dsh plugin --profile <profile> add @pengtang1024/dsh-smart-provider
 ```
 
 ## 文档导航
@@ -111,7 +111,7 @@ registered smart adapter with N chain keys
 discovered N neutral auto hop(s) from live registry
 ```
 
-卸载：`dsh plugin --profile <profile> remove dsh-smart-provider`。
+卸载：`dsh plugin --profile <profile> remove @pengtang1024/dsh-smart-provider`。
 
 运行时依赖：
 

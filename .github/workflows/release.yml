@@ -8,10 +8,12 @@ on:
 permissions:
   contents: read
   id-token: write
+  packages: write
 
 jobs:
-  publish:
-    name: Publish to npm
+  # npmjs.com：继续用 Trusted Publishing（OIDC），与包名无关，无需改配置。
+  publish-npmjs:
+    name: Publish to npmjs.com
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,7 +42,29 @@ jobs:
           if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then echo "OIDC env: present"; else echo "OIDC env: MISSING"; fi
 
       # No NODE_AUTH_TOKEN: npm exchanges the GitHub OIDC token for a short-lived
-      # registry credential. The trusted publisher must be configured on
-      # npmjs.com first (package settings → Trusted Publisher → GitHub Actions).
+      # registry credential. Trusted publisher is configured on npmjs.com per
+      # package; scoped name @pengtang1024/dsh-smart-provider needs its own entry.
       - name: Publish
         run: npm publish --provenance --access public --loglevel=verbose
+
+  # GitHub Packages：强制要求 @owner/name，用 GITHUB_TOKEN 鉴权。
+  publish-github-packages:
+    name: Publish to GitHub Packages
+    runs-on: ubuntu-latest
+    needs: publish-npmjs
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: '@pengtang1024'
+
+      - name: Test
+        run: npm run test:unit
+
+      - name: Publish
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
