@@ -35,6 +35,9 @@ function row(over = {}) {
     input_tokens: 100,
     output_tokens: 50,
     estimated_cost_usd: 0.001,
+    // Cost-known is the ledger's own price_known flag (lib/cost-stats.js costOf):
+    // without it a fixture row would be UNKNOWN, not a $0.001 call.
+    price_known: true,
     failure_code: null,
     ...over,
   }

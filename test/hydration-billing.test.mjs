@@ -216,24 +216,58 @@ test('legacy rows with positive cost still replay as METERED', async () => {
 })
 
 // ---------------------------------------------------------------------------
-// Optional check: savings aggregation does not manufacture a fake amount for
-// no-price-table zero rows (already marked known:false / estimatedUsd:null).
+// Cost-known is the ledger's OWN price_known flag (same rule as
+// lib/hop-evidence.js:169). A placeholder `estimated_cost_usd: 0` written with
+// `price_known: false` means "no price for this route" — it is UNKNOWN, so it
+// must not become a free call, a $0.00 amount or a "saved" number. Only a row
+// that says `price_known: true` AND costs 0 is a real free call.
 // ---------------------------------------------------------------------------
 
-test('cost-stats savings: estimated zero rows keep known:false, no fake USD', async () => {
+test('cost-stats: price_known:false zero rows stay UNKNOWN (never free, never $0)', async () => {
   await withTempDir(async dir => {
     await writeFile(join(dir, 'cost.jsonl'), rows(3, at => row({
       at, priceKnown: false, estimated: true,
     })).join('\n') + '\n', 'utf8')
     const detail = readCostDetail(dir)
+    assert.equal(detail.savings.models.find(m => m.model === 'deepseek-flash'), undefined,
+      'an unpriceable row is not a free call, so it has nothing to report as saved')
+    const group = detail.byModel.find(g => g.model === 'deepseek-flash')
+    assert.equal(group.freeCalls, 0, 'unknown price never inflates freeCalls')
+    assert.equal(group.paidCalls, 0)
+    assert.equal(group.unknownCalls, 3)
+    assert.equal(group.costUsd, 0, 'nothing known was summed, and nothing was faked')
+    assert.equal(detail.timeline[0].unknownCalls, 3)
+    assert.equal(detail.rows[0].costUsd, null, 'the detail row keeps the unknown amount null')
+    assert.equal(detail.rows[0].costKnown, false)
+    const stats = readCostStats(dir)
+    assert.equal(stats.estimatedCostUsd, 0)
+    assert.equal(stats.freeCount, 0, 'a placeholder zero is not a free call')
+    assert.equal(stats.unknownCount, 3)
+  })
+})
+
+test('cost-stats: price_known:true with cost 0 IS a free call', async () => {
+  await withTempDir(async dir => {
+    await writeFile(join(dir, 'cost.jsonl'), rows(3, at => row({
+      at, priceKnown: true, cost: 0, estimated: true,
+    })).join('\n') + '\n', 'utf8')
+    const detail = readCostDetail(dir)
     const entry = detail.savings.models.find(m => m.model === 'deepseek-flash')
-    assert.ok(entry, 'zero-cost row is still counted as a free call in the report')
+    assert.ok(entry, 'a KNOWN zero is a free call and belongs in the savings report')
     assert.equal(entry.estimated, true)
-    assert.equal(entry.known, false)
+    assert.equal(entry.known, false, 'no comparable paid price -> no amount, never a fake 0')
     assert.equal(entry.estimatedUsd, null, 'never present an estimated 0 as saved money')
+    assert.equal(entry.freeCalls, 3)
+    const group = detail.byModel.find(g => g.model === 'deepseek-flash')
+    assert.equal(group.freeCalls, 3)
+    assert.equal(group.unknownCalls, 0)
+    assert.equal(group.costUsd, 0, 'a real $0 is a real 0')
+    assert.equal(detail.rows[0].costKnown, true)
+    assert.equal(detail.rows[0].costUsd, 0)
     const stats = readCostStats(dir)
     assert.equal(stats.estimatedCostUsd, 0)
     assert.equal(stats.freeCount, 3)
+    assert.equal(stats.unknownCount, 0)
   })
 })
 

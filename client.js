@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '2.28.0'
+    const PLUGIN_VERSION = '2.28.1'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -253,7 +253,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // metrics; old rows carry null, never a fabricated 0).
       const rowSchema = z.object({
         timestamp: z.string(), provider: z.string(), model: z.string(),
-        inputTokens: z.number(), outputTokens: z.number(), costUsd: z.number(),
+        inputTokens: z.number(), outputTokens: z.number(),
+        // An unknown price is null, not 0 — see lib/cost-stats.js costOf().
+        costUsd: z.number().nullable(),
+        // Old Hosts do not send costKnown: optional, so their pages still parse.
+        costKnown: z.boolean().optional(),
         failed: z.boolean(), requestId: z.string(),
         ttftMs: z.number().nullable(),
         durationMs: z.number().nullable(),
@@ -262,10 +266,16 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         firstTokenAt: z.string().nullable(),
         finishedAt: z.string().nullable(),
       })
-      const timelineSchema = z.object({ day: z.string(), calls: z.number(), costUsd: z.number(), failures: z.number() })
+      // unknownCalls: cost-unknown rows. Optional so an older Host (which does
+      // not aggregate them yet) still parses instead of failing the whole page.
+      const timelineSchema = z.object({
+        day: z.string(), calls: z.number(), costUsd: z.number(),
+        unknownCalls: z.number().optional(), failures: z.number(),
+      })
       const byModelSchema = z.object({
         provider: z.string(), model: z.string(), calls: z.number(), costUsd: z.number(),
         freeCalls: z.number(), paidCalls: z.number(), failedCalls: z.number(),
+        unknownCalls: z.number().optional(),
       })
       const savingSchema = z.object({
         model: z.string(), provider: z.string(), freeCalls: z.number(),
@@ -2683,6 +2693,21 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         if (!Number.isFinite(n)) return '—'
         return digits ? n.toFixed(digits) : String(Math.round(n))
       }
+      // 账本时间戳是 UTC ISO 串；直接截断会显示 UTC，UTC+8 用户看到的时间早 8
+      // 小时。这里按浏览器本地时区现算并自己 pad 拼接 —— 不用 toLocaleString，
+      // 各 locale 输出格式不一致（与下方 fmtClock 的 pad 口径一致）。
+      const fmtLocalTime = v => {
+        const at = Date.parse(str(v))
+        if (!Number.isFinite(at)) return '—'
+        const d = new Date(at)
+        const pad = n => String(n).padStart(2, '0')
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} `
+          + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+      }
+      // 成本列：未知价格显示「—」，绝不显示成 $0（真实免费才写 $0.000000）。
+      const fmtCost = r => (r?.costKnown === false || r?.costUsd == null
+        ? '—'
+        : `$${Number(r.costUsd).toFixed(6)}`)
       // 老账本行没有延迟字段：两列全缺时整组不渲染（远端 v2.6.2 HIG 交互）。
       const hasLatency = rows.some(r => r?.ttftMs != null || r?.tokensPerSecond != null)
       const columns = ['time', 'model', 'tokens', ...(hasLatency ? ['ttft', 'tps'] : []), 'cost', 'status']
@@ -2691,11 +2716,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('thead', null, h('tr', null, columns.map(k =>
             h('th', { key: k, style: S.th }, t(`cost.col.${k}`))))),
           h('tbody', null, list.map((r, i) => h('tr', { key: `${str(r?.requestId)}-${i}` },
-            [str(r?.timestamp).replace('T', ' ').slice(0, 19),
+            [fmtLocalTime(r?.timestamp),
              `${str(r?.provider)}/${str(r?.model)}`,
              `${Number(r?.inputTokens || 0)}+${Number(r?.outputTokens || 0)}`,
              ...(hasLatency ? [numOrDash(r?.ttftMs), numOrDash(r?.tokensPerSecond, 1)] : []),
-             `$${Number(r?.costUsd || 0).toFixed(6)}`,
+             fmtCost(r),
              r?.failed ? t('cost.failed') : t('cost.ok'),
             ].map((v, j) => h('td', { key: j, style: S.td }, v)))),
           ),
@@ -2746,9 +2771,19 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('cost.byModelTitle')),
           byModel.length === 0
             ? h('div', { style: S.muted }, t('cost.detailNone'))
-            : byModel.map(g => h('div', { key: `${str(g?.provider)}/${str(g?.model)}`, style: { padding: '3px 0' } },
-              h(KV, { k: `${str(g?.provider)}/${str(g?.model)}`, v: fmt(t, 'cost.byModelValue', { calls: Number(g?.calls) || 0, cost: Number(g?.costUsd || 0).toFixed(6) }) })),
-            ),
+            : byModel.map(g => {
+              // 整组成本未知（Host 侧 costUsd 只累加 price_known:true 的行）时显示
+              // 「—」，绝不把未知写成 $0.000000 —— 与明细行的 fmtCost 同口径。
+              // locale 模板里 "$" 与 {cost} 相邻，未知时把符号一并去掉。
+              const calls = Number(g?.calls) || 0
+              const groupCost = Number(g?.costUsd) || 0
+              const costUnknown = (Number(g?.unknownCalls) || 0) > 0 && groupCost === 0
+              return h('div', { key: `${str(g?.provider)}/${str(g?.model)}`, style: { padding: '3px 0' } },
+                h(KV, { k: `${str(g?.provider)}/${str(g?.model)}`, v: fmt(t, 'cost.byModelValue', {
+                  calls,
+                  cost: costUnknown ? '—' : groupCost.toFixed(6),
+                }).replace('$—', '—') }))
+            }),
         ),
         // ④ 节省账本（诚实标注，绝不编数字）
         h('div', { style: S.card },
@@ -4029,8 +4064,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       useEffect(() => {
         if (!costUiVisible || costReady) return
         let alive = true
+        // 直读 remote.smartProvider 会撞 Cordis inject 守卫并抛错（可选链挡不住
+        // 属性 getter）；崩一次 settings.section 即被 abdicate → 设置页空白。
+        // 项目内既定做法是 try/catch 软探测（同 CostPill:3542 / inject():6628）。
         const check = () => {
-          const svc = smartProvider ?? remote?.smartProvider
+          let svc = smartProvider
+          if (!svc) { try { svc = remote?.smartProvider } catch { svc = undefined } }
           if (svc && alive) { setCostReady(true); return true }
           return false
         }
@@ -4041,7 +4080,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         }, ms))
         return () => { alive = false; timers.forEach(clearTimeout) }
       }, [costUiVisible, costReady, smartProvider])
-      const activeCostService = costService ?? (costReady ? (remote?.smartProvider ?? smartProvider) : undefined)
+      let activeCostService = costService
+      if (!activeCostService && costReady) {
+        activeCostService = smartProvider
+        if (!activeCostService) { try { activeCostService = remote?.smartProvider } catch { activeCostService = undefined } }
+      }
 
       // No command channel. Data classes:
       //  1. static metadata  -> STATIC_* constants embedded above

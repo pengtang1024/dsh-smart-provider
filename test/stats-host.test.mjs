@@ -19,10 +19,12 @@ function tempDir() {
   return mkdtempSync(join(tmpdir(), 'dsh-stats-host-'))
 }
 
+/** A real priced row: `price_known: true` is what makes its cost KNOWN. */
 function row(timestamp, cost, provider = 'openai') {
   return JSON.stringify({
     timestamp, actual_provider: provider, actual_model: 'm',
-    input_tokens: 1, output_tokens: 1, estimated_cost_usd: cost, failure_code: null,
+    input_tokens: 1, output_tokens: 1, estimated_cost_usd: cost, price_known: true,
+    failure_code: null,
   })
 }
 
@@ -60,7 +62,8 @@ test('readCostStats respects an inclusive since boundary and excludes corrupt ro
     row(at, 2),
     row(after, 4),
     row('not-a-timestamp', 8),
-    JSON.stringify({ estimated_cost_usd: 16 }),
+    // Corrupt timestamp, but a KNOWN price: this case is about filtering, not pricing.
+    JSON.stringify({ estimated_cost_usd: 16, price_known: true }),
   ].join('\n') + '\n')
 
   const all = readCostStats(dir)

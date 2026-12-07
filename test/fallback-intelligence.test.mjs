@@ -167,13 +167,21 @@ function makeAdapter({ routes, routeCount = 0, prefix = 'prov', modelPrefix = 'm
       }
     : baseRuntime
   const meter = fakeMeter()
+  // P3 cost gate: the discovered routes this harness fabricates are NOT free
+  // assets (no free signal, no zero-price table row), so the automatic
+  // last-resort round only reaches them when the user explicitly allows a paid
+  // fallback. These cases test the ROUND mechanics (budget, ordering, early
+  // stop), not the cost gate itself.
+  const effectiveRanking = ranking === undefined
+    ? { routing: { allowPaidFallback: true } }
+    : ranking
   const adapter = new SmartAdapter({
     runtime,
     chains,
     meter,
     logger: { warn: (...args) => warnings.push(format(...args)), error: () => {} },
     ...(config === undefined ? {} : { config }),
-    ...(ranking === undefined ? {} : { ranking }),
+    ranking: effectiveRanking,
     ...(health === undefined ? {} : { health }),
   })
   adapter.routes = discovered
@@ -225,6 +233,9 @@ test('one request stamps every attempt row with the same request_id', adapterOnl
       chains: CONFIGURED_CHAIN,
       meter,
       logger: { warn() {}, error() {} },
+      // r1/m1 + r2/m2 are not free assets: the last-resort round reaches them
+      // only because paid fallback is explicitly enabled (P3 cost gate).
+      ranking: { routing: { allowPaidFallback: true } },
     })
     adapter.routes = [
       { provider: 'r1', models: ['m1'] },
@@ -683,6 +694,10 @@ test('outcome history orders the fallback: successes > no history > only failure
   // of merely ordering it last. Ordering it last still let the capped budget
   // spend real requests on it, which the ledger already proves will fail.
   const ranking = {
+    // p-paid-good/m-paid-good is a PAID hop, so it exists in this round only
+    // under the explicit opt-in (P3 cost gate); free-first ordering still keeps
+    // every free hop ahead of it.
+    routing: { allowPaidFallback: true },
     outcomeEvidence: {
       'hop:p-good/m-free-good': { ok: 5, fail: 0 },
       'hop:p-tie/m-free-tie': { ok: 2, fail: 0 },
@@ -717,6 +732,26 @@ test('outcome history orders the fallback: successes > no history > only failure
   ], 'the 0-success/7-failure route is never dispatched')
   assert.ok(warnings.some(w => w.includes('falling back to 5 of 5')),
     'five candidates survive eviction (p-bad is not planned)')
+})
+
+test('paid-only discovered routes never enter the last-resort round without allowPaidFallback', adapterOnly, async () => {
+  // The 2026-12 billing incident: two configured free x-opencode-free hops were
+  // not dispatchable, the round fell back to the discovered pool, and the ONE
+  // provider with a live account was the paid deepseek-account route — 122 of
+  // 131 calls were billed while the user believed he was on a free model.
+  // Without the explicit opt-in a paid hop must never be planned.
+  // Empty ranking = no `routing.allowPaidFallback`, i.e. the shipped default.
+  const { runtime, adapter, warnings } = makeAdapter({
+    routeCount: 3,
+    fallbackCodes: ['SERVER'],
+    ranking: {},
+  })
+  const chunks = await collect(adapter)
+  assert.deepEqual(runtime.calls, [CONFIGURED_HOP],
+    'only the configured hop is dispatched: no paid route is silently selected')
+  assert.equal(chunks.at(-1)?.reason?.kind, 'error', 'no attempt -> the legacy final error')
+  assert.ok(!warnings.some(w => w.includes('discovered hop(s)')),
+    'a filtered-empty round is never announced as a fallback round')
 })
 
 test('no outcome evidence keeps the exact discovery order (free-first, then index)', adapterOnly, async () => {

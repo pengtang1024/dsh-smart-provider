@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2.28.1
+
+修复版本（2.28.0 → 2.28.1，2026-12-07）：账单止血版。2.28.0 的「只允许免费资产进兜底」契约只压在最末兜底轮，主链回退漏了同一道闸门，配置链免费路由不可调度时唯一有账号的付费模型被静默派发（单日 93% 流量走付费）；同时 `price_known:false` 的占位 0 被当成免费，账单页把未知成本显示成 `$0.000000`，成本明细时间还按 UTC 截断。本版把闸门补到主链回退、成本是否已知统一按账本 `price_known` 判定，并修掉设置页白屏。
+
+### 修复
+
+- **主链回退不再静默选中付费路由（`lib/adapter.js`）**：`#planFallbackAttempts` 新增免费闸门——只有 `isFreeRoute()` 为真的 hop 才允许进入自动回退，除非用户显式开启新增配置 `ranking.routing.allowPaidFallback: true`（默认 `false`，`lib/ranking.js` 显式声明）；过滤后为空时返回零 attempt 并打印 `smart: no FREE route is dispatchable ...` 诊断，绝不回退到未过滤列表。此前 P3 契约只压在最末兜底轮，主链回退漏了，导致配置链免费路由不可调度时，唯一有账号的付费模型（`deepseek-account/deepseek-flash`）被静默派发，单日 93% 流量走付费。
+- **未知成本不再被当成免费（`lib/cost-stats.js`）**：成本是否已知的唯一判据改为账本 `price_known === true`（与 `lib/hop-evidence.js:169` 一致）。`price_known:false` + `estimated_cost_usd:0` 的占位 0 一律视为未知，不计入 `freeCalls`、不计入 `costUsd`、不进 savings 免费模型，单列 `unknownCalls`。
+- **成本明细时间按本地时区显示（`client.js`）**：原先直接截断 UTC 字符串显示，UTC+8 下差 8 小时；改为按浏览器本地时区现算并自行 pad（不用 `toLocaleString`，避免各 locale 输出格式不一致）。
+- **未知成本显示 `—` 而非 `$0.000000`（`client.js`）**：明细行按 `costKnown`、按模型分组按 `unknownCalls` 判定，未知一律显示 `—`，只有已知免费才写 `$0.000000`。
+- **设置页白屏修复（`client.js`）**：`SmartSettingsSection` 直读 `remote.smartProvider` 会撞 Cordis inject 守卫抛错，崩一次 `settings.section` 即被 abdicate → 整页空白；改为项目既定的 try/catch 软探测（同 `CostPill` / `inject()`），两处读取点均覆盖。
+
+### 验证
+
+- `npm run test:unit`：tests 577 / pass 517 / fail 0 / skipped 60，EXIT=0
+- `node --check client.js`、`node --check lib/adapter.js`、`node --check lib/cost-stats.js`、`node --check lib/ranking.js` 逐个执行：EXIT=0
+- `npm pack` 产物解包核对：`package/package.json` 的 version 为 2.28.1，`package/lib/`、`package/client.js`、`package/registry/` 均存在
+
 ## 2.28.0
 
 功能版本（2.27.0 → 2.28.0，2026-12-06）：路由打分从单一效率维度升级为 provider/model 级多维证据，未知成本与已知免费显式区分，补上会话缓存亲和、任务类型权重收缩、账本分片增量读取与任务类型记录，并用离线回放锁定聚合算法与死路由清理。
