@@ -31,7 +31,7 @@
 
 ## Способы настройки
 
-`chains`, `accounts`, `ranking` и `ranking.routing` — volatil-конфигурации; изменения вступают в силу сразу. Конфигурация routing вложена в `ranking.routing` (schema.js:62-67) с полями `enabled` / `strategy` / `tierPolicy` / `weights` / `positionOverrides` / `tierLimit` / `longContextTokens` / `dynamicAuto`. Текущей нейтральной.weighting с четырьмя факторами по .25 нет; предпочтение задаёт `ranking.strategy`. Явный ключ `chains` и `*` имеют приоритет над `dynamicAuto`; собственные маршруты объявляются только в `registry/custom-routes.user.yaml`.
+`chains`, `accounts`, `ranking` и `ranking.routing` — volatil-конфигурации; изменения вступают в силу сразу. Конфигурация routing вложена в `ranking.routing` (schema.js:62-67) с полями `enabled` / `strategy` / `tierPolicy` / `weights` / `positionOverrides` / `tierLimit` / `longContextTokens` / `dynamicAuto`. По умолчанию `ranking.routing` равен `enabled:true` / `balanced` / нейтральной взвешивающей схеме с четырьмя факторами по 0.25; предпочтение задаёт `ranking.strategy`. Явный ключ `chains` и `*` имеют приоритет над `dynamicAuto`; собственные маршруты объявляются только в `registry/custom-routes.user.yaml`.
 
 Справочник для разработчиков: [`README.md`](../README.md) и [`docs/design/`](design/) (контракт маршрутизации / уровни здоровья / стоимость и ранжирование / конфигурация / ограничения). Старые проектные заметки в `docs/` — это архивная история, не актуальный контракт.
 
