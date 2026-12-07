@@ -444,3 +444,125 @@ genTest('C3-5b: gen with anchor-less app-managed cordis degrades honestly (exit 
     rmDir(home, { recursive: true, force: true })
   }
 })
+
+// ---------------------------------------------------------------------------
+// P0 regression: a DECLARED zero cache rate is free, not "missing"
+// ---------------------------------------------------------------------------
+// Bug: resolveEffectivePrice() gated on `price[key] > 0`, so a real free row
+// (input/output/cacheRead = 0) fell through to the neutral step and every
+// genuinely free route scored the neutral cost factor 0.5 — i.e. "cost
+// unknown" — losing to any cheaper-than-median paid route. buildPricing()
+// writing cacheRead:0 everywhere made the mirror-image mistake on the billing
+// side. Both are pinned here: 0 must mean free, null must mean "fall back".
+
+test('P0: declared cacheRead:0 is a real free declaration, null falls back to input', () => {
+  // Child process, same reason as the ordering test below: lib/ranking.js
+  // imports lib/pricing.js without a query string, so the default-table module
+  // instance is already cached by this point and an in-process env override is
+  // invisible to it. A fresh module graph is the honest way to assert this.
+  const dir = mkdtempSync(join(tmpdir(), 'pricing-zero-'))
+  try {
+    const file = join(dir, 'zero.json')
+    writeFileSync(file, JSON.stringify({
+      entries: [
+        // Explicit zero: cache reads are free.
+        { provider: 'zero-co', model: 'm', input: 3e-6, output: 1.2e-5, cacheRead: 0 },
+        // null: not declared -> bill cache reads at the input rate.
+        { provider: 'null-co', model: 'm', input: 3e-6, output: 1.2e-5, cacheRead: null },
+        // Fully free row: the free-chain case the bug demoted.
+        { provider: 'free-co', model: 'm', input: 0, output: 0, cacheRead: 0 },
+      ],
+    }), 'utf8')
+
+    const script = `
+      const { priceFor, estimateCost } = await import(${JSON.stringify(join(HERE, '..', 'lib', 'pricing.js'))})
+      const { resolveEffectivePrice, estimateTypicalCost } = await import(${JSON.stringify(join(HERE, '..', 'lib', 'ranking.js'))})
+      const usage = { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 9000, cacheWriteTokens: 0 }
+      process.stdout.write(JSON.stringify({
+        zeroCache: resolveEffectivePrice({ provider: 'zero-co' }, 'm', 'cacheRead'),
+        nullCache: resolveEffectivePrice({ provider: 'null-co' }, 'm', 'cacheRead'),
+        zeroCost: estimateCost(usage, 'zero-co', 'm').estimatedCostUsd,
+        nullCost: estimateCost(usage, 'null-co', 'm').estimatedCostUsd,
+        freeEst: estimateTypicalCost({ provider: 'free-co' }, 'm', {}),
+        freeTier: priceFor('free-co', 'm').priceTier,
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, DSH_SMART_PRICING_FILE: file },
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, 'child process must succeed; stderr: ' + (r.stderr || ''))
+    const out = JSON.parse(r.stdout)
+
+    // A declared zero must resolve as table data with known:true.
+    assert.equal(out.zeroCache.usdPerToken, 0, 'declared cacheRead:0 must stay 0 (free), not fall back to input')
+    assert.equal(out.zeroCache.source, 'table')
+    assert.equal(out.zeroCache.known, true)
+
+    // A null field must still fall back to the input rate.
+    assert.equal(out.nullCache.usdPerToken, 3e-6, 'undeclared cacheRead must fall back to input')
+    assert.equal(out.nullCache.source, 'fallback')
+
+    // Billing side must agree with the ranking side (same rule, one source).
+    // Float tolerance: the two sides sum in a different order.
+    const near = (actual, expected) => Math.abs(actual - expected) <= 1e-12
+    assert.ok(near(out.zeroCost, 1000 * 3e-6 + 100 * 1.2e-5),
+      'declared cacheRead:0 must bill cache tokens at 0 (got ' + out.zeroCost + ')')
+    assert.ok(near(out.nullCost, (1000 + 9000) * 3e-6 + 100 * 1.2e-5),
+      'undeclared cacheRead must bill cache tokens at the input rate (got ' + out.nullCost + ')')
+
+    // The free row is rankable and prices at zero (this is what the bug broke).
+    assert.equal(out.freeEst.known, true, 'a zero-priced row must be KNOWN, not unknown')
+    assert.equal(out.freeEst.rankable, true)
+    assert.equal(out.freeEst.usdPerTypicalToken, 0)
+    assert.equal(out.freeTier, 'free')
+  } finally {
+    rmDir(dir, { recursive: true, force: true })
+  }
+})
+
+test('P0: cost factor puts a genuinely free route first, never the neutral 0.5', () => {
+  // Runs in a CHILD PROCESS on purpose: lib/ranking.js imports lib/pricing.js
+  // without a query string, so by this point in the file the default-table
+  // instance is already cached and an in-process env override cannot reach it.
+  // A child gets a clean module graph, which is the only honest way to assert
+  // this ordering without weakening the assertion.
+  const dir = mkdtempSync(join(tmpdir(), 'pricing-order-'))
+  try {
+    const file = join(dir, 'tiers.json')
+    writeFileSync(file, JSON.stringify({
+      entries: [
+        { provider: 'free-co', model: 'm', input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        { provider: 'cheap-co', model: 'm', input: 3e-7, output: 1.2e-6, cacheRead: 3e-8 },
+        { provider: 'mid-co', model: 'm', input: 1e-6, output: 4e-6, cacheRead: 1e-7 },
+        { provider: 'high-co', model: 'm', input: 3e-6, output: 1.2e-5, cacheRead: 3e-7 },
+      ],
+    }), 'utf8')
+
+    const script = `
+      const { scoreAccounts } = await import(${JSON.stringify(join(HERE, '..', 'lib', 'ranking.js'))})
+      const accounts = ['free-co', 'cheap-co', 'mid-co', 'high-co'].map(provider => ({ id: provider, provider }))
+      const scored = scoreAccounts(accounts, 'm', { enabled: true, strategy: 'cost-first' })
+      const cost = Object.fromEntries(scored.map(i => [i.account.id, i.factors.cost]))
+      const order = [...scored].sort((a, b) => b.score - a.score).map(i => i.account.id)
+      process.stdout.write(JSON.stringify({ cost, order }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, DSH_SMART_PRICING_FILE: file },
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, 'child process must succeed; stderr: ' + (r.stderr || ''))
+    const { cost, order } = JSON.parse(r.stdout)
+
+    assert.equal(order[0], 'free-co', 'a free route must lead a cost-first ranking')
+    assert.ok(cost['free-co'] > cost['cheap-co'], 'free must outrank a cheap paid route')
+    assert.ok(cost['cheap-co'] > cost['mid-co'], 'cheaper must outrank dearer')
+    assert.ok(cost['mid-co'] > cost['high-co'], 'dearer must sink')
+    assert.equal(cost['high-co'], 0, 'the dearest route keeps the bottom of the range')
+    for (const [id, factor] of Object.entries(cost)) {
+      assert.notEqual(factor, 0.5, `${id} must not sit on the neutral cost factor`)
+    }
+  } finally {
+    rmDir(dir, { recursive: true, force: true })
+  }
+})
