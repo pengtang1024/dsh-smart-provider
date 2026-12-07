@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Smart Provider",
+    "zh": "智能模型路由"
+  },
+  "description": {
+    "en": "A DSH meta-provider that routes requests across configured models and accounts with smart routing, account pooling, cost statistics, and layered health management.",
+    "zh": "在已配置模型与账号间智能路由的 DSH 元提供商，提供账号池、成本统计与三层健康管理。"
+  },
+  "metadata": {
+    "categories": {
+      "model": {
+        "title": {
+          "en": "Models & Providers",
+          "zh": "模型与账号接入"
+        }
+      }
+    },
+    "labels": {},
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "@pengtang1024/dsh-smart-provider",
+      "title": {
+        "en": "Smart Provider",
+        "zh": "智能模型路由"
+      },
+      "description": {
+        "en": "One smart virtual model over every configured model and account: ranking-based routing, account pooling, cost statistics and layered health management. Balanced / Economy / Efficient are ranking.strategy biases, not separate models; 6 thinking efforts are chosen via defaultEffort.",
+        "zh": "一个 smart 虚拟模型统管全部已配置模型与账号：按排序智能选路、账号池、成本统计与三层健康管理。均衡/省钱/效率是 ranking.strategy 偏向而非独立模型，6 档思考强度由 defaultEffort 独立选择。"
+      },
+      "icon": "https://raw.githubusercontent.com/pengtang1024/dsh-smart-provider/master/assets/icon-180.png",
+      "author": "pengtang1024",
+      "homepage": "https://github.com/pengtang1024/dsh-smart-provider",
+      "repository": {
+        "url": "https://github.com/pengtang1024/dsh-smart-provider"
+      },
+      "metadata": {
+        "category": "model",
+        "keywords": [
+          "dsh-plugin",
+          "deepseek-harness",
+          "smart-provider",
+          "model-router",
+          "meta-provider",
+          "failover",
+          "模型路由",
+          "智能调度",
+          "成本统计"
+        ],
+        "labels": [],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "3.0.0",
+          "publishTimestamp": 1796648372,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 <0.4.0-0"
+          }
+        },
+        {
+          "version": "2.28.3",
+          "publishTimestamp": 1796646853,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 <0.4.0-0"
+          }
+        }
+      ]
+    }
+  ]
+}
