@@ -485,3 +485,51 @@ test('buildHopEvidence: recovery window comes from retry_after_ms and limit even
   assert.equal(scoreHop('hop:p/q', { 'hop:p/q': ev }, { enabled: true, strategy: 'balanced' }, { now: NOW }).gated, true)
 })
 
+
+test('scoreHop: a dimension weighted to zero cannot dominate through worst-of', () => {
+  const base = {
+    ok: 50, fail: 0, successRate: 0.99, effectiveSamples: 50,
+    latency: { p50: 100, p90: 150, samples: 50 },
+    latencyCold: { p50: 100, p90: 150, samples: 50 },
+    outputSpeed: { p50: 30, p90: 40, samples: 50 },
+    cacheHitRatio: 0.2, cacheSamples: 50,
+    costUsd: 0, costKnown: true, knownCostSamples: 50, unknownCostSamples: 0,
+    failures: { limitWeight: 0, invalidWeight: 0, otherFailWeight: 0 },
+    trend: { recentOk: 0, recentTotal: 0, priorOk: 0, priorTotal: 0 },
+    lastSeen: NOW,
+  }
+  const slow = {
+    ...base,
+    latency: { p50: 20_000, p90: 30_000, samples: 50 },
+    latencyCold: { p50: 20_000, p90: 30_000, samples: 50 },
+  }
+  const ctx = { now: NOW, costRange: { lo: 0, hi: 0, any: false } }
+  const disabled = { strategy: 'balanced', hopWeights: { latency: 0 } }
+  const slowDisabled = scoreHop('hop:p/slow', { 'hop:p/slow': slow }, disabled, ctx)
+  const fastDisabled = scoreHop('hop:p/fast', { 'hop:p/fast': base }, disabled, ctx)
+  assert.equal(slowDisabled.dimensions.latency.weight, 0)
+  assert.ok(Math.abs(slowDisabled.score - fastDisabled.score) < 1e-12,
+    'a disabled latency dimension must not change the score')
+
+  const enabled = { strategy: 'balanced' }
+  const slowEnabled = scoreHop('hop:p/slow', { 'hop:p/slow': slow }, enabled, ctx)
+  const fastEnabled = scoreHop('hop:p/fast', { 'hop:p/fast': base }, enabled, ctx)
+  assert.ok(fastEnabled.score > slowEnabled.score, 'when enabled, latency still counts')
+})
+
+test('replay hardFail: zero-weight dimensions stay out of the worst-of term', async () => {
+  const { rankCandidates } = await import('../lib/replay-scoring.mjs')
+  const weights = resolveHopWeights('balanced', { latency: 0 })
+  const dims = latencyValue => ({
+    latency: { value: latencyValue, confidence: 1 },
+    reliability: { value: 0.9, confidence: 1 },
+  })
+  const candidates = [
+    { order: 0, failed: false, ttft: 500, dimensions: dims(0.01) },
+    { order: 1, failed: false, ttft: 500, dimensions: dims(1) },
+  ]
+  const ranked = rankCandidates('hardFail', candidates, weights)
+  assert.equal(ranked[0].candidate.order, 0,
+    'with latency disabled the scores tie and the attempted order is kept')
+  assert.ok(Math.abs(ranked[0].score - ranked[1].score) < 1e-12)
+})
