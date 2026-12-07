@@ -9,6 +9,8 @@
 | 社区市场 | [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 仓库的 `data/plugins/<owner>__<repo>.yml` | 向该仓库提 PR 新增 YAML；站点/市场自动收录（通常一天内）。不要向市场应用仓库提条目。 |
 | 官方 format-1 索引 | `@deepseek-ai/dsh-plugin-market` / Web Discover 页 / `plugin_market` 工具 | 无中央条目仓库，默认零索引源，工具只读；本节 PR 不会生成 format-1 条目。Discover 页仅可用作查看入口。 |
 
+索引更新：npm 发布后运行 `npm run market:update`，它从 registry 读取已发布的稳定版本与真实发布时间，按 SemVer 降序重写根目录 `index.json` 的 `versions`（`--dry-run` 只预览、不改文件）。
+
 安装来源优先级：**npm 包 → 作者在 GitHub Release 提供的 `.tgz` 预构建包 → GitHub 源码归档**。本包以公共 scoped npm 包发布（`@pengtang1024/dsh-smart-provider`、`publishConfig.access=public`；GitHub Packages 强制要求 `@owner/name`），市场条目按 npm-first 填写；`tarball` 只在 Release 附件上传成功后填写，且必须与当前版本同号，未上传时保持注释、不写占位 URL。**某一具体版本是否已上架 npm / 是否已挂 Release 附件，以 npm registry 与 Release 页面为准**（核对命令：`npm view @pengtang1024/dsh-smart-provider version`（npmjs.com）、`gh release view v<version>`），文档不预写结论。
 
 ## 二、打 GitHub Release 与 `.tgz` 预构建包
