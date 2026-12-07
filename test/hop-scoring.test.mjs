@@ -222,6 +222,54 @@ test('rankHopGroups reorders hop groups by evidence and is a stable no-op withou
   assert.deepEqual(ranked.map(e => e.account.provider), ['fast', 'slow'])
 })
 
+test('rankHopGroups hands the scored order to onRanked (shadow decision log)', () => {
+  const entries = [
+    { account: { provider: 'slow', models: ['m'] }, model: 'm' },
+    { account: { provider: 'fast', models: ['m'] }, model: 'm' },
+  ]
+  const cfg = {
+    enabled: true,
+    strategy: 'balanced',
+    hopEvidence: {
+      'hop:fast/m': {
+        ok: 100, fail: 0, successRate: 0.99, effectiveSamples: 100,
+        latency: { p50: 200, p90: 300, samples: 100 },
+      },
+      'hop:slow/m': {
+        ok: 2, fail: 10, successRate: 0.2, effectiveSamples: 12,
+        latency: { p50: 8000, p90: 12000, samples: 2 },
+      },
+    },
+  }
+  const seen = []
+  const ranked = rankHopGroups(entries, cfg, {
+    now: NOW,
+    onRanked: (hops, meta) => seen.push({ hops, meta }),
+  })
+  assert.equal(seen.length, 1, 'exactly one report per ranking call')
+  assert.deepEqual(seen[0].hops.map(h => h.hopKey),
+    ranked.map(e => 'hop:' + e.account.provider + '/' + e.model), 'same order as the returned chain')
+  assert.equal(seen[0].meta.strategy, 'balanced')
+  for (const hop of seen[0].hops) {
+    assert.ok(Number.isFinite(hop.score))
+    assert.notEqual(hop.gated, true, 'gated hops never reach the report')
+    assert.ok(Object.keys(hop.dimensions).length > 0)
+  }
+
+  // Disabled ranking or no evidence is a no-op: nothing to report.
+  const quiet = []
+  rankHopGroups(entries, { ...cfg, enabled: false }, { onRanked: hops => quiet.push(hops) })
+  rankHopGroups(entries, { ...cfg, hopEvidence: {} }, { onRanked: hops => quiet.push(hops) })
+  assert.equal(quiet.length, 0)
+
+  // A failing sink is swallowed: diagnostics must never break routing.
+  const resilient = rankHopGroups(entries, cfg, {
+    now: NOW,
+    onRanked: () => { throw new Error('sink down') },
+  })
+  assert.deepEqual(resilient.map(e => e.account.provider), ranked.map(e => e.account.provider))
+})
+
 test('AccountPool.plan orders a CONFIGURED chain by hop evidence', () => {
   const chain = [
     { provider: 'slow', model: 'm' },

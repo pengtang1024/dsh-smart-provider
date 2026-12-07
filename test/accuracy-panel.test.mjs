@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { buildAccuracyPanel, quantile, blended } from '../lib/accuracy-panel.js'
 import {
   spearman, brier, mae, calibration, aggregateScore, costRangeOf,
-  decideBucket, decisionQuality, reliabilityQuality,
+  decideBucket, decisionQuality, pairedQuality, reliabilityQuality,
 } from '../lib/accuracy-metrics.js'
 import { scoreHop, resolveHopWeights } from '../lib/hop-scoring.js'
 
@@ -52,6 +52,19 @@ function evidence(ttft, successRate = 0.99, extra = {}) {
     trend: { recentOk: 0, recentTotal: 0, priorOk: 0, priorTotal: 0 },
     rateLimit: null, quotaPace: null, lastSeen: T0,
     ...extra,
+  }
+}
+
+/** One decision bucket: candidates carry the evidence the scorer reads. */
+function decision(hops, at = T0) {
+  return {
+    start: at,
+    hops: hops.map(([hopKey, successRate, ttft, fail = false]) => ({
+      hopKey,
+      gated: false,
+      ev: evidence(ttft, successRate),
+      label: { total: 1, ok: fail ? 0 : 1, fail: fail ? 1 : 0, successRate: fail ? 0 : 1, coldTtft: ttft },
+    })),
   }
 }
 
@@ -102,6 +115,28 @@ test('panel: minEvidenceSamples filters sparse hops instead of guessing', () => 
     bucketMs: HOUR, labelMs: 2 * HOUR, minEvidenceSamples: 5, now: T0 + 3 * HOUR,
   })
   assert.equal(panel.length, 0)
+})
+
+test('pairedQuality pairs buckets, counts wins/losses and runs an exact sign test', () => {
+  const panel = [
+    decision([['hop:a/bad', 0.2, 5000, true], ['hop:b/good', 0.9, 800]]),
+    decision([['hop:a/bad', 0.2, 5000, true], ['hop:b/good', 0.9, 800]], T0 + MIN),
+    decision([['hop:b/good', 0.9, 800], ['hop:a/bad', 0.2, 5000, true]], T0 + 2 * MIN),
+    decision([['hop:b/good', 0.5, 800], ['hop:a/bad', 0.9, 5000, true]], T0 + 3 * MIN),
+  ]
+  // Challenger ranks by the only evidenced dimension; baseline zeroes it, so
+  // every candidate ties and the first one is kept.
+  const challenger = { weights: { reliability: 0.4 }, kind: 'hardFail' }
+  const baseline = { weights: { reliability: 0 }, kind: 'linear' }
+  const paired = pairedQuality(panel, challenger, baseline, {
+    labelledOnly: true, failurePenaltyMs: 5000,
+  })
+  assert.equal(paired.buckets, 4)
+  assert.equal(paired.wins, 2, 'score order beats arbitrary order twice')
+  assert.equal(paired.losses, 1, 'once the top score is the slow hop')
+  assert.equal(paired.ties, 1)
+  assert.equal(paired.meanDeltaMs, 1050)
+  assert.equal(paired.signTestP, 1, '2 wins / 1 loss is not surprising')
 })
 
 test('panel: success-rate prior overrides reach the evidence (calibration A/B hook)', () => {

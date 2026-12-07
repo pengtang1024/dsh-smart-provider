@@ -25,7 +25,7 @@ import { readLedgerRows } from '../lib/cost-meter.js'
 import { buildAccuracyPanel, buildDecisionPanel } from '../lib/accuracy-panel.js'
 import {
   decisionQuality, reliabilityQuality, latencyQuality, dimensionQuality,
-  decisionLogQuality, decisionPredictionQuality,
+  pairedQuality, decisionLogQuality, decisionPredictionQuality,
   defaultWeights, DEFAULT_FAILURE_PENALTY_MS,
 } from '../lib/accuracy-metrics.js'
 import { DECISION_LOG_FILE, readDecisionLog } from '../lib/decision-log.js'
@@ -202,6 +202,25 @@ for (const variant of allVariants) {
     '|',
     fmt(evalMetrics.reliability.brier, 4).padStart(9),
     fmt(evalMetrics.reliability.spearman).padStart(7),
+  ].join(' '))
+}
+
+console.log('\n=== 3b. paired vs default on the SAME eval buckets (labelled-only) ===')
+console.log('variant                    | buckets wins losses ties | meanDelta signTestP')
+for (const row of results.slice(1)) {
+  const panel = panels.get(panelKey(row.variant)) ?? firstPanel
+  const vSplit = splitBuckets(panel, trainRatio)
+  const paired = pairedQuality(vSplit.eval, row.variant, defaultVariant, {
+    deadOf, failurePenaltyMs: DEFAULT_FAILURE_PENALTY_MS, labelledOnly: true,
+  })
+  console.log([
+    row.variant.name.padEnd(26), '|',
+    String(paired.buckets).padStart(7),
+    String(paired.wins).padStart(4),
+    String(paired.losses).padStart(6),
+    String(paired.ties).padStart(4), '|',
+    fmt(paired.meanDeltaMs, 0).padStart(9),
+    fmt(paired.signTestP, 3).padStart(10),
   ].join(' '))
 }
 
