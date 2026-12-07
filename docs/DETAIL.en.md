@@ -31,7 +31,7 @@ The install unit is a bundle: the marketplace installs the public npm package `d
 
 `chains`, `accounts`, `ranking`, and `ranking.routing` are volatile settings; edits take effect immediately. The routing config is nested under `ranking.routing` (schema.js:62-67) with `enabled` / `strategy` / `tierPolicy` / `weights` / `positionOverrides` / `tierLimit` / `longContextTokens` / `dynamicAuto`. There is no current default four-factor `.25` weighting; use `ranking.strategy` for the bias. An explicit `chains` key and `*` take priority over `dynamicAuto`; each `accounts` pool entry is `{id, provider, credentialRef, models[]}`; custom routes are declared only in `registry/custom-routes.user.yaml`.
 
-The detailed design is based on three documents in the parent workspace: `meta-provider-设计方案.md`, `多账号池设计方案.md`, `方案盲点审查.md`.
+Developer references: the package [`README.md`](../README.md) and [`docs/design/`](design/) (routing contract / health layers / cost & ranking / configuration / caveats). The older design briefs under `docs/` are read-only historical notes, not the current contract.
 
 ---
 
