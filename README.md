@@ -79,7 +79,7 @@ dsh-smart-provider/
 │   ├── affinity.js           会话内亲和（同一会话优先黏住刚用过的 hop）
 │   ├── task-weights.js       task_kind 权重收缩（小样本向全局权重收敛）
 │   ├── cost-meter.js         非阻塞批量 JSONL 写入 + 有界流式读取 + dispose 同步落盘
-│   ├── ledger-{schema,shard,store}.js  账本字段定义 / 分片命名 / 增量窗口与聚合快照
+│   ├── ledger-{schema,shard,snapshot,store}.js  账本字段定义 / 分片命名 / 聚合快照 / 增量窗口
 │   ├── cost-stats.js         读取真实账本并聚合（供成本 Tab / @Remote / query-cost）
 │   ├── stats-state.js        「从现在重新统计」的起点标记
 │   ├── remote.js             @Remote 服务（cost / costDetail / accountHealth / modelPositions …）
