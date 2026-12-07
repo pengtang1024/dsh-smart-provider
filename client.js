@@ -661,6 +661,23 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // (0.25 × 4), never cost-biased. A drifted client copy would silently
     // rewrite a user's weights the moment they click a preset.
     const DEFAULT_WEIGHTS = { cost: 0.25, speed: 0.25, tier: 0.25, load: 0.25 }
+    // Hop-scoring layer, mirrored from lib/hop-dimensions.js for the same
+    // reason: the browser module table cannot resolve local ESM files. The Host
+    // normalizes whatever it receives, so these are DISPLAY defaults for the 12
+    // sliders. Ids and every preset value are asserted against the registry in
+    // test/free-ui-chain.test.mjs, so a drift fails the gate instead of
+    // silently rewriting a user's weights.
+    const HOP_DIMENSION_IDS = [
+      'latency', 'output', 'reliability', 'cost', 'cacheHit', 'capability',
+      'recovery', 'quotaPace', 'stability', 'errorMix', 'freshness', 'trend',
+    ]
+    const HOP_WEIGHT_PRESETS = {
+      balanced: { latency: 0.15, output: 0.10, reliability: 0.12, cost: 0.18, cacheHit: 0.10, capability: 0.07, recovery: 0.08, quotaPace: 0.06, stability: 0.06, errorMix: 0.04, freshness: 0.02, trend: 0.02 },
+      'cost-first': { latency: 0.03, output: 0.02, reliability: 0.09, cost: 0.46, cacheHit: 0.11, capability: 0.04, recovery: 0.06, quotaPace: 0.09, stability: 0.03, errorMix: 0.03, freshness: 0.02, trend: 0.02 },
+      'speed-first': { latency: 0.26, output: 0.21, reliability: 0.09, cost: 0.03, cacheHit: 0.07, capability: 0.06, recovery: 0.08, quotaPace: 0.07, stability: 0.06, errorMix: 0.03, freshness: 0.02, trend: 0.02 },
+      'tier-first': { latency: 0.05, output: 0.03, reliability: 0.09, cost: 0.07, cacheHit: 0.07, capability: 0.42, recovery: 0.06, quotaPace: 0.08, stability: 0.04, errorMix: 0.03, freshness: 0.02, trend: 0.04 },
+    }
+    const HOP_LABEL_KEYS = Object.fromEntries(HOP_DIMENSION_IDS.map(id => [id, 'hopDim.' + id]))
     // P2 两层路由的 8 个预设：大白话中文名 + 一句说明，不暴露 tierPolicy 原始字段。
     // id 与 lib/routing.js resolveRoutingPolicy 的预设一一对应。
     const ROUTING_PRESETS = [
@@ -2002,6 +2019,23 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         : (selected?.weights ? { ...selected.weights } : DEFAULT_WEIGHTS)
       const set = (key, value) => onChange({ ...c, [key]: value })
       const number = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
+      // Hop layer: the 12 scoring dimensions are a DIFFERENT vector from the 4
+      // account factors above (lib/hop-scoring.js reads ranking.hopWeights).
+      // Until the user edits, the sliders mirror the selected strategy preset.
+      const hopConfigured = obj(c.hopWeights)
+      const hopHasCustom = Object.keys(hopConfigured).length > 0
+      const hopPreset = HOP_WEIGHT_PRESETS[strategyId] ?? HOP_WEIGHT_PRESETS.balanced
+      const hopEffective = {}
+      for (const id of HOP_DIMENSION_IDS) {
+        hopEffective[id] = Number.isFinite(Number(hopConfigured[id]))
+          ? Number(hopConfigured[id]) : hopPreset[id]
+      }
+      const setHop = (id, value) => set('hopWeights', { ...hopEffective, [id]: value })
+      const resetHop = () => {
+        const next = { ...c }
+        delete next.hopWeights
+        onChange(next)
+      }
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
         h(Field, { label: t('ranking.enabled'), help: t('ranking.enabledHelp') },
           // Host 语义：ranking 块整体缺省 = enabled true；块内 enabled 缺省才是 false。
@@ -2068,6 +2102,28 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             h('option', { value: 'soft' }, t('ranking.prioritySoft')),
           ),
         ),
+        // Hop 打分层的 12 维权重。上面 4 个因子是账号排序层，两者不要混。
+        h('div', { style: { ...S.muted, marginTop: 12 } }, t('ranking.hopWeights')),
+        h('div', { style: { ...S.muted, marginLeft: 96, minHeight: 18 } }, t('ranking.hopWeightsHelp')),
+        ...HOP_DIMENSION_IDS.map(id =>
+          h(Field, { key: id, label: t(HOP_LABEL_KEYS[id]) },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+              h('input', {
+                type: 'range', min: 0, max: 1, step: 0.01, value: hopEffective[id],
+                onChange: e => setHop(id, number(e.target.value, 0)),
+                style: { flex: 1 }, 'aria-label': t(HOP_LABEL_KEYS[id]),
+              }),
+              h('span', { style: { ...S.code, minWidth: 32, textAlign: 'right' } }, String(hopEffective[id])),
+            ),
+          ),
+        ),
+        hopHasCustom
+          ? h('button', {
+            type: 'button',
+            style: { ...S.btn, marginLeft: 96, alignSelf: 'flex-start' },
+            onClick: resetHop,
+          }, t('ranking.hopWeightsReset'))
+          : null,
         // task-107: 探测开关，默认开启（与执行路径 probeSetting !== false 一致）；
         // 只有显式保存 false 才取消勾选。开启后首屏出现"检测未确认模型"按钮。
         h(Field, { label: t('ranking.probeEnabled'), help: t('ranking.probeEnabledHelp') },
@@ -4594,6 +4650,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'ranking.w.speed': '速度',
       'ranking.w.tier': '等级',
       'ranking.w.load': '负载',
+      'hopDim.latency': '首字延迟', 'hopDim.output': '输出速度', 'hopDim.reliability': '可靠性', 'hopDim.cost': '成本',
+      'hopDim.cacheHit': '缓存命中', 'hopDim.capability': '能力匹配', 'hopDim.recovery': '额度恢复', 'hopDim.quotaPace': '额度节奏',
+      'hopDim.stability': '稳定性', 'hopDim.errorMix': '错误构成', 'hopDim.freshness': '新鲜度', 'hopDim.trend': '近期趋势',
+      'ranking.hopWeights': 'hop 打分权重（12 维）',
+      'ranking.hopWeightsHelp': '这一组是 hop 打分层的权重；上面 4 个是账号排序层，两套互不影响。未设置时跟随策略预设，拖动任一滑杆即写入自定义权重（Host 会归一化）。',
+      'ranking.hopWeightsReset': '恢复策略预设',
       'cost.col.time': '时间',
       'cost.col.model': '模型',
       'cost.col.tokens': '令牌',
@@ -4884,6 +4946,12 @@ const en = {
       'ranking.w.speed': 'Speed',
       'ranking.w.tier': 'Tier',
       'ranking.w.load': 'Load',
+      'hopDim.latency': 'Latency', 'hopDim.output': 'Output speed', 'hopDim.reliability': 'Reliability', 'hopDim.cost': 'Cost',
+      'hopDim.cacheHit': 'Cache hit', 'hopDim.capability': 'Capability', 'hopDim.recovery': 'Quota recovery', 'hopDim.quotaPace': 'Quota pace',
+      'hopDim.stability': 'Stability', 'hopDim.errorMix': 'Error mix', 'hopDim.freshness': 'Freshness', 'hopDim.trend': 'Recent trend',
+      'ranking.hopWeights': 'Hop scoring weights (12 dimensions)',
+      'ranking.hopWeightsHelp': 'These tune hop scoring; the four above tune account ordering. They are independent. Unset follows the strategy preset; moving any slider writes a custom vector (the Host normalizes it).',
+      'ranking.hopWeightsReset': 'Reset to strategy preset',
       'cost.col.time': 'Time',
       'cost.col.model': 'Model',
       'cost.col.tokens': 'Tokens',
@@ -5259,6 +5327,12 @@ const de = {
       'ranking.w.speed': 'Geschwindigkeit',
       'ranking.w.tier': 'Stufe',
       'ranking.w.load': 'Last',
+      'hopDim.latency': 'Latenz', 'hopDim.output': 'Ausgabegeschwindigkeit', 'hopDim.reliability': 'Zuverlässigkeit', 'hopDim.cost': 'Kosten',
+      'hopDim.cacheHit': 'Cache-Treffer', 'hopDim.capability': 'Fähigkeit', 'hopDim.recovery': 'Kontingent-Erholung', 'hopDim.quotaPace': 'Kontingent-Tempo',
+      'hopDim.stability': 'Stabilität', 'hopDim.errorMix': 'Fehlerbild', 'hopDim.freshness': 'Aktualität', 'hopDim.trend': 'Trend',
+      'ranking.hopWeights': 'Hop-Gewichtung (12 Dimensionen)',
+      'ranking.hopWeightsHelp': 'Diese Werte steuern das Hop-Scoring; die vier oben die Konten-Reihenfolge. Sie sind unabhängig. Ohne Wert gilt die Strategie-Vorgabe; ein Regler schreibt einen eigenen Vektor (der Host normalisiert ihn).',
+      'ranking.hopWeightsReset': 'Auf Strategie-Vorgabe zurücksetzen',
       'cost.col.time': 'Zeit',
       'cost.col.model': 'Modell',
       'cost.col.tokens': 'Tokens',
@@ -5634,6 +5708,12 @@ const es = {
       'ranking.w.speed': 'Velocidad',
       'ranking.w.tier': 'Nivel',
       'ranking.w.load': 'Carga',
+      'hopDim.latency': 'Latencia', 'hopDim.output': 'Velocidad de salida', 'hopDim.reliability': 'Fiabilidad', 'hopDim.cost': 'Coste',
+      'hopDim.cacheHit': 'Aciertos de caché', 'hopDim.capability': 'Capacidad', 'hopDim.recovery': 'Recuperación de cuota', 'hopDim.quotaPace': 'Ritmo de cuota',
+      'hopDim.stability': 'Estabilidad', 'hopDim.errorMix': 'Mezcla de errores', 'hopDim.freshness': 'Frescura', 'hopDim.trend': 'Tendencia reciente',
+      'ranking.hopWeights': 'Pesos de puntuación de hop (12 dimensiones)',
+      'ranking.hopWeightsHelp': 'Estos pesos ajustan la puntuación de hop; los cuatro de arriba ordenan las cuentas. Son independientes. Sin configurar se sigue el preset de estrategia; al mover un control se escribe un vector propio (el Host lo normaliza).',
+      'ranking.hopWeightsReset': 'Restablecer al preset de estrategia',
       'cost.col.time': 'Hora',
       'cost.col.model': 'Modelo',
       'cost.col.tokens': 'Tokens',
@@ -5924,6 +6004,12 @@ const es = {
       'ranking.w.speed': 'Rapidité',
       'ranking.w.tier': 'Niveau',
       'ranking.w.load': 'Charge',
+      'hopDim.latency': 'Latence', 'hopDim.output': 'Vitesse de sortie', 'hopDim.reliability': 'Fiabilité', 'hopDim.cost': 'Coût',
+      'hopDim.cacheHit': 'Cache', 'hopDim.capability': 'Capacité', 'hopDim.recovery': 'Récupération de quota', 'hopDim.quotaPace': 'Rythme du quota',
+      'hopDim.stability': 'Stabilité', 'hopDim.errorMix': 'Profil d’erreurs', 'hopDim.freshness': 'Fraîcheur', 'hopDim.trend': 'Tendance récente',
+      'ranking.hopWeights': 'Poids de score hop (12 dimensions)',
+      'ranking.hopWeightsHelp': 'Ces poids règlent le score des hops ; les quatre ci-dessus ordonnent les comptes. Ils sont indépendants. Non défini = preset de stratégie ; bouger un curseur écrit un vecteur personnalisé (l’hôte le normalise).',
+      'ranking.hopWeightsReset': 'Revenir au preset de stratégie',
       'cost.col.time': 'Heure',
       'cost.col.model': 'Modèle',
       'cost.col.tokens': 'Jetons',
@@ -6215,6 +6301,12 @@ const es = {
       'ranking.w.speed': 'Velocidade',
       'ranking.w.tier': 'Nível',
       'ranking.w.load': 'Carga',
+      'hopDim.latency': 'Latência', 'hopDim.output': 'Velocidade de saída', 'hopDim.reliability': 'Confiabilidade', 'hopDim.cost': 'Custo',
+      'hopDim.cacheHit': 'Acertos de cache', 'hopDim.capability': 'Capacidade', 'hopDim.recovery': 'Recuperação de cota', 'hopDim.quotaPace': 'Ritmo da cota',
+      'hopDim.stability': 'Estabilidade', 'hopDim.errorMix': 'Mistura de erros', 'hopDim.freshness': 'Frescor', 'hopDim.trend': 'Tendência recente',
+      'ranking.hopWeights': 'Pesos de pontuação de hop (12 dimensões)',
+      'ranking.hopWeightsHelp': 'Estes pesos ajustam a pontuação de hop; os quatro acima ordenam as contas. São independentes. Sem definição segue o preset de estratégia; ao mover um controle grava-se um vetor próprio (o Host normaliza).',
+      'ranking.hopWeightsReset': 'Restaurar preset de estratégia',
       'cost.col.time': 'Horário',
       'cost.col.model': 'Modelo',
       'cost.col.tokens': 'Tokens',
@@ -6590,6 +6682,12 @@ const ru = {
       'ranking.w.speed': 'Скорость',
       'ranking.w.tier': 'Уровень',
       'ranking.w.load': 'Нагрузка',
+      'hopDim.latency': 'Задержка', 'hopDim.output': 'Скорость вывода', 'hopDim.reliability': 'Надёжность', 'hopDim.cost': 'Стоимость',
+      'hopDim.cacheHit': 'Попадание в кэш', 'hopDim.capability': 'Совместимость', 'hopDim.recovery': 'Восстановление квоты', 'hopDim.quotaPace': 'Темп квоты',
+      'hopDim.stability': 'Стабильность', 'hopDim.errorMix': 'Состав ошибок', 'hopDim.freshness': 'Свежесть', 'hopDim.trend': 'Недавний тренд',
+      'ranking.hopWeights': 'Веса оценки hop (12 измерений)',
+      'ranking.hopWeightsHelp': 'Эти веса настраивают оценку hop; четыре выше упорядочивают аккаунты. Они независимы. Если не задано, действует пресет стратегии; сдвиг любого ползунка записывает свой вектор (Host нормализует его).',
+      'ranking.hopWeightsReset': 'Сбросить к пресету стратегии',
       'cost.col.time': 'Время',
       'cost.col.model': 'Модель',
       'cost.col.tokens': 'Токены',

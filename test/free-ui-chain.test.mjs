@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { HOP_DIMENSIONS, resolveHopWeights } from '../lib/hop-dimensions.js'
 
 const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
 const client = readFileSync(join(PKG, 'client.js'), 'utf8')
@@ -836,4 +837,38 @@ test('v2.24: account card exposes the pool strategy and writes ranking.poolStrat
   }
   assert.match(dictionaries.zh['account.poolStrategyHelp'], /quotaCost/,
     'cost-perf must explain the subscription quotaCost basis')
+})
+
+test('RANK-12: the client hop-weight mirror matches lib/hop-dimensions.js', () => {
+  // The settings sliders cannot import the registry (browser module table), so
+  // client.js mirrors the 12 ids and the four preset vectors. Evaluate that
+  // mirror and compare it to the Host truth: a drift would silently rewrite a
+  // user's weights the moment they touch a slider.
+  const at = client.indexOf('const HOP_DIMENSION_IDS = [')
+  const end = client.indexOf('const HOP_LABEL_KEYS =')
+  assert.notEqual(at, -1, 'missing hop dimension mirror')
+  assert.notEqual(end, -1, 'missing hop label mirror')
+  const mirror = vm.runInNewContext(
+    '(() => {\n' + client.slice(at, end) + '\nreturn { HOP_DIMENSION_IDS, HOP_WEIGHT_PRESETS }\n})()')
+  const registryIds = HOP_DIMENSIONS.map(dim => dim.id)
+  // vm returns arrays from another realm: their prototype is not this realm's
+  // Array.prototype, so strict deepEqual would fail even when values match.
+  assert.deepEqual([...mirror.HOP_DIMENSION_IDS], registryIds, 'dimension ids must match the registry')
+  for (const strategy of ['balanced', 'cost-first', 'speed-first', 'tier-first']) {
+    const host = resolveHopWeights(strategy)
+    for (const id of registryIds) {
+      assert.ok(Math.abs(mirror.HOP_WEIGHT_PRESETS[strategy][id] - host[id]) < 1e-12,
+        strategy + '.' + id + ' drifted from lib/hop-dimensions.js')
+    }
+  }
+  // Slider labels are rendered through a key map, so the static i18n scanner
+  // cannot see them: assert them here instead.
+  for (const id of registryIds) {
+    for (const loc of LOCALES) {
+      assert.ok(Object.hasOwn(dictionaries[loc], 'hopDim.' + id), loc + ' must define hopDim.' + id)
+    }
+  }
+  for (const key of ['ranking.hopWeights', 'ranking.hopWeightsHelp', 'ranking.hopWeightsReset']) {
+    for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
+  }
 })

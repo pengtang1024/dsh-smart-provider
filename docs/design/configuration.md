@@ -16,6 +16,7 @@
 | `costDir` / `costEnabled` | `''`（→ `~/.dsh/smart-provider`）/ `true` | 账本目录与开关；空串解析为 meter 目录（`initialCost.dir ?? meter.dir`）。 |
 | `health` | 开启 | 三层健康管理总开关，见 [`health-layers.md`](health-layers.md)。 |
 | `ranking.routing` | `enabled:true` / `balanced` | P2 两层路由，见 [`routing-contract.md`](routing-contract.md)。 |
+| `ranking.hopWeights` | 跟随 `ranking.strategy` 的 hop 预设 | hop 打分层的 12 维权重覆盖（逐维；Host 归一化并叠加任务类型乘子）。设置页 Ranking 卡片可直接调，未设置时显示策略预设。 |
 
 ## 2. 自建路由
 
