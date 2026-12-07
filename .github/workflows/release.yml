@@ -18,7 +18,7 @@ jobs:
 
       # No registry-url: setup-node then writes no `_authToken` line, and npm
       # can reach the OIDC exchange instead of sending a dummy token.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
