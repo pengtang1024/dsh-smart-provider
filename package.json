@@ -61,7 +61,8 @@
     "docs",
     "scripts",
     "icon.svg",
-    "assets"
+    "assets",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
