@@ -4,7 +4,7 @@
 
 DSH 的安装单位是「组合包」：profile 的 `dependencies` 里要有这个包，`dsh.profile.bundles` 里要选中它，它的 `cordis.patch.yml` 才会进入 patch 链。
 
-npm 包名已改为 `@pengtang1024/dsh-smart-provider`（npmjs.com 与 GitHub Packages 均已发布 2.28.3）。社区市场索引目前仍指向过渡期的旧名 `dsh-smart-provider`（同步 PR #19449 待合并后自动切换）。旧包保留不删（仍是 2.28.3，为改名前构建的产物）；新安装优先用 scoped 名。
+npm 包名已改为 `@pengtang1024/dsh-smart-provider`（npmjs.com 与 GitHub Packages 双发）；旧包 `dsh-smart-provider` 保留作过渡、不删除。社区市场索引的切换以 [同步 PR #19449](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/19449) 合并与收录重跑为准，文档不预写具体版本。已 link 安装的用户按 profile 依赖键解析，不受改名影响，无需迁移。
 
 官方 `installBundle` 三件事一起做：
 

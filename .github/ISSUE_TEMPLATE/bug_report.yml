@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: 插件版本
-      description: 如 2.28.3（npm 包版本或 Release tag）。
+      description: 如 3.0.0（npm 包版本或 Release tag）。
     validations:
       required: true
   - type: input

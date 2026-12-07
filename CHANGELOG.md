@@ -2,11 +2,19 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## Unreleased
+## 3.0.0
+
+破坏性变更版本（2.28.3 → 3.0.0，2026-12-07）：npm 包名改为 scoped，发布流程改为双 registry；运行时行为与 2.28.3 完全一致。
 
 ### 变更（破坏性）
 
 - **npm 包名改为 scoped：`@pengtang1024/dsh-smart-provider`**。GitHub Packages 强制要求 `@owner/name` 形式，为使仓库 Packages 页能显示发布物，包名从无 scope 的 `dsh-smart-provider` 改为带 owner scope；发布流程改为 npmjs.com + GitHub Packages 双发（`.github/workflows/release.yml`）。7 语详情页与 README 的安装 / 卸载命令同步更新。旧的非 scoped 包在 npmjs.com 保留作过渡、不删除；插件 slug 与日志前缀 `dsh-smart-provider` 保持不变（它们是插件身份，不是 npm 包名）。
+- **已装用户无需迁移**：DSH 按 profile 依赖键（如 `link:` 的旧名）解析包，不按 `package.json` name；已 link 安装的用户依赖键未变，照常加载。同一 profile 不要同时启用新旧两包（patch 行 id 与 `smart` adapter 完全相同，会触发 `DUPLICATE_ADAPTER`）。
+
+### 文档
+
+- README 极简化为入口索引（21 行），包结构、开发指南等拆到 `docs/design/`；补齐 GitHub About（description / homepage / 8 个 topics）、`package.json` 的 homepage / bugs、Issue 与 PR 模板。
+- 修正七语详情页「无默认四因子 .25」的错误表述（与 `DEFAULT_RANKING_CONFIG` 矛盾）；葡语页重复段落与缺章节已修。
 
 ## 2.28.3
 
