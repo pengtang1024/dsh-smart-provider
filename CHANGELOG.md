@@ -2,6 +2,31 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.0.1
+
+诊断/测试版本（3.0.0 → 3.0.1，2026-12-07）：把 hop 打分的「准确性」从不可测量变成可测量，并修复零权重维度通过 worst-of 项决定排序的缺陷。**默认权重、聚合系数与路由行为不变**（除显式把某一维权重设为 0 的自定义配置）。
+
+### 修复
+
+- **零权重维度不再经 worst-of 主导排序（`lib/hop-scoring.js`、`lib/replay-scoring.mjs`）**：`hardFail` 的最差项占最终分 60%，此前只要该维度有证据就参与取最小，即使调用方把它的权重设成 0；现在只统计 `weight > 0` 的维度。四套内置预设的权重全部大于 0，因此默认行为逐字节不变；把某维权重归零的 `hopWeights` / `weights` 自定义配置恢复正确语义。回归测试 2 条（`scoreHop` 与回放 `rankCandidates` 各一条）。
+
+### 新增
+
+- **前向准确性校验**：`lib/accuracy-panel.js`（每小时桶只用桶前账本行建证据、标签只取桶后真实行）、`lib/accuracy-metrics.js`（Brier / 校准分桶 / Spearman / MAE / 非退化 top-1 决策）、`scripts/replay-accuracy.mjs`。`test/accuracy-panel.test.mjs` 9 条，已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
+- **真实账本基线**（168,080 行 / 329 个 hop / 316 个小时桶）：可靠性排序 ρ≈0.7 但绝对概率系统性高估（预测 0.97 档实际 0.62，Brier 仅与常数基线持平）；延迟与输出速度 ρ 0.4–0.7、MAE 1.9–2.3s；`stability` / `trend` / `freshness` 呈反预测；决策级只有 14–19 个可评桶，未证实。
+
+### 文档
+
+- 新增 `docs/design/scoring-accuracy.md`（口径、基线、已验证与未验证边界），登记到 `docs/design/README.md`，并在 `docs/design/caveats.md` 增加「决策级准确性未证实」条目。
+
+### 验证
+
+- 全量 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/run-tests.mjs`：tests 777 / pass 777 / fail 0 / skipped 0，EXIT=0
+- `node scripts/run-tests.mjs --unit`：tests 593 / pass 532 / fail 0 / skipped 61（Electron-only 套件自跳过），EXIT=0
+- `node --test test/accuracy-panel.test.mjs`：10/10 pass，EXIT=0；`node --test test/hop-scoring.test.mjs`：23/23 pass，EXIT=0
+- `node --check` 覆盖 `lib/hop-scoring.js`、`lib/replay-scoring.mjs`、`lib/accuracy-panel.js`、`lib/accuracy-metrics.js`、`scripts/replay-accuracy.mjs`、`client.js`：EXIT=0
+- 真实账本前向校验（`node scripts/replay-accuracy.mjs --label-hours=6 --min-evidence=10`）：168,067 行 / 316 桶；基线与 A/B 数字见 `docs/design/scoring-accuracy.md`
+
 ## 3.0.0
 
 破坏性变更版本（2.28.3 → 3.0.0，2026-12-07）：npm 包名改为 scoped，发布流程改为双 registry；运行时行为与 2.28.3 完全一致。

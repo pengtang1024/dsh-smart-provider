@@ -103,6 +103,7 @@ const UNIT_TESTS = [
   // Hop evidence + extensible scoring registry (P2): pure ledger aggregation
   // and registry scoring, no DSH imports — runs under any Node.
   'test/hop-scoring.test.mjs',
+  'test/accuracy-panel.test.mjs',
   // Cache affinity, task-kind weights, quota pacing degradation (pure).
   'test/affinity.test.mjs',
   // Ledger task_kind: optional metadata, sanitization, old-row tolerance.

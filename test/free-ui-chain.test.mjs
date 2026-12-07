@@ -184,13 +184,18 @@ test('BX2-3: header utilities gets one compact button, never the full multi-chil
     'the compact branch must never render the wide bar/dock or span labels')
 })
 
-test('FX3-5: version is consistently 3.0.0 in package, client and changelog', () => {
+test('FX3-5: version is consistent across package, client and changelog', () => {
+  // The invariant is "all three agree", not a specific number: hardcoding the
+  // version here made every patch bump edit an unrelated test.
   const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '3.0.0')
-  assert.match(client, /const PLUGIN_VERSION = '3\.0\.0'/)
+  const version = pkg.version
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  const escaped = version.replace(/\./g, '\\.')
+  assert.match(client, new RegExp(`const PLUGIN_VERSION = '${escaped}'`))
   const changelog = readFileSync(join(PKG, 'CHANGELOG.md'), 'utf8')
-  assert.match(changelog, /^## 3\.0\.0$/m)
-  assert.ok(changelog.indexOf('## 3.0.0') < changelog.indexOf('## 2.28.1'))
+  assert.match(changelog, new RegExp(`^## ${escaped}$`, 'm'))
+  // New entries go on top: the current version must appear before 2.28.1.
+  assert.ok(changelog.indexOf(`## ${version}`) < changelog.indexOf('## 2.28.1'))
 })
 
 // I18N coverage gate (task-89): the i18n foundation used to drop 18 referenced
