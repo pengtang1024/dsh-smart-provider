@@ -48,10 +48,11 @@ jobs:
         run: npm publish --provenance --access public --loglevel=verbose
 
   # GitHub Packages：强制要求 @owner/name，用 GITHUB_TOKEN 鉴权。
+  # 两个 registry 独立发布：npmjs 需先配置 Trusted Publisher，未配置时失败
+  # 不应拖累 GitHub Packages（它用 GITHUB_TOKEN，无需额外配置）。
   publish-github-packages:
     name: Publish to GitHub Packages
     runs-on: ubuntu-latest
-    needs: publish-npmjs
     steps:
       - uses: actions/checkout@v7
 
