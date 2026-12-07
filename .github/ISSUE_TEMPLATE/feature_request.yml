@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提出一个能力改进或新功能
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 描述场景与痛点，而不是直接给实现方案。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的行为
+      description: 你希望插件怎么表现；涉及设置项请说明默认值与边界。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案 / 权衡
+      description: 考虑过哪些其它做法，为什么选这个。
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 影响范围（勾选会涉及的层）
+      options:
+        - label: 路由 / 账号池
+        - label: 健康管理（L1/L2/L2a）
+        - label: 成本统计 / query-cost
+        - label: 设置页 / 本地化
+        - label: 文档 / 契约

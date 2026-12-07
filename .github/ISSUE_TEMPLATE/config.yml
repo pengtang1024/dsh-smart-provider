@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用文档
+    url: https://awesome-dsh-plugin.com/p/pengtang1024/dsh-smart-provider/
+    about: 安装、配置与功能说明请先查详情页（七语）
+  - name: 安全漏洞
+    url: https://github.com/pengtang1024/dsh-smart-provider/security/advisories/new
+    about: 请勿公开提交安全漏洞，走私密报告渠道

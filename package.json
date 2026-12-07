@@ -6,6 +6,10 @@
     "type": "git",
     "url": "git+https://github.com/pengtang1024/dsh-smart-provider.git"
   },
+  "homepage": "https://awesome-dsh-plugin.com/p/pengtang1024/dsh-smart-provider/",
+  "bugs": {
+    "url": "https://github.com/pengtang1024/dsh-smart-provider/issues"
+  },
   "type": "module",
   "scripts": {
     "test": "node scripts/run-tests.mjs",
