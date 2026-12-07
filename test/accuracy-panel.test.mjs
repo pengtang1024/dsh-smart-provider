@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { buildAccuracyPanel, quantile, blended } from '../lib/accuracy-panel.js'
 import {
   spearman, brier, mae, calibration, aggregateScore, costRangeOf,
-  decideBucket, decisionQuality, pairedQuality, reliabilityQuality,
+  decideBucket, decisionQuality, pairedQuality, reliabilityQuality, defaultWeights,
 } from '../lib/accuracy-metrics.js'
 import { scoreHop, resolveHopWeights } from '../lib/hop-scoring.js'
 
@@ -117,6 +117,15 @@ test('panel: minEvidenceSamples filters sparse hops instead of guessing', () => 
   assert.equal(panel.length, 0)
 })
 
+test('defaultWeights forwards per-dimension overrides instead of ignoring them', () => {
+  const base = defaultWeights('balanced')
+  const pruned = defaultWeights('balanced', { freshness: 0 })
+  assert.ok(base.freshness > 0)
+  assert.equal(pruned.freshness, 0, 'the override must reach the vector')
+  const sum = Object.values(pruned).reduce((a, b) => a + b, 0)
+  assert.ok(Math.abs(sum - 1) < 1e-12, 'the vector is renormalized')
+})
+
 test('pairedQuality pairs buckets, counts wins/losses and runs an exact sign test', () => {
   const panel = [
     decision([['hop:a/bad', 0.2, 5000, true], ['hop:b/good', 0.9, 800]]),
@@ -137,6 +146,15 @@ test('pairedQuality pairs buckets, counts wins/losses and runs an exact sign tes
   assert.equal(paired.ties, 1)
   assert.equal(paired.meanDeltaMs, 1050)
   assert.equal(paired.signTestP, 1, '2 wins / 1 loss is not surprising')
+})
+
+test('decideBucket forwards variant ctx to the scorer (latencyRef is not a no-op)', () => {
+  const bucket = decision([['hop:a/one', 0.9, 1000]])
+  const variant = ref => ({ weights: defaultWeights(), kind: 'hardFail', ctx: { latencyRefMs: ref } })
+  const near = decideBucket(bucket, variant(100))
+  const far = decideBucket(bucket, variant(100_000))
+  assert.ok(Number.isFinite(near.score) && Number.isFinite(far.score))
+  assert.ok(far.score > near.score, 'a larger latency reference makes the same TTFT look better')
 })
 
 test('panel: success-rate prior overrides reach the evidence (calibration A/B hook)', () => {

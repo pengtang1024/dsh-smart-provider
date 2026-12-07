@@ -85,6 +85,14 @@ function variants() {
     { name: 'cost-first', halfLife: 24, weights: defaultWeights('cost-first'), kind: 'hardFail', worstShare: 0.6 },
     { name: 'tier-first', halfLife: 24, weights: defaultWeights('tier-first'), kind: 'hardFail', worstShare: 0.6 },
     { name: 'latencyRef=5000', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, ctx: { latencyRefMs: 5000 } },
+    // latencyRefMs=1500 sits near the real p15 of cold TTFT; the ledger p50 is
+    // ~2500ms, so test the reference at the measured center, not only at 5000.
+    { name: 'latencyRef=2500', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, ctx: { latencyRefMs: 2500 } },
+    // Anti-predictive dimensions (stability rho<0, trend rho<0): does pruning
+    // them change any decision at all?
+    { name: 'stability=0', halfLife: 24, weights: defaultWeights('balanced', { stability: 0 }), kind: 'hardFail', worstShare: 0.6 },
+    { name: 'trend=0', halfLife: 24, weights: defaultWeights('balanced', { trend: 0 }), kind: 'hardFail', worstShare: 0.6 },
+    { name: 'stab+trend=0', halfLife: 24, weights: defaultWeights('balanced', { stability: 0, trend: 0 }), kind: 'hardFail', worstShare: 0.6 },
     // Success-rate prior calibration (the reliability dimension is the most
     // over-confident one in the baseline: predicted 0.97, realized 0.56-0.62).
     { name: 'prior=.7/w4', halfLife: 24, weights: balanced, kind: 'hardFail', worstShare: 0.6, priorSuccess: 0.7 },
