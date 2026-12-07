@@ -167,6 +167,43 @@ test('subscription quotaCost and free costModel drive effective cost', () => {
 // §9.5 tierDirection / respectHopRoute / priorityMode
 // ---------------------------------------------------------------------------
 
+test('P0-b: a LONE known paid price is not the cheapest (degenerate range)', () => {
+  // Regression: costRange() with one known sample has lo === hi, and normLow()
+  // returns 1 there. That handed the ONLY priced route — even the dearest one —
+  // the top of the cost factor, above every unpriced route (neutral 0.5).
+  // A single positive price carries no relative information, so it must stay
+  // neutral. A lone ZERO is different: free is absolutely the cheapest.
+  //
+  // Construction notes (each one was needed to hit the real path):
+  //  - every weighted field must be overridden, or estimateTypicalCost reports
+  //    rankable:false and BOTH routes collapse to neutral without ever testing
+  //    the degenerate range;
+  //  - the unpriced route must declare NO priceTier, otherwise
+  //    normalizeAccountRanking's default 'mid' turns it into a tier-proxy
+  //    "known" sample that enters the cost range and skews the comparison.
+  // override the proxy source field itself (`priceTier`), not `tier`
+  const unpriced = { ...normalizeAccountRanking({}), priceTier: undefined }
+  const expensive = {
+    id: 'EXP', provider: 'p', models: ['m1'],
+    ...normalizeAccountRanking({
+      priceOverrides: { input: 9e-6, output: 3e-5, cacheRead: 9e-7, cacheWrite: 9e-6 },
+    }),
+  }
+  const unknown = { id: 'UNK', provider: 'p', models: ['m1'], ...unpriced }
+  const cfg = enabled('cost-first')
+  const scored = scoreAccounts([expensive, unknown], 'zzz-no-table-row-xyz', cfg,
+    { domain: [expensive, unknown], usage: new Map() })
+  const byId = new Map(scored.map(item => [item.account.id, item.factors.cost]))
+  assert.equal(byId.get('EXP'), 0.5, 'a lone positive-price sample must not claim the cheapest slot')
+  assert.equal(byId.get('UNK'), 0.5, 'an unpriced route stays neutral')
+
+  // The free case keeps its absolute verdict: zero is provably cheapest.
+  const free = account('FREE', { costModel: 'free' })
+  const freeScored = scoreAccounts([free], 'm1', cfg,
+    { domain: [free], usage: new Map() })
+  assert.equal(freeScored[0].factors.cost, 1, 'a lone free route is still the cheapest (absolute)')
+})
+
 test('tierDirection low reverses tier preference', () => {
   const premium = account('premium', { tier: 'premium' })
   const backup = account('backup', { tier: 'backup' })
