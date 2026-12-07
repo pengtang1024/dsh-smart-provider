@@ -1,5 +1,7 @@
 # P0 恢复指南：no adapter registered for provider "x-opencode-free"
 
+> **归档操作记录（历史）**：本文记录的是 2026-11-25 一次 P0 修复的应急步骤，其中备份目录 `docs/backups/` 已被删除、下面的 `REPO` 路径是当时那台机器的绝对路径。请把它当作历史存档阅读；不要照抄路径执行。现行自建路由流程见 [`README.md`](../README.md)「配置说明」与 `RELEASE.md`。
+
 ## 症状与根因（已核实）
 
 - 运行期报错：`no adapter registered for provider "x-opencode-free"`（host 日志 `agent.failed`, code `NO_ADAPTER`）。
@@ -20,7 +22,7 @@
 ### 1. 备份 live patch 到工作区备份目录（可回滚）
 
 ```bash
-REPO="/Users/catbox/Documents/deepseek-harness/default-workspace/dsh-smart-provider/dsh-smart-provider"
+REPO="<你的 dsh-smart-provider 仓库绝对路径>"  # 历史记录：原文为作者机器的绝对路径
 BK="$REPO/docs/backups"
 mkdir -p "$BK"
 STAMP=$(date +%Y%m%d-%H%M%S)

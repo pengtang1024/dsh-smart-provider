@@ -96,9 +96,9 @@
 
 ## 6. 关闭方式
 
-`health` 与 `ranking.health` 都是 volatile，设置页改完即时生效。任一种写法即关闭：
+`health` 与 `ranking.health` 都是 volatile，设置页改完即时生效。任一种写法即关闭（三选一，不是单个 JSON 对象）：
 
-```json
+```text
 { "health": false }
 { "health": { "enabled": false } }
 { "ranking": { "health": { "enabled": false } } }

@@ -35,7 +35,9 @@ dsh plugin --profile <profile> add dsh-smart-provider
 | [成本与择优](docs/design/cost-and-ranking.md) | 计量链路、账本字段与分片、`query-cost` 报表、P1 多因子评分与速度 SLA 标定 |
 | [配置参考](docs/design/configuration.md) | 关键配置键默认值与作用边界、自建路由、导入真实价格表 |
 | [诚实边界](docs/design/caveats.md) | 尚未验证的部分与已知限制——我们不保证什么 |
+| [现行契约 SPEC](SPEC-2026-11-27-smart-provider.md) | §0 是唯一现行契约；历史设计稿与其冲突时以它为准 |
 | [发布指南](RELEASE.md) | npm / GitHub Release / 社区市场上架操作步骤 |
+| [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [Security (EN)](SECURITY.en.md) | 参与贡献与报告安全问题 |
 
 ---
 
