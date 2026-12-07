@@ -27,6 +27,7 @@ dsh-smart-provider/
 │   ├── affinity.js           会话内亲和（同一会话优先黏住刚用过的 hop）
 │   ├── task-weights.js       task_kind 权重收缩（小样本向全局权重收敛）
 │   ├── cost-meter.js         非阻塞批量 JSONL 写入 + 有界流式读取 + dispose 同步落盘
+│   ├── decision-log.js       shadow 决策日志：记录每次排序的真实候选集与分数（有界 JSONL，不含文本）
 │   ├── ledger-{schema,shard,snapshot,store}.js  账本字段定义 / 分片命名 / 聚合快照 / 增量窗口
 │   ├── cost-stats.js         读取真实账本并聚合（供成本 Tab / @Remote / query-cost）
 │   ├── stats-state.js        「从现在重新统计」的起点标记
@@ -40,7 +41,7 @@ dsh-smart-provider/
 │   ├── custom-routes.yaml            由 user.yaml 生成的配置
 │   ├── position-overrides.user.yaml  位置标签手填（registry 形态）
 │   └── registry-lib.mjs              注册表读取工具库
-├── scripts/                  query-cost / gen-custom-routes / validate-custom-routes / run-tests / replay-rank
+├── scripts/                  query-cost / gen-custom-routes / validate-custom-routes / run-tests / replay-rank / replay-accuracy
 ├── test/                     *.test.mjs 放进来就会被全量门禁执行（无需注册）
 ├── locale/{zh,en,de,es,fr,pt,ru}.json  插件显示元数据镜像
 ├── docs/DETAIL*.md           插件市场详情页正文（七语）

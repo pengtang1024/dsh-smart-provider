@@ -2,6 +2,35 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.1.0
+
+功能版本（3.0.1 → 3.1.0，2026-12-07）：新增 shadow 决策日志，让「打分是否选对」第一次有决策级证据；并补齐决策级离线指标。**路由行为不变**（只多写一份诊断日志；默认权重、聚合系数、半衰期均未改动）。
+
+### 新增
+
+- **Shadow 决策日志（`lib/decision-log.js`）**：每次排序决策同步追加一行到 `decisions.jsonl`（与账本同目录），记录**真实候选集**（hopKey、最终分、是否 gated、12 维 value/confidence）与每决策一次的权重向量。它解决的是结构性问题：账本只记「实际尝试过」的 hop，请求在首个成功处结束，所以离线回放的 oracle 退化、决策级只有约 15% 的桶可评。文件上限 10 MiB 且只保留一代轮转；写失败只记 WARN，绝不影响选路；不含 prompt、回复文本或 token。
+- **决策级离线指标（`lib/accuracy-panel.js`、`lib/accuracy-metrics.js`）**：`buildDecisionPanel` 按 `(t, t+labelMs]` 把决策日志与账本标签对齐；`decideDecision` / `decisionLogQuality` / `decisionPredictionQuality` 输出 top-1 命中（含随机基线）、失败率、平均 regret、Brier、校准分桶与逐维秩相关。
+- `scripts/replay-accuracy.mjs` 第 5 节：读取决策日志并输出上述指标；日志为空时明确说明「尚无决策」，不伪造证据。
+- `test/decision-log.test.mjs`（12 条）：写入/解析/轮转、越界目录不抛错、标签窗口不取未来行、决策指标数学；已注册进 `scripts/run-tests.mjs` 的 `--unit` 白名单。
+
+### 文档
+
+- `docs/design/scoring-accuracy.md` 新增「Shadow 决策日志」一节：记录内容、隐私边界、评估口径，以及「未选中候选的标签来自其它请求、不是反事实」的诚实边界。
+- `SECURITY.md` 补充 `decisions.jsonl` 的写入方式与敏感级别；`docs/design/project-structure.md` 登记新模块与 `replay-accuracy` 脚本。
+
+### 真实账本复核（168,080 行 / 316 桶；train 221 / eval 95）
+
+- label=6h：默认 eval top-1 63.2%（随机 42.1%）、失败 26.3%、regret 6197ms；`worst=topHalf` 为 5268ms / 21.1% / 68.4%，但 train 打平、eval 仅 19 个可评桶，仍不足以改默认。
+- label=2h：默认 eval top-1 71.4%，同样没有任何变体同时改善 train 与 eval；`halfLife=6h` 再次被判为过拟合（train 2456ms → eval 9531ms）。
+- 高置信区间持续过自信（预测 ≈0.97 / 实际 0.56–0.62）；`stability`、`trend`、`freshness` 仍呈反预测。
+- 决策日志当前为空（功能刚落地），决策级结论待真实流量积累后重跑。
+
+### 验证
+
+- `node --test test/decision-log.test.mjs`：12/12 pass，连跑 2 次，EXIT=0
+- `node scripts/run-tests.mjs --unit`：tests 605 / pass 544 / fail 0 / skipped 61（Electron-only 套件自跳过），EXIT=0
+- `node scripts/replay-accuracy.mjs --label-hours=6 --min-evidence=10` 与 `--label-hours=2 --min-evidence=20`：在真实账本上均 EXIT=0（47–48s）
+
 ## 3.0.1
 
 诊断/测试版本（3.0.0 → 3.0.1，2026-12-07）：把 hop 打分的「准确性」从不可测量变成可测量，并修复零权重维度通过 worst-of 项决定排序的缺陷。**默认权重、聚合系数与路由行为不变**（除显式把某一维权重设为 0 的自定义配置）。

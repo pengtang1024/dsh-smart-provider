@@ -52,10 +52,12 @@
 - **真实密钥不进本仓库配置。** 真实 API key 始终保存在 DSH 凭据中；本插件的配置、`registry/custom-routes.user.yaml` 与设置页里只有 `credentialRef` 这样的**凭据引用名**，没有明文 key。`scripts/validate-custom-routes.mjs` 只读取凭据文件的键名做存在性核对，不读取也不输出键值。
 - **设置页不直连模型服务。** `client.js` 不包含 `fetch`、`XMLHttpRequest`、`WebSocket`、`eval`、`new Function`、`innerHTML` 或 `dangerouslySetInnerHTML`；UI 由 `React.createElement` 构建。模型探测只能由 Host 侧 `lib/probe.js` 触发，单次 `max_tokens≈1`，有 TTL 缓存与每次调用上限，需用户主动操作，且不会探测 `smart` 自身。
 - **成本账本本地写入。** 每个完成的跳次异步批量追加一行到 `cost.jsonl`（默认在 `~/.dsh/smart-provider/`，目录可配置），记录 token、估算费用、provider/model、`accountId` 与失败码；不等待 LLM 流，磁盘错误只记 WARN。写入前的 `sanitizeFailureMessage()` 会遮盖 Bearer / api-key / token 形状的片段并截断到 300 字符，避免上游错误体把秘密或大段 payload 带进账本。价格来自仓库内只读导出的 `lib/pricing.json`，是公开标价的离线估算，不是账单。
+- **Shadow 决策日志本地写入。** 每次排序决策同步追加一行到 `decisions.jsonl`（与账本同目录）：provider/model、最终分、12 维的 value/confidence 与权重向量，**不含 prompt、回复文本或 token**；文件上限 10 MiB 并只保留一代轮转，写失败只记 WARN、绝不影响选路。它用于离线评估打分准确性，与账本同级敏感。
 - **配置即时生效但不越权。** `chains`、`accounts`、`ranking.routing` 是 volatile 配置，设置页改完即时生效；`summary` / 成本 / 健康信息经 `@Remote` 服务读取真实账本与注册表。插件只通过 DSH 提供的插槽与服务工作，不绕过宿主的权限与审批机制。
 
 ## 已知边界
 
+- `decisions.jsonl` 与 `cost.jsonl` 同目录、同为本地明文 JSONL；前者只有路由元数据（无文本），后者含用量与脱敏诊断。两者都不含真实 key，但仍应作为敏感数据保护。
 - `cost.jsonl` 是本地明文 JSONL：里面有 token 用量、估算费用、账号引用名与脱敏后的诊断文本，**不含真实 key，但仍应作为敏感数据保护**，不要公开发布原始账本。
 - `registry/custom-routes.user.yaml` 是自建路由的唯一人工编辑点。填写时只能写 `credentialRef` 引用名；**不要把明文 key 粘进 YAML、issue 或对话**。
 - 插件以本地目录 bundle 安装，安装会加载 `client.js` 与 Host 入口。请只从本仓库或你信任的来源安装，不要安装来路不明的改包。

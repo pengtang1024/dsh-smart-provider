@@ -22,11 +22,13 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readLedgerRows } from '../lib/cost-meter.js'
-import { buildAccuracyPanel } from '../lib/accuracy-panel.js'
+import { buildAccuracyPanel, buildDecisionPanel } from '../lib/accuracy-panel.js'
 import {
   decisionQuality, reliabilityQuality, latencyQuality, dimensionQuality,
+  decisionLogQuality, decisionPredictionQuality,
   defaultWeights, DEFAULT_FAILURE_PENALTY_MS,
 } from '../lib/accuracy-metrics.js'
+import { DECISION_LOG_FILE, readDecisionLog } from '../lib/decision-log.js'
 import { hopDeadReason } from '../lib/hop-scoring.js'
 import { dropRequestLevelFailures } from '../lib/ranking.js'
 
@@ -202,6 +204,51 @@ for (const row of results.slice(1)) {
       ? 'eval-only gain (train tie; sample too small alone)'
       : trainBetter && !evalBetter ? 'REJECT (train-only gain)' : 'no eval gain'
   console.log(`${row.variant.name.padEnd(26)} ${verdict}`)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Shadow decision log: the TRUE candidate set the router scored.
+// Absent log = nothing recorded yet (the feature is new); this section then
+// says so instead of pretending to have evidence.
+// ---------------------------------------------------------------------------
+const decisionsPath = arg('decisions', join(dir, DECISION_LOG_FILE))
+const decisions = readDecisionLog(decisionsPath)
+console.log('\n=== 5. shadow decision log (true candidate sets) ===')
+console.log(`file=${decisionsPath} decisions=${decisions.length}`)
+if (decisions.length === 0) {
+  console.log('no decision log yet: the router has not recorded any decision on this install.')
+  console.log('it is written automatically to the ledger directory; re-run after traffic accumulates.')
+} else {
+  const decisionPanel = buildDecisionPanel(decisions, rows, { labelMs: labelHours * HOUR })
+  const dSplit = splitBuckets(decisionPanel, trainRatio)
+  const candidates = decisionPanel.flatMap(d => d.hops).length
+  const labelledCandidates = decisionPanel.flatMap(d => d.hops).filter(h => h.label).length
+  console.log(`decisions=${decisionPanel.length} candidates=${candidates} labelled=${labelledCandidates} (${pct(labelledCandidates / (candidates || 1))}) window=${labelHours}h`)
+  console.log('note: non-chosen candidates are labelled by OTHER requests using the same hop,')
+  console.log('      not by a counterfactual run: this measures prediction, not causal regret.')
+
+  const recorded = { name: 'recorded', recorded: true, kind: 'hardFail', worstShare: 0.6 }
+  for (const [sliceName, slice] of Object.entries({ train: dSplit.train, eval: dSplit.eval })) {
+    const q = decisionLogQuality(slice, recorded)
+    const p = decisionPredictionQuality(slice, recorded)
+    console.log(`[${sliceName}] decisions: evaluated=${q.evaluated}/${q.decisions} top1=${pct(q.top1HitRate)} random=${pct(q.randomBaseline)} meanRegret=${fmt(q.meanRegretMs, 0)}ms chosenFail=${pct(q.failureRate)}`)
+    console.log(`[${sliceName}] prediction: n=${p.samples} brier=${fmt(p.brier, 4)} rho(success)=${fmt(p.spearmanSuccess)} rho(ttft)=${fmt(p.spearmanTtft)} meanScore=${fmt(p.meanScore)} meanReal=${fmt(p.meanSuccess)}`)
+  }
+  console.log('\ndecision variant A/B on the eval slice (same decisions, re-aggregated):')
+  console.log('variant                    | evalRegret evalFail top1  | rho(success)')
+  for (const variant of [{ ...recorded }, ...variants()]) {
+    const q = decisionLogQuality(dSplit.eval, variant)
+    const p = decisionPredictionQuality(dSplit.eval, variant)
+    console.log([
+      variant.name.padEnd(26),
+      '|',
+      fmt(q.meanRegretMs, 0).padStart(10),
+      pct(q.failureRate).padStart(8),
+      pct(q.top1HitRate).padStart(8),
+      '|',
+      fmt(p.spearmanSuccess).padStart(7),
+    ].join(' '))
+  }
 }
 
 console.log(`\nelapsed=${((Date.now() - startedAt) / 1000).toFixed(1)}s`)

@@ -21,6 +21,7 @@ import { countTaskSamples } from './lib/task-weights.js'
 import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
 import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
 import { CostMeter } from './lib/cost-meter.js'
+import { createDecisionLog } from './lib/decision-log.js'
 import { loadLedgerWindow } from './lib/ledger-store.js'
 import { tokenTotalsObject } from './lib/ledger-snapshot.js'
 import { buildHealthDeps } from './lib/health-setup.js' // L7: three-layer health power-on (default-on, opt-out)
@@ -178,6 +179,15 @@ export function apply(ctx, config = Config({})) {
   // adapter and the ledger readers must follow the CURRENT instance rather
   // than a stale activation-time capture.
   let meter = createMeter(initialCost)
+  // Shadow decision log (docs/design/scoring-accuracy.md): one bounded,
+  // content-free JSONL line per routing decision holding the scored candidate
+  // set. `dir` is a getter so a hot costDir edit moves it with the ledger. No
+  // config switch: it is the evidence the scoring accuracy work needs, it is
+  // size-capped (10 MiB + one rotated generation) and holds no prompt text.
+  const decisionLog = createDecisionLog({
+    dir: () => meter.dir,
+    onError: error => ctx.logger?.warn?.('dsh-smart-provider: decision log write failed: %o', error),
+  })
   // Default costDir ('') resolves to the SAME directory the meter writes. It
   // used to stay undefined, so `dir ? readLedgerRows(dir) : []` silently
   // skipped the whole ledger-evidence family on every default install.
@@ -349,6 +359,7 @@ export function apply(ctx, config = Config({})) {
     accounts,
     ranking,
     locale: readUiLocale(),
+    decisionLog,
     defaultEffort: unwrap(config.defaultEffort),
     // P0-1: thread the user's per-attempt timeout through. timeoutMs is a
     // volatile field, so unwrap its {get()} ref first (same as defaultEffort).
@@ -980,6 +991,7 @@ export function apply(ctx, config = Config({})) {
     // Dispose cannot await: flush the in-memory batch synchronously so an
     // exit never loses the last <1 batch window of records. Best effort.
     try { meter.closeSync() } catch { /* best effort */ }
+    try { decisionLog.closeSync() } catch { /* best effort */ }
     await adapter.close()
   }, 'dsh-smart-provider.dispose')
 
