@@ -14,7 +14,7 @@
 ## 二、打 GitHub Release 与 `.tgz` 预构建包
 
 1. 在仓库 `https://github.com/pengtang1024/dsh-smart-provider` 上确认代码、测试与版本号三处一致（发布前核对，`package.json` version / `client.js` 的 `PLUGIN_VERSION` / `CHANGELOG.md` 顶部正式版本号 —— 三处必须同号，`test/free-ui-chain.test.mjs` 有一致性门禁）。tag 用 `v<version>`，例如 `v2.28.3`。
-2. 打包根目录必须是**仓库根目录**，`package.json` 的 `files` 字段已列全运行时文件：`index.js`、`client.js`、`schema.js`、`lib`、`registry`、`cordis.patch.yml`、`README.md`、`locale/*.json`、`docs`、`scripts`、`icon.svg`；`test/` 与 `RELEASE.md` 不在清单内，不必塞进发布包。包内结构建议：
+2. 打包根目录必须是**仓库根目录**，`package.json` 的 `files` 字段已列全运行时文件：`index.js`、`client.js`、`schema.js`、`lib`、`registry`、`cordis.patch.yml`、`README.md`、`locale/*.json`、`docs`、`scripts`、`icon.svg`、`assets`；`test/` 与 `RELEASE.md` 不在清单内，不必塞进发布包。包内结构建议：
 
    ```
    package/
@@ -29,13 +29,14 @@
    ├── locale/
    ├── docs/
    ├── README.md
-   └── icon.svg
+   ├── icon.svg
+   └── assets/icon-180.png
    ```
 
    压缩包本身可以是 `dsh-smart-provider-<version>.tgz`；生成后先解包核对 `package/package.json` 与上述目录齐全。
 3. 用 `gh release create v<version> <tgz> --title "v<version>" ...` 或 GitHub 网页新建 Release，把 `.tgz` 作为附件上传，记下附件直链（形如 `https://github.com/pengtang1024/dsh-smart-provider/releases/download/v<version>/<asset>.tgz`）。
 4. 只有附件确实上传成功后，才把该直链填入 awesome-dsh-plugin 条目的 `tarball:`；不要预填占位 URL。没有 Release 包时删掉/注释 `tarball`，让市场回退到 GitHub 源码归档。
-5. `icon` 可选项只接受 GitHub 托管的位图（png / jpg / jpeg / webp），例如 `raw.githubusercontent.com` 上的图片直链；本仓库只有 `icon.svg`（SVG 不符合位图约束），暂不填。
+5. `icon` 只接受 GitHub 托管的位图（png / jpg / jpeg / webp）。本仓库的 `assets/icon-180.png` 由 `icon.svg` 渲染而来，条目里填它的 `raw.githubusercontent.com` 直链即可（SVG 本身不符合位图约束，不要直接填 `icon.svg`）。
 
 ## 三、向 awesome-dsh-plugin 提 PR
 

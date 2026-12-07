@@ -78,7 +78,8 @@ dsh-smart-provider/
 ├── test/                     *.test.mjs 放进来就会被全量门禁执行（无需注册，见 §十）
 ├── locale/{zh,en,de,es,fr,pt,ru}.json  插件显示元数据镜像
 ├── docs/DETAIL*.md           插件市场详情页正文（七语）
-└── icon.svg
+├── icon.svg                源图标（SVG）
+└── assets/icon-180.png     市场条目用位图图标（由 icon.svg 渲染）
 ```
 
 ## 二、虚拟模型与思考强度契约
@@ -310,7 +311,7 @@ node scripts/query-cost.mjs --file <path>        # 指定账本
 详细步骤见 [`RELEASE.md`](RELEASE.md)，这里只留结论与坑：
 
 - **两套机制不要混**：社区市场 = 向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提 PR 改 `data/plugins/pengtang1024__dsh-smart-provider.yml`（草稿在 `marketplace/`）；官方 format-1 索引（Discover 页 / `plugin_market`）无中央条目仓库、工具只读，两者互不生成。
-- **安装来源优先级**：npm 包 → GitHub Release 的 `.tgz` → 源码归档。`tarball` 只在附件上传成功后填、必须与版本同号，不写占位 URL；本仓库只有 `icon.svg`，位图约束下 `icon` 暂不填。
+- **安装来源优先级**：npm 包 → GitHub Release 的 `.tgz` → 源码归档。`tarball` 只在附件上传成功后填、必须与版本同号，不写占位 URL；`icon` 填 `assets/icon-180.png` 的 raw 直链（市场只收位图，SVG 不合规）。
 - **版本三处必须同号**：`package.json` version / `client.js` 的 `PLUGIN_VERSION` / `CHANGELOG.md` 顶部标题，由 `test/free-ui-chain.test.mjs` 的门禁守。
 - 收录状态（已合并 / 待审）会变化，**以 PR 页面与 npm registry 为准**，文档不预写结论。
 
