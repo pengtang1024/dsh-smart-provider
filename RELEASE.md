@@ -60,3 +60,4 @@
 - 在 DSH Web 的 **Plugins → Discover** 页核对条目出现、分类正确、图标/安装来源显示符合预期；注意此页是官方 format-1 索引的查看入口，与社区收录是两套机制。
 - 从 Discover 安装一次（或在隔离 profile 中用本地路径安装验证包结构），确认 `cordis.patch.yml` 生效、设置页可读可写、`node scripts/run-tests.mjs` 绿。
 - 复核 `tarball` 直链可下载、解包后 `package/` 目录结构与上节一致；若未填 `tarball`，确认回退到源码归档可安装。
+- 站点 `plugins.json` 里的 `npm` / `version` **不由 YAML 条目决定**：对方从注册表自动探测，并缓存在 `data/npm-map.json`（未提交）；手写 `npm:` 字段会被校验拒绝。所以 PR 合并后描述、`tarball`、`icon` 会先更新，`npm` / `version` 要等对方每天 02:23 UTC 的 `build-site` nightly（唯一带 `PROBE_ALL=1` 的运行）刷新；该 cron 常被延迟数小时。需要单条催新时用该 workflow 的 `workflow_dispatch` + `target_repo=pengtang1024/dsh-smart-provider`。这段滞后只影响社区站点的展示与它自己生成的 `https://awesome-dsh-plugin.com/index.json`，我们自托管的根目录 `index.json` 不受影响。
