@@ -68,6 +68,17 @@ test('client PLUGIN_VERSION stays in lockstep with package.json', () => {
   assert.equal(match[1], pkg.version, 'client PLUGIN_VERSION and package.json version drifted')
 })
 
+test('cordis.patch.yml row name matches package.json name (scoped rename guard)', () => {
+  // Host resolves the plugin row's `name` as an ESM package specifier. A scoped
+  // rename in package.json that is not mirrored here makes the row unloadable
+  // with ERR_MODULE_NOT_FOUND — and a local `link:` alias can mask it until a
+  // market install removes that alias. Pin the two together at test time.
+  const nameLines = patchSrc.split('\n').filter(line => /^\s*name:/.test(line))
+  assert.equal(nameLines.length, 1, 'cordis.patch.yml must declare exactly one plugin row name')
+  assert.ok(nameLines[0].includes(pkg.name),
+    `patch row name must equal package.json name "${pkg.name}"; got: ${nameLines[0].trim()}`)
+})
+
 test('client @Remote method set equals the Host SmartProviderRemote method set', () => {
   const clientMethods = new Set([...clientSrc.matchAll(/method:\s*'([^']+)'/g)].map(m => m[1]))
   const classAt = remoteSrc.indexOf('class SmartProviderRemote')

@@ -2,6 +2,21 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.2.1
+
+修复版本（3.2.0 → 3.2.1，2026-12-09）：修复市场安装后插件 `not-loaded`，并加门禁防止同类问题复发。
+
+### 修复
+
+- **cordis.patch.yml row name 跟随 scoped 包名**：3.0.0 把 npm 包名改为 `@pengtang1024/dsh-smart-provider` 时，补丁 row 的 `name` 漏改为旧名 `dsh-smart-provider`。此前 `link:` 安装时 profile 里恰好有裸名软链把错名兜住；市场安装删掉旧软链后 host 按旧名解析不到包，报 `ERR_MODULE_NOT_FOUND`，插件直接 `not-loaded`。现改为正确包名，市场安装可正常加载。
+- **新增隐式耦合门禁**：`test/implicit-coupling.test.mjs` 断言 `cordis.patch.yml` 的 row name 等于 `package.json` 的 name；今后 scoped 改名漏改补丁会在 `npm run test:unit` 阶段直接失败，不再等到用户装完才发现。
+
+### 验证
+
+- `npm run test:unit`：612 tests / 551 pass / 0 fail / 61 skipped，EXIT=0（新增的 `cordis.patch.yml row name matches package.json name (scoped rename guard)` 用例通过）
+- `npm test`（全量）：796 tests / 796 pass / 0 fail / 0 skipped，EXIT=0
+- `node --check client.js`：EXIT=0
+
 ## 3.2.0
 
 功能版本（3.1.0 → 3.2.0，2026-12-07）：设置页可直接调整 hop 打分层的 12 维权重，不用再手写配置。
