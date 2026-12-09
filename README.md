@@ -16,7 +16,13 @@
 [![issues](https://img.shields.io/github/issues/pengtang1024/dsh-smart-provider?style=flat-square&logo=github)](https://github.com/pengtang1024/dsh-smart-provider/issues)
 [![contributors](https://img.shields.io/github/contributors/pengtang1024/dsh-smart-provider?style=flat-square&logo=github)](https://github.com/pengtang1024/dsh-smart-provider/graphs/contributors)
 [![last commit](https://img.shields.io/github/last-commit/pengtang1024/dsh-smart-provider?style=flat-square&logo=github)](https://github.com/pengtang1024/dsh-smart-provider/commits/master)
-[![languages](https://img.shields.io/badge/languages-7-4D6BFE?style=flat-square&logo=google-translate&logoColor=white)](docs/DETAIL.md)
+[![zh](https://img.shields.io/badge/zh-Chinese-red?style=flat-square)](docs/DETAIL.md)
+[![en](https://img.shields.io/badge/en-English-blue?style=flat-square)](docs/DETAIL.en.md)
+[![es](https://img.shields.io/badge/es-Spanish-yellow?style=flat-square)](docs/DETAIL.es.md)
+[![fr](https://img.shields.io/badge/fr-French-blue?style=flat-square)](docs/DETAIL.fr.md)
+[![de](https://img.shields.io/badge/de-German-green?style=flat-square)](docs/DETAIL.de.md)
+[![ru](https://img.shields.io/badge/ru-Russian-purple?style=flat-square)](docs/DETAIL.ru.md)
+[![pt](https://img.shields.io/badge/pt-Portuguese-orange?style=flat-square)](docs/DETAIL.pt.md)
 [![powered by dsh](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
 > DSH 元提供商：在已配置的供应商路由之间按序故障转移，并提供离线成本统计。它是**通用智能路由**，不是某个账号的「省钱脚本」。
