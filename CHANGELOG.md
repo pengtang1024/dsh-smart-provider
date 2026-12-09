@@ -2,6 +2,20 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.2.3
+
+文档版本（3.2.2 → 3.2.3，2026-12-10）：README badge 按开源惯例重做，并补齐七语 README。代码与路由行为不变。
+
+### 变更
+
+- **README badge 重做**：状态 badge 一行排开、统一 `flat-square` + 各自 logo、label/value 精简；语言 badge 双色短标签（zh/en/es/fr/de/ru/pt）并指向对应多语言 README。license 图标从无效的 `logo=license` 换成有效的 `open-source-initiative`。
+- **七语 README**：新增 `README.{en,es,fr,de,ru,pt}.md`，badge 区与中文主 README 逐字符一致，正文翻译、命令与链接路径原样保留。
+
+### 验证
+
+- badge URL 全部有效（17/17）；7 份 README 的 badge 区逐字符一致
+- 门禁与全量测试见本版本发版记录
+
 ## 3.2.2
 
 修复版本（3.2.1 → 3.2.2，2026-12-09）：修复 Web 客户端模块注册 id 与 scoped 包名不一致导致的 `client-modules: could not load`，并加门禁防止复发。
