@@ -19,7 +19,11 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-smart-provider',
+  // Must equal the scoped package name: client-modules matches the boot graph
+  // entry id (the package name) against factory ids registered here. A bare
+  // `dsh-smart-provider` loads the bundle but never registers the expected id,
+  // producing "loaded without registering ... via __ModuleLoader__.load".
+  id: '@pengtang1024/dsh-smart-provider',
   factory: require => {
     const React = require('react')
     const h = React.createElement
@@ -29,7 +33,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.2.1'
+    const PLUGIN_VERSION = '3.2.2'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw

@@ -79,6 +79,21 @@ test('cordis.patch.yml row name matches package.json name (scoped rename guard)'
     `patch row name must equal package.json name "${pkg.name}"; got: ${nameLines[0].trim()}`)
 })
 
+test('client __ModuleLoader__.load id matches package.json name (scoped rename guard)', () => {
+  // client-modules resolves a boot graph entry by its id (the package name),
+  // then checks that the bundle registered a factory under that same id. If
+  // package.json is renamed without updating the load id, the bundle executes
+  // but registration is missing: "loaded without registering ... via
+  // __ModuleLoader__.load". Pin the two together at test time.
+  const loadAt = clientSrc.indexOf('window.__ModuleLoader__.load(')
+  assert.notEqual(loadAt, -1, 'client.js must register via __ModuleLoader__.load')
+  const head = clientSrc.slice(loadAt, loadAt + 600)
+  const match = /id:\s*['"]([^'"]+)['"]/.exec(head)
+  assert.ok(match, 'client.js load() must declare an id')
+  assert.equal(match[1], pkg.name,
+    `client module id must equal package.json name "${pkg.name}"; got: ${match[1]}`)
+})
+
 test('client @Remote method set equals the Host SmartProviderRemote method set', () => {
   const clientMethods = new Set([...clientSrc.matchAll(/method:\s*'([^']+)'/g)].map(m => m[1]))
   const classAt = remoteSrc.indexOf('class SmartProviderRemote')

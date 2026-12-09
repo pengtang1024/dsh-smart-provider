@@ -2,6 +2,23 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.2.2
+
+修复版本（3.2.1 → 3.2.2，2026-12-09）：修复 Web 客户端模块注册 id 与 scoped 包名不一致导致的 `client-modules: could not load`，并加门禁防止复发。
+
+### 修复
+
+- **client.js 模块注册 id 跟随 scoped 包名**：`window.__ModuleLoader__.load()` 的 `id` 从 3.0.0 起漏改为旧名 `dsh-smart-provider`。`client-modules` 用 boot graph 的 entry id（即包名 `@pengtang1024/dsh-smart-provider`）匹配 factory 注册 id，两者不等时 bundle 虽执行但注册缺失，报 `loaded without registering "@pengtang1024/dsh-smart-provider" via __ModuleLoader__.load`，插件客户端同步失败。现 id 与包名一致。3.2.1 只修了 `cordis.patch.yml` 的 row name，漏掉了 client 这一处。
+
+### 新增门禁
+
+- `test/implicit-coupling.test.mjs` 新增 `client __ModuleLoader__.load id matches package.json name (scoped rename guard)`：把 client 注册 id 钉死为 `package.json` 的 `name`，今后 scoped 改名漏改任一侧都在单测阶段失败。与 3.2.1 的 patch-row 门禁互补（一个管 Host row name，一个管 Web client id）。
+
+### 验证
+
+- `npm test`（全量）：797 tests / 797 pass / 0 fail / 0 skipped，EXIT=0
+- `node --test test/implicit-coupling.test.mjs`：9 tests / 9 pass / 0 fail，EXIT=0（新增的 `client __ModuleLoader__.load id matches package.json name (scoped rename guard)` 用例通过）
+
 ## 3.2.1
 
 修复版本（3.2.0 → 3.2.1，2026-12-09）：修复市场安装后插件 `not-loaded`，并加门禁防止同类问题复发。
