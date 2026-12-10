@@ -2,6 +2,21 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.3.0
+
+功能版本（3.2.3 → 3.3.0，2026-12-10）：对话模型下拉框可只显示 Smart 提供商，默认关闭。
+
+### 新增
+
+- **对话模型选择器只显示 Smart（`hideOtherProviders`，默认关闭）**：开启后，对话输入框与 `/model` 弹窗的模型目录只保留 `smart` 提供商分组；其它提供商仍照常配置、参与路由、链路与成本统计，只是不出现在选择器里。若 `smart` 分组缺失或没有模型，选择器自动回退显示完整目录，避免把用户困在空列表。
+- **设置页开关**：总览「对话页显示」区新增卡片，即时保存、无需重启；配置为 volatile，七语文案齐全。
+- **实现边界**：过滤挂在 DSH 客户端的 `modelDirectories` 模型目录上，只影响选择器，不修改 Host 路由。
+
+### 验证
+
+- 新增 `test/model-picker-visibility.test.mjs`：覆盖目录过滤、fail-open、目录 store 打补丁与恢复、设置卡唯一写入点、七语 key 完整性。
+- `npm test` 全量门禁通过（813 tests / 813 pass / 0 fail）。
+
 ## 3.2.3
 
 文档版本（3.2.2 → 3.2.3，2026-12-10）：README badge 按开源惯例重做，并补齐七语 README。代码与路由行为不变。
