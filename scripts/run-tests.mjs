@@ -113,6 +113,10 @@ const UNIT_TESTS = [
   'test/ledger-task-kind.test.mjs',
   // Task-kind weight shrinkage: monotone λ, tiny samples ~ global, gated activation.
   'test/task-shrink.test.mjs',
+  // Conversation model picker visibility: the filter and catalog-store patch
+  // are sliced out of client.js and executed in a vm; schema and locale counts
+  // are source-level. No DSH imports, runs under any Node.
+  'test/model-picker-visibility.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

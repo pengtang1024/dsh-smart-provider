@@ -808,6 +808,69 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       return JSON.stringify(v) ?? 'null'
     }
 
+    // ---- conversation model picker visibility -----------------------------
+    // DSH's composer and /model popup read ONE shared model catalog
+    // (dsh-client-ui-model-selection). The Host has no setting for hiding a
+    // provider, so the client filters that catalog after it lands. Only the
+    // picker is affected: routing, chains and the settings pages keep reading
+    // the full provider list.
+    const HIDE_OTHER_PROVIDERS_KEY = 'hideOtherProviders'
+    const MODEL_PICKER_PROVIDER = 'smart'
+    const hideOtherProvidersOf = config => obj(config)[HIDE_OTHER_PROVIDERS_KEY] === true
+
+    /**
+     * Keep only this plugin's provider group in a model catalog value.
+     * Fail-open when that provider has no group or no model: an empty picker
+     * would leave the user with no way to choose a model at all.
+     */
+    const modelPickerCatalog = (value, provider = MODEL_PICKER_PROVIDER) => {
+      const v = obj(value)
+      const kept = arr(v.groups).filter(g => str(g?.id) === provider && arr(g?.models).length > 0)
+      if (kept.length === 0) return value
+      const keptIds = new Set(kept.map(g => str(g.id)))
+      return {
+        ...v,
+        groups: kept,
+        routableProviders: arr(v.routableProviders).filter(id => keptIds.has(str(id))),
+        failures: arr(v.failures).filter(f => keptIds.has(str(f?.id))),
+      }
+    }
+
+    /**
+     * Patch the shared catalog store so the picker sees the filtered value
+     * while every other consumer keeps the raw one. Returns a disposer that
+     * restores both the store and the unfiltered catalog.
+     */
+    const installModelPickerVisibility = (ctx, directories) => {
+      const store = directories?.catalog?.store
+      if (!store || typeof store.set !== 'function') return () => {}
+      const form = (() => { try { return ctx.configForms.get(ENTRY) } catch { return undefined } })()
+      const originalSet = store.set.bind(store)
+      let rawValue = store.getSnapshot().value
+      let enabled = false
+      const apply = () => {
+        let next = false
+        try { next = hideOtherProvidersOf(obj(form?.getSnapshot?.()).value) } catch { next = false }
+        if (next === enabled) return
+        enabled = next
+        const state = store.getSnapshot()
+        originalSet(enabled ? { ...state, value: modelPickerCatalog(state.value) } : { ...state, value: rawValue })
+      }
+      store.set = next => {
+        if (next && next.value !== undefined) rawValue = next.value
+        originalSet(enabled && next ? { ...next, value: modelPickerCatalog(next.value) } : next)
+      }
+      apply()
+      let unsubscribe
+      try { unsubscribe = form?.subscribe?.(apply) } catch { unsubscribe = undefined }
+      return () => {
+        try { unsubscribe?.() } catch {}
+        store.set = originalSet
+        const state = store.getSnapshot()
+        if (state.value !== rawValue) originalSet({ ...state, value: rawValue })
+      }
+    }
+
     // ---- styles: only --dsw-alias-* tokens --------------------------------
     const S = {
       // flex column 的 item 默认 min-width:auto = min-content：卡片会被内层表格
@@ -1433,6 +1496,33 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('defaultEffort.title')),
         h(Field, { label: t('defaultEffort.label'), help: t('defaultEffort.help') },
           select(options, value, v => { void save(v) }, t('defaultEffort.label')),
+        ),
+        notice ? h('div', { style: { ...(notice.ok ? S.ok : S.err), marginTop: 6 } }, notice.msg) : null,
+      )
+    }
+
+    // ---- conversation model picker visibility (schema.js `hideOtherProviders`) ----
+    // The picker filter lives in the client catalog; this card is its only
+    // writer. Unlike chains/accounts it saves immediately: a display toggle has
+    // no draft worth guarding, and the catalog store re-reads the form.
+    function ModelPickerSettingsCard({ t, config, revision, mutate }) {
+      const hidden = hideOtherProvidersOf(config)
+      const [notice, setNotice] = useState(null)
+      const save = useCallback(async next => {
+        setNotice(null)
+        const res = await mutate([{ op: 'set', path: [HIDE_OTHER_PROVIDERS_KEY], value: next }], revision)
+        setNotice(res?.ok === true
+          ? { ok: true, msg: t('action.saved') }
+          : { ok: false, msg: `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}` })
+      }, [mutate, revision, t])
+      return h('div', { style: S.card },
+        h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('modelPicker.title')),
+        h(Field, { label: t('modelPicker.hideOthers'), help: t('modelPicker.hideOthersHelp') },
+          h('input', {
+            type: 'checkbox', checked: hidden,
+            'aria-label': t('modelPicker.hideOthers'),
+            onChange: e => { void save(e.target.checked) },
+          }),
         ),
         notice ? h('div', { style: { ...(notice.ok ? S.ok : S.err), marginTop: 6 } }, notice.msg) : null,
       )
@@ -4248,6 +4338,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('div', { style: S.layerBody },
             h(CostPillSettingsCard, { t, config, revision, mutate, bare: true, active: tab === 'overview' && overviewPillOpen }),
             h(DefaultEffortSettingsCard, { t, config, revision, mutate }),
+            h(ModelPickerSettingsCard, { t, config, revision, mutate }),
           ),
         ),
       )
@@ -4625,6 +4716,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'error.saveFailed': '保存失败，请重试。',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
       'costPill.cardTitle': '对话页消耗显示', 'costPill.cardHelp': '开启后回对话页看输入框旁的预估金额；清理统计只重置起点，历史账本保留。无需重启。',
+      'modelPicker.title': '对话模型下拉框', 'modelPicker.hideOthers': '只显示 Smart 提供商', 'modelPicker.hideOthersHelp': '开启后，对话输入框与 /model 弹窗的模型列表只列出 Smart；其它提供商仍照常配置、参与路由与统计。默认关闭。',
       'costPill.enabled': '显示预估总额', 'costPill.enabledHelp': '默认关闭；勾选后回对话页看输入框旁的累计估算成本（位置见下方）。',
       'costPill.position': '显示位置', 'costPill.positionHelp': '选择对话页挂载点；默认输入框右侧紧凑位。',
       'costPill.pos.conversation.input.right': '输入框右侧（紧凑）', 'costPill.pos.conversation.session.header.utilities': '会话标题栏工具区', 'costPill.pos.conversation.input.dock': '输入框上方条目',
@@ -4921,6 +5013,7 @@ const en = {
       'error.saveFailed': 'Save failed, please retry.',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
       'costPill.cardTitle': 'Conversation cost display', 'costPill.cardHelp': 'Turn it on, then look beside the input box in the conversation for the estimate. Clearing statistics only resets the start marker; the full ledger is kept. No restart needed.',
+      'modelPicker.title': 'Conversation model picker', 'modelPicker.hideOthers': 'Show only the Smart provider', 'modelPicker.hideOthersHelp': 'When on, the composer and /model popup list only Smart models. Other providers stay configured and keep routing and cost accounting. Off by default.',
       'costPill.enabled': 'Show estimated total', 'costPill.enabledHelp': 'Off by default; once checked, look beside the conversation input for the accumulated estimate (position below).',
       'costPill.position': 'Display position', 'costPill.positionHelp': 'Conversation slot for the pill; compact input-right by default.',
       'costPill.pos.conversation.input.right': 'Input right (compact)', 'costPill.pos.conversation.session.header.utilities': 'Session header utilities', 'costPill.pos.conversation.input.dock': 'Input dock',
@@ -5291,6 +5384,7 @@ const de = {
       'health.healthUnknown': 'Noch keine Daten',
       'error.saveFailed': 'Speichern fehlgeschlagen, bitte erneut versuchen.',
       'costPill.cardTitle': 'Kostenanzeige im Gespräch',
+      'modelPicker.title': 'Modellauswahl im Gespräch', 'modelPicker.hideOthers': 'Nur den Smart-Anbieter anzeigen', 'modelPicker.hideOthersHelp': 'Wenn aktiv, listen Eingabefeld und /model-Popup nur Smart-Modelle. Andere Anbieter bleiben konfiguriert und nehmen weiter an Routing und Kostenabrechnung teil. Standardmäßig aus.',
       'costPill.cardHelp': 'Aktivieren Sie die Anzeige und sehen Sie die Schätzung neben dem Eingabefeld im Gespräch. Das Zurücksetzen der Statistik setzt nur den Startmarkierer zurück; das vollständige Ledger bleibt erhalten. Kein Neustart nötig.',
       'costPill.enabled': 'Geschätzte Gesamtsumme anzeigen',
       'costPill.enabledHelp': 'Standardmäßig aus; nach dem Aktivieren sehen Sie die aufgelaufene Schätzung neben der Eingabe (Position unten wählbar).',
@@ -5672,6 +5766,7 @@ const es = {
       'health.healthUnknown': 'Aún no hay datos',
       'error.saveFailed': 'No se pudo guardar; inténtalo de nuevo.',
       'costPill.cardTitle': 'Visualización de coste en la conversación',
+      'modelPicker.title': 'Selector de modelo de la conversación', 'modelPicker.hideOthers': 'Mostrar solo el proveedor Smart', 'modelPicker.hideOthersHelp': 'Si se activa, el cuadro de entrada y la ventana /model solo listan modelos Smart. Los demás proveedores siguen configurados y participando en el enrutado y el coste. Desactivado por defecto.',
       'costPill.cardHelp': 'Actívala y mira junto al cuadro de entrada de la conversación para ver la estimación. Reiniciar las estadísticas solo restablece el marcador de inicio; el registro completo se conserva. Sin reinicio.',
       'costPill.enabled': 'Mostrar total estimado',
       'costPill.enabledHelp': 'Desactivado por defecto; al activarlo verás el total acumulado junto a la entrada (posición más abajo).',
@@ -5979,6 +6074,7 @@ const es = {
       'error.saveFailed': 'Échec de l’enregistrement, veuillez réessayer.',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
       'costPill.cardTitle': 'Affichage des coûts dans la conversation', 'costPill.cardHelp': 'Activez l’affichage, puis consultez l’estimation à côté du champ de saisie dans la conversation. Réinitialiser les statistiques ne fait que replacer le repère de début ; le registre complet est conservé. Aucun redémarrage nécessaire.',
+      'modelPicker.title': 'Sélecteur de modèle de la conversation', 'modelPicker.hideOthers': 'Afficher uniquement le fournisseur Smart', 'modelPicker.hideOthersHelp': 'Activé, le champ de saisie et la fenêtre /model ne listent que les modèles Smart. Les autres fournisseurs restent configurés et continuent de participer au routage et à la facturation. Désactivé par défaut.',
       'costPill.enabled': 'Afficher le total estimé', 'costPill.enabledHelp': 'Désactivé par défaut ; une fois activé, l’estimation cumulée apparaît à côté du champ de saisie (position configurable ci-dessous).',
       'costPill.position': 'Position d’affichage', 'costPill.positionHelp': 'Emplacement dans la conversation ; compact à droite de la saisie par défaut.',
       'costPill.pos.conversation.input.right': 'À droite de la saisie (compact)', 'costPill.pos.conversation.session.header.utilities': 'Outils de l’en-tête de session', 'costPill.pos.conversation.input.dock': 'Zone de saisie (pleine largeur)',
@@ -6276,6 +6372,7 @@ const es = {
       'error.saveFailed': 'Falha ao salvar, tente novamente.',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
       'costPill.cardTitle': 'Exibição de custos na conversa', 'costPill.cardHelp': 'Ative a exibição e veja a estimativa ao lado do campo de entrada na conversa. Limpar as estatísticas apenas redefine o marcador de início; o registro completo é mantido. Sem reinício.',
+      'modelPicker.title': 'Seletor de modelo da conversa', 'modelPicker.hideOthers': 'Mostrar apenas o provedor Smart', 'modelPicker.hideOthersHelp': 'Ativado, o campo de entrada e a janela /model listam apenas modelos Smart. Os demais provedores continuam configurados e participando do roteamento e do custo. Desativado por padrão.',
       'costPill.enabled': 'Mostrar total estimado', 'costPill.enabledHelp': 'Desativado por padrão; após ativar, veja o total acumulado ao lado da entrada (posição configurável abaixo).',
       'costPill.position': 'Posição de exibição', 'costPill.positionHelp': 'Slot da conversa para o indicador; compacto à direita da entrada por padrão.',
       'costPill.pos.conversation.input.right': 'À direita da entrada (compacto)', 'costPill.pos.conversation.session.header.utilities': 'Utilitários do cabeçalho da sessão', 'costPill.pos.conversation.input.dock': 'Área de entrada (largura total)',
@@ -6646,6 +6743,7 @@ const ru = {
       'health.healthUnknown': 'Данных пока нет',
       'error.saveFailed': 'Не удалось сохранить, попробуйте снова.',
       'costPill.cardTitle': 'Отображение расходов в чате',
+      'modelPicker.title': 'Выбор модели в чате', 'modelPicker.hideOthers': 'Показывать только провайдера Smart', 'modelPicker.hideOthersHelp': 'Когда включено, поле ввода и окно /model показывают только модели Smart. Остальные провайдеры остаются настроенными и продолжают участвовать в маршрутизации и учёте расходов. По умолчанию выключено.',
       'costPill.cardHelp': 'Включите его, затем смотрите оценку рядом с полем ввода в чате. Очистка статистики только сбрасывает отметку начала; полный журнал сохраняется. Перезапуск не требуется.',
       'costPill.enabled': 'Показывать оценочную сумму',
       'costPill.enabledHelp': 'По умолчанию выключено; после включения накопленная оценка отображается рядом с полем ввода в чате (положение ниже).',
@@ -6836,6 +6934,25 @@ const ru = {
             }
           })
         }
+
+        // Conversation model picker: when enabled, filter the shared catalog to
+        // this plugin's provider. ctx.inject is absent in the vm unit stubs, so
+        // there fall back to a synchronous soft probe.
+        const mountPickerVisibility = scope => {
+          let directories
+          try { directories = scope.get?.('modelDirectories') } catch { directories = undefined }
+          if (!directories) return
+          const install = () => installModelPickerVisibility(scope, directories)
+          if (typeof scope.effect === 'function') scope.effect(install, 'smart-provider: model picker visibility')
+          else install()
+        }
+        // Cordis only exposes injected services through the ctx proxy; the
+        // framework's own inject() method is read defensively so a minimal or
+        // older ctx without it degrades to the soft probe instead of throwing.
+        let injectMethod
+        try { injectMethod = ctx.inject } catch { injectMethod = undefined }
+        if (typeof injectMethod === 'function') injectMethod.call(ctx, ['modelDirectories'], mountPickerVisibility)
+        else mountPickerVisibility(ctx)
       },
     }
   },

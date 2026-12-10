@@ -86,6 +86,14 @@ export const Config = z.object({
   costPillPosition: z.string().default('conversation.input.right').volatile(),
   costPillRefreshMs: z.number().default(60000).volatile(),
   /**
+   * Conversation model picker: when true, the composer and /model dropdowns
+   * list only this plugin's `smart` provider. Other providers stay configured
+   * and keep participating in routing, chains and cost accounting; this setting
+   * filters the picker only. Volatile so the settings page toggles it without a
+   * restart. Default off.
+   */
+  hideOtherProviders: z.boolean().default(false).volatile(),
+  /**
    * P0-1: per-attempt request timeout (ms). A bare number applies to every
    * call (default 30_000); an object {default, interactive, background} allows
    * per-tier overrides (interactive 15_000 / background 120_000 recommended).

@@ -20,8 +20,8 @@ import { Config } from '../schema.js'
 const EXPECTED_KEYS = [
   'accounts', 'chains', 'costBatchSize', 'costDir', 'costEnabled',
   'costFlushIntervalMs', 'costPillEnabled', 'costPillPosition',
-  'costPillRefreshMs', 'defaultEffort', 'fallbackBudgetMs', 'fallbackMaxAttempts', 'health', 'ranking',
-  'routing', 'timeoutMs',
+  'costPillRefreshMs', 'defaultEffort', 'fallbackBudgetMs', 'fallbackMaxAttempts', 'health', 'hideOtherProviders',
+  'ranking', 'routing', 'timeoutMs',
 ]
 
 test('schema declares the three cost-pill fields as volatile with documented defaults', () => {
