@@ -15,6 +15,7 @@ import {
   DEFAULT_EVIDENCE_WINDOW_DAYS, resolveEvidenceWindowDays, dropRequestLevelFailures,
   observedCacheShare, failureSignature, publicRankingView, filterRecentRows,
   observedAccountAttempts,
+  DEFAULT_AUTO_CHAIN_LIMIT, AUTO_CHAIN_LIMIT_CEILING,
 } from '../lib/ranking.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
@@ -255,6 +256,15 @@ test('normalizeAccountRanking clamps invalid values and never drops the account'
   assert.equal(n.priority, 0)
   assert.equal(n.weight, 1)
   assert.deepEqual(n.priceOverrides, { m1: { output: 1e-7 } })
+})
+
+test('normalizeRankingConfig keeps an explicit 0 auto-chain limit and clamps everything else', () => {
+  assert.equal(normalizeRankingConfig({}).autoChainLimit, DEFAULT_AUTO_CHAIN_LIMIT)
+  assert.equal(normalizeRankingConfig({ autoChainLimit: 0 }).autoChainLimit, 0, '0 = explicit no cap')
+  assert.equal(normalizeRankingConfig({ autoChainLimit: 12.9 }).autoChainLimit, 12)
+  assert.equal(normalizeRankingConfig({ autoChainLimit: -1 }).autoChainLimit, DEFAULT_AUTO_CHAIN_LIMIT)
+  assert.equal(normalizeRankingConfig({ autoChainLimit: 'x' }).autoChainLimit, DEFAULT_AUTO_CHAIN_LIMIT)
+  assert.equal(normalizeRankingConfig({ autoChainLimit: 9999 }).autoChainLimit, AUTO_CHAIN_LIMIT_CEILING)
 })
 
 test('normalizeRankingConfig clamps negative weights and bogus enums', () => {

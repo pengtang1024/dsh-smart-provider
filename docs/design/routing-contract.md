@@ -90,7 +90,7 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv`），因�
 
 ## 4. 链路解析与兜底
 
-默认链在 `lib/chains.js`，内置表刻意为空 `DEFAULT_CHAINS={smart:[]}`。未配置时由 `buildAutoChain()` 从实时注册表**全量**建池：先按 `deriveEvidenceChain()` 的证据规则排序（证明从未成功的路由直接排除，全死时保留池子作安全阀），再按 `ranking.strategy` 偏置，最后才按尝试预算（`EVIDENCE_CHAIN_LIMIT`，默认 8）截断成 `smart` 链。截断发生在排序**之后**，所以第 5 跳之后的模型不会再被字母序预先淘汰；预算只回答「一次请求最多走几跳」。适配器侧 `#effectiveChain()` 在「链为空」或「唯一一跳被账本证明从未成功」时同样改用 evidence 排序链，两跳以上的显式链永远原样返回。
+默认链在 `lib/chains.js`，内置表刻意为空 `DEFAULT_CHAINS={smart:[]}`。未配置时由 `buildAutoChain()` 从实时注册表**全量**建池：先按 `deriveEvidenceChain()` 的证据规则排序（证明从未成功的路由直接排除，全死时保留池子作安全阀），再按 `ranking.strategy` 偏置，最后才按尝试预算（`ranking.autoChainLimit`，默认 32，`0` = 不设限）截断成 `smart` 链。截断发生在排序**之后**，所以第 5 跳之后的模型不会再被字母序预先淘汰；预算只回答「一次请求最多走几跳」，与兜底轮 `DEFAULT_FALLBACK_MAX_ATTEMPTS`(32) 同口径。适配器侧 `#effectiveChain()` 在「链为空」或「唯一一跳被账本证明从未成功」时同样改用 evidence 排序链，两跳以上的显式链永远原样返回。
 
 `chains` 只编辑/保存 1 个外层键 `smart`（旧 4 键仍可读）；`chains` / `accounts` / `ranking` / `ranking.routing` / `health` 都是 volatile，改完即时生效。
 

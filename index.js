@@ -751,6 +751,9 @@ export function apply(ctx, config = Config({})) {
         strategy,
         isFree,
         ttftFor,
+        // 0 = user explicitly chose no cap; the default is a dispatch budget,
+        // never an ordering boundary (ordering already ran over the full pool).
+        limit: lateRanking?.autoChainLimit,
       })
       if (ordered.length === 0) {
         ctx.logger?.info?.('dsh-smart-provider: no provider models discovered; auto chain stays empty (honest)')

@@ -14,7 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildAutoChain, deriveOrderedChain, discoverAutoChain } from '../lib/chains.js'
+import { buildAutoChain, deriveOrderedChain, discoverAutoChain, EVIDENCE_CHAIN_LIMIT } from '../lib/chains.js'
 
 const key = hop => `${hop.provider}/${hop.model}`
 
@@ -165,6 +165,12 @@ test('buildAutoChain applies the attempt budget AFTER ordering', () => {
   // p6 leads on evidence; p1 has no history, so it keeps its neutral position
   // in the unproven group. The point is that the budget cuts AFTER that order.
   assert.deepEqual(chain.map(key), ['p6/m', 'p1/m'])
+})
+
+test('buildAutoChain: limit 0 means no cap, an absent limit keeps the default budget', () => {
+  const routes = poolOf(20)
+  assert.equal(buildAutoChain(routes, { limit: 0 }).length, 20, '0 = explicit no-boundary choice')
+  assert.equal(buildAutoChain(routes, {}).length, EVIDENCE_CHAIN_LIMIT, 'default stays bounded')
 })
 
 test('buildAutoChain keeps a non-empty chain when every route is proven dead (safety valve)', () => {
