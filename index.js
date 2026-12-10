@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { Config } from './schema.js'
 import { yaml } from './registry/registry-lib.mjs'
 import { SmartAdapter } from './lib/adapter.js'
-import { discoverAutoChain, deriveOrderedChain, migrateChainKeys } from './lib/chains.js'
+import { buildAutoChain, migrateChainKeys } from './lib/chains.js'
 import { buildHopEvidence } from './lib/hop-evidence.js'
 import { countTaskSamples } from './lib/task-weights.js'
 import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
@@ -728,16 +728,13 @@ export function apply(ctx, config = Config({})) {
         }
       }
       if (chains !== undefined) return // user-configured chains are authoritative
-      const auto = discoverAutoChain(routes)
-      if (auto.length === 0) {
-        ctx.logger?.info?.('dsh-smart-provider: no provider models discovered; auto chain stays empty (honest)')
-        return
-      }
-      // One catalog model, one chain. ranking.strategy only biases the order
-      // inside that chain; balanced (default/missing) and all other presets
-      // keep the neutral discovery order. `isFree` must be real price evidence:
-      // priceForExact's exact-row result with estimated !== true (a name-only
-      // "free" hop resolves to an estimated tier hint — SPEC C4).
+      // One catalog model, one chain. The pool is the FULL live registry: the
+      // attempt budget is applied only after evidence + strategy ordering, so
+      // a good route can no longer be cut off by an alphabetical pre-truncation.
+      // ranking.strategy only biases the order; balanced (default/missing) and
+      // all other presets keep the evidence order. `isFree` must be real price
+      // evidence: priceForExact's exact-row result with estimated !== true (a
+      // name-only "free" hop resolves to an estimated tier hint — SPEC C4).
       const isFree = hop => {
         const price = priceForExact(hop.provider, hop.model)
         return price?.estimated !== true && price?.priceTier === 'free'
@@ -749,7 +746,16 @@ export function apply(ctx, config = Config({})) {
       const ttftFor = hop => evidence[implicitAccountId(hop.provider, hop.model)]?.ttftMs
       const rawStrategy = unwrap(config.ranking)?.strategy
       const strategy = RANKING_STRATEGIES.some(s => s.id === rawStrategy) ? rawStrategy : 'balanced'
-      const ordered = deriveOrderedChain(auto, strategy, { isFree, ttftFor })
+      const ordered = buildAutoChain(routes, {
+        outcomeEvidence: adapter.ranking?.outcomeEvidence,
+        strategy,
+        isFree,
+        ttftFor,
+      })
+      if (ordered.length === 0) {
+        ctx.logger?.info?.('dsh-smart-provider: no provider models discovered; auto chain stays empty (honest)')
+        return
+      }
       lateChains = { smart: ordered }
       commitLateState()
       ctx.logger?.info?.('dsh-smart-provider: discovered %d auto hop(s) from live registry (ranking strategy: %s)',

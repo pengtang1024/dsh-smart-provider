@@ -14,7 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { deriveOrderedChain, discoverAutoChain } from '../lib/chains.js'
+import { buildAutoChain, deriveOrderedChain, discoverAutoChain } from '../lib/chains.js'
 
 const key = hop => `${hop.provider}/${hop.model}`
 
@@ -132,4 +132,80 @@ test('limit caps the ordered chain and keeps the strategy ordering', () => {
     ttftFor: hop => ({ beta: 10, gamma: 20 })[hop.provider],
     limit: 2,
   }).map(key), ['beta/m2', 'gamma/m3'])
+})
+
+// ---------------------------------------------------------------------------
+// 5) buildAutoChain: full pool first, budget last
+// ---------------------------------------------------------------------------
+
+const poolOf = count => Array.from({ length: count }, (_, i) => ({
+  provider: `p${i + 1}`,
+  models: ['m'],
+}))
+
+test('discoverAutoChain default is the full pool, not a 4-hop pre-truncation', () => {
+  assert.equal(discoverAutoChain(poolOf(6)).length, 6)
+})
+
+test('buildAutoChain orders the FULL pool before the budget: the best route past hop 4 still leads', () => {
+  // The old path truncated to the 4 alphabetically-first hops BEFORE ordering,
+  // so p6 (the only proven-good route) could never be tried first.
+  const evidence = {
+    'hop:p1/m': { ok: 0, fail: 9 }, // proven dead AND alphabetically first
+    'hop:p6/m': { ok: 5, fail: 0 }, // best route AND alphabetically last
+  }
+  const chain = buildAutoChain(poolOf(6), { outcomeEvidence: evidence })
+  assert.equal(key(chain[0]), 'p6/m')
+  assert.ok(!chain.some(hop => key(hop) === 'p1/m'), 'proven-dead route is excluded')
+})
+
+test('buildAutoChain applies the attempt budget AFTER ordering', () => {
+  const evidence = { 'hop:p6/m': { ok: 5, fail: 0 } }
+  const chain = buildAutoChain(poolOf(6), { outcomeEvidence: evidence, limit: 2 })
+  // p6 leads on evidence; p1 has no history, so it keeps its neutral position
+  // in the unproven group. The point is that the budget cuts AFTER that order.
+  assert.deepEqual(chain.map(key), ['p6/m', 'p1/m'])
+})
+
+test('buildAutoChain keeps a non-empty chain when every route is proven dead (safety valve)', () => {
+  const evidence = {
+    'hop:p1/m': { ok: 0, fail: 9 },
+    'hop:p2/m': { ok: 0, fail: 9 },
+  }
+  const chain = buildAutoChain(poolOf(2), { outcomeEvidence: evidence })
+  assert.equal(chain.length, 2, 'zero candidates would be worse than a hopeless attempt')
+})
+
+test('buildAutoChain applies the strategy bias on top of the evidence order', () => {
+  const routes = poolOf(3) // p1, p2, p3
+  const evidence = { 'hop:p3/m': { ok: 5, fail: 0 } }
+  const neutral = buildAutoChain(routes, { outcomeEvidence: evidence })
+  assert.deepEqual(neutral.map(key), ['p3/m', 'p1/m', 'p2/m'])
+  const speedFirst = buildAutoChain(routes, {
+    outcomeEvidence: evidence,
+    strategy: 'speed-first',
+    ttftFor: hop => ({ 'p1/m': 10, 'p2/m': 20, 'p3/m': 30 })[key(hop)],
+  })
+  assert.deepEqual(speedFirst.map(key), ['p1/m', 'p2/m', 'p3/m'])
+})
+
+test('buildAutoChain follows the live registry: additions appear, removals disappear', () => {
+  // refreshDiscoveredChains() rebuilds from the current registry on
+  // llm/adapters-updated / llm/models-updated, and lateChains is replaced
+  // wholesale. This pins that a removed hop cannot survive and a new one is
+  // not hidden behind an old alphabetical cutoff.
+  const before = buildAutoChain([
+    { provider: 'a', models: ['m'] },
+    { provider: 'b', models: ['m'] },
+  ])
+  assert.deepEqual(before.map(key), ['a/m', 'b/m'])
+  const after = buildAutoChain([
+    { provider: 'b', models: ['m'] },
+    { provider: 'c', models: ['m'] },
+  ])
+  assert.deepEqual(after.map(key), ['b/m', 'c/m'])
+})
+
+test('buildAutoChain is empty for an empty registry (no fabricated hops)', () => {
+  assert.deepEqual(buildAutoChain([], { outcomeEvidence: {} }), [])
 })
