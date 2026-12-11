@@ -688,9 +688,11 @@ test('E: style 里不得出现未调用的 S 工厂，渲染树里 style 也不�
  * 只会在真机切到对应 Tab 时炸。本用例把真实数据喂进 form 快照，再按组件
  * 类型递归调用函数体/类组件 render，任何一页抛错都会点名 Tab 与组件。
  */
-function makeDataForm() {
+function makeDataForm(opts = {}) {
   const value = {
-    chains: { smart: [{ provider: 'route-a', model: 'model-x' }, { provider: 'route-b', model: 'model-y' }] },
+    // 默认仍是两条完整链（用例 F 的数据分支）；用例 H 可注入空链 / 自定义链。
+    chains: opts.chains !== undefined ? opts.chains
+      : { smart: [{ provider: 'route-a', model: 'model-x' }, { provider: 'route-b', model: 'model-y' }] },
     accounts: [
       { id: 'acct-1', provider: 'route-a', models: ['model-x'], ranking: { tier: 'premium', speedTier: 'fast', priority: 0 } },
       { id: 'acct-2', provider: 'route-a', models: ['model-y'], ranking: { tier: 'backup', poolStrategy: 'rotate' } },
@@ -714,11 +716,12 @@ function makeDataForm() {
   return {
     getSnapshot: () => ({ status: 'ready', writable: true, revision: 3, value }),
     subscribe: () => NOOP,
-    mutate: async () => true,
+    // 用例 H 传入 spy 记录 ops；其余用例保持「永远成功」的默认行为。
+    mutate: typeof opts.mutate === 'function' ? opts.mutate : async () => true,
   }
 }
 
-function makeDataCtx() {
+function makeDataCtx(opts = {}) {
   const store = new Map()
   const remote = makeRemote()
   remote.llm = {
@@ -731,7 +734,7 @@ function makeDataCtx() {
   const ctx = {
     slots: makeSlots(store),
     locale: makeLocale(),
-    configForms: { get: () => makeDataForm() },
+    configForms: { get: () => makeDataForm(opts) },
     remote,
     get: () => undefined,
     effect: () => NOOP,
@@ -811,4 +814,128 @@ test('F: 三个 Tab 的子组件真实执行均不抛（递归渲染，覆盖数
   assert.ok(counts.overview >= 20, `overview 仅执行 ${counts.overview} 个 div，疑似未进入子组件`)
   assert.ok(counts.routing >= 30, `routing 仅执行 ${counts.routing} 个 div，疑似未进入子组件`)
   assert.ok(counts.cost >= 20, `cost 仅执行 ${counts.cost} 个 div，疑似未进入子组件`)
+})
+
+/**
+ * H: ChainsTab 保存行为回归（行为级，非源码正则）。
+ *
+ * 桩的 createElement 不执行子组件，所以这里显式调用**真实的 ChainsTab 函数体**
+ * ——与用例 F 同一套 enter/nextRender frame 语义——拿到它返回的元素树后再点
+ * 真实按钮（save / provider 下拉）。mutate 通过 makeDataForm({ mutate }) 注入
+ * spy：SimpleSmartPage 的 mutate 包装器会把它作为 form.mutate(ops, fence) 调用，
+ * 断言 spy 记录的 ops 即可证明写没写、写了什么。
+ *
+ * 覆盖三段语义：空链写 {} 且不报红；不完整 hop 被 validate 拦截且 mutate 不调用；
+ * mutate 返回 {ok:false} 时仍提示 error.saveFailed（不静默）。
+ */
+test('H: ChainsTab 保存行为——空链写 {}、不完整 hop 阻断、失败提示 saveFailed', async () => {
+  // 每个子场景独立挂载：hooks 帧互相隔离，互不串号。
+  const setup = (chains, mutate) => {
+    const { mod, stub } = loadClientModule()
+    const { ctx, store } = makeDataCtx({ chains, mutate })
+    const { spec, component } = bootWith(ctx, store, mod)
+    const props = spec.inject()
+    assert.ok(props.form, 'inject() 未透传 form，ChainsTab 无法覆盖数据分支')
+
+    const full = enterFullView(component, props, stub)
+    // ChainsTab 挂在 routing Tab 的 details 层里；点真实 Tab 按钮切过去。
+    const tabBtn = findElement(full.el, node => node.type === 'button' && node.props && node.props.children === 'tab.routing')
+    assert.ok(tabBtn, '未找到 routing Tab 按钮')
+    assert.equal(typeof tabBtn.props.onClick, 'function', 'routing Tab 按钮缺少 onClick')
+    tabBtn.props.onClick()
+    stub.nextRender()
+    const panel = full.renderFull()
+    const chainsEl = findElement(panel, node => typeof node.type === 'function' && node.type.name === 'ChainsTab')
+    assert.ok(chainsEl, 'routing 页未挂载 ChainsTab')
+    assert.equal(typeof chainsEl.props.mutate, 'function', 'ChainsTab 缺少 mutate prop')
+
+    const renderChains = () => {
+      stub.enter('routing>ChainsTab')
+      try { return chainsEl.type(chainsEl.props || {}) } finally { stub.exit() }
+    }
+    return { renderChains }
+  }
+
+  // 收集渲染树里所有「文本孩子」，供文案断言用，失败信息带上实际文本。
+  const textsOf = root => {
+    const texts = []
+    walkTree(root, node => {
+      if (node && typeof node.props?.children === 'string') texts.push(node.props.children)
+    })
+    return texts
+  }
+  const findButton = (root, label) => findElement(root, node => node.type === 'button' && node.props?.children === label)
+  const countHops = root => {
+    let n = 0
+    walkTree(root, node => {
+      if (node && node.type === 'select' && node.props?.['aria-label'] === 'field.provider') n += 1
+    })
+    return n
+  }
+
+  // 1) chains={}（显式空）→ 0 hop、dirty=false；保存写 {} 且不报红。
+  {
+    const calls = []
+    const mutate = async (ops, fence) => { calls.push({ ops, fence }); return true }
+    const { renderChains } = setup({}, mutate)
+    let tree = renderChains()
+    assert.equal(countHops(tree), 0, `chains={} 应显示 0 个 hop（不回填示例链），实际 ${countHops(tree)}`)
+    assert.ok(!textsOf(tree).includes('card.unsaved'), 'chains={} 初始 dirty 应为 false')
+
+    const save = findButton(tree, 'action.save')
+    assert.ok(save, 'ChainsTab 缺少保存按钮')
+    assert.equal(typeof save.props.onClick, 'function', '保存按钮缺少 onClick')
+    await save.props.onClick()
+    tree = renderChains()
+
+    assert.equal(calls.length, 1, `空链保存应恰好 mutate 一次，实际 ${calls.length} 次`)
+    // ops 在 vm realm 里构造，跨 realm 的 {} 原型不同会让 deepStrictEqual 误报，
+    // 先 JSON 往返到宿主 realm 再比结构。
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[0]?.ops)), [{ op: 'set', path: ['chains'], value: {} }],
+      `空链保存应写 chains={}，实际 ops=${JSON.stringify(calls[0]?.ops)}`)
+    const texts = textsOf(tree)
+    assert.ok(texts.includes('chains.cleared'), `成功应提示 chains.cleared，实际文本=${JSON.stringify(texts)}`)
+    assert.ok(!texts.includes('chains.errBlocked'), '空链保存不应出现 chains.errBlocked 红字')
+    assert.ok(!texts.includes('error.saveFailed'), '空链保存成功不应出现 error.saveFailed')
+    assert.ok(!texts.includes('chains.errEmptyHop'), '空链保存不应出现 errEmptyHop 行错误')
+  }
+
+  // 2) 草稿含不完整 hop（provider 置空）→ validate 拦截，mutate 不被调用，出现行错误。
+  {
+    const calls = []
+    const mutate = async ops => { calls.push({ ops }); return true }
+    const { renderChains } = setup({ smart: [{ provider: 'route-a', model: 'model-x' }] }, mutate)
+    let tree = renderChains()
+    const providerSelect = findElement(tree, node => node.type === 'select' && node.props?.['aria-label'] === 'field.provider')
+    assert.ok(providerSelect, '未找到 hop 的 provider 下拉')
+    assert.equal(typeof providerSelect.props.onChange, 'function', 'provider 下拉缺少 onChange')
+    providerSelect.props.onChange({ target: { value: '' } }) // 置空 → 不完整 hop
+    tree = renderChains()
+    assert.equal(countHops(tree), 1, '置空 provider 后 hop 仍在草稿里（未静默丢弃）')
+
+    const save = findButton(tree, 'action.save')
+    assert.ok(save, 'ChainsTab 缺少保存按钮')
+    await save.props.onClick()
+    tree = renderChains()
+
+    assert.equal(calls.length, 0, `不完整 hop 应阻断保存、mutate 不得被调用，实际调用 ${calls.length} 次`)
+    const texts = textsOf(tree)
+    assert.ok(texts.includes('chains.errBlocked'), `应出现 chains.errBlocked，实际文本=${JSON.stringify(texts)}`)
+    assert.ok(texts.includes('chains.errEmptyHop'), `应出现 errEmptyHop 行错误，实际文本=${JSON.stringify(texts)}`)
+    assert.ok(!texts.includes('action.saved'), '不完整 hop 不应提示保存成功')
+  }
+
+  // 3) mutate 返回 {ok:false} → 提示 error.saveFailed，不静默当成成功。
+  {
+    const mutate = async () => ({ ok: false, detail: 'backend-down' })
+    const { renderChains } = setup({}, mutate)
+    let tree = renderChains()
+    const save = findButton(tree, 'action.save')
+    assert.ok(save, 'ChainsTab 缺少保存按钮')
+    await save.props.onClick()
+    tree = renderChains()
+    const texts = textsOf(tree)
+    assert.ok(texts.includes('error.saveFailed'), `失败必须提示 error.saveFailed，实际文本=${JSON.stringify(texts)}`)
+    assert.ok(!texts.includes('chains.cleared'), '失败不应提示已清空 chains')
+  }
 })

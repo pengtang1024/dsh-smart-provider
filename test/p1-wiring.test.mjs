@@ -193,6 +193,46 @@ test('explicitly configured chains stay authoritative: discovery does not reconf
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('clearing chains via volatile update restores auto discovery in this session', async () => {
+  // The settings editor writes `chains: {}` for an empty draft. That must make
+  // the plugin UNCONFIGURED again right away — not merely persist {} and keep
+  // routing on the old chain until a restart (reconcileChainsForVolatile used
+  // to retain lateChains, and the discovery guard read the activation value).
+  const dir = mkdtempSync(join(tmpdir(), 'p1-clear-'))
+  try {
+    const { apply } = await import('../index.js')
+    const chainsHolder = { value: { smart: [{ provider: 'mine', model: 'private' }] } }
+    const config = {
+      health: false,
+      costDir: dir,
+      chains: { get: () => chainsHolder.value },
+    }
+    const { ctx, reconfigureCalls, emit, settle } = makeHarness({
+      listProviders: () => ['p-alpha', 'p-beta'],
+      listModels: provider => provider === 'p-alpha' ? ['a-1'] : ['b-1'],
+    })
+    apply(ctx, config)
+    await settle()
+    // A configured chain skips discovery entirely at startup (no reconfigure),
+    // exactly as the neighbouring "stay authoritative" test asserts.
+    assert.equal(reconfigureCalls.length, 0, 'a configured chain must skip startup discovery')
+
+    const before = reconfigureCalls.length
+    chainsHolder.value = {} // exactly what the chain editor saves for an empty draft
+    emit('loader/volatile-update', ['chains'])
+    const deadline = Date.now() + 5_000
+    while (!reconfigureCalls.slice(before).some(call => call.chains?.smart?.some(h => h.provider === 'p-alpha'))) {
+      if (Date.now() > deadline) throw new Error('clearing chains did not rebuild the auto chain in this session')
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    const last = reconfigureCalls.at(-1)
+    assert.deepEqual(last.chains, { smart: [
+      { provider: 'p-alpha', model: 'a-1' },
+      { provider: 'p-beta', model: 'b-1' },
+    ] }, 'an explicit clear must rebuild the discovered smart chain without a restart')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('cold-start ledger mix is injected as effectiveMix and reaches scoreAccounts', async () => {
   const rows = ledgerRows(24, 10, 100)
   const expectedMix = observedTokenMix(rows)

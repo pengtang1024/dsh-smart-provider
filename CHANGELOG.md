@@ -15,15 +15,17 @@
 
 ### 修复
 
-- **空链保存 = 自动发现**：草稿里 0 个 hop 时保存直接写 `chains: {}`，恢复自动发现，不再报「有 N 组链路没填完整，这次没有保存」。
+- **空链保存 = 自动发现**：草稿里 0 个 hop 时保存直接写 `chains: {}`，恢复自动发现，不再报「有 N 组链路没填完整，这次没有保存」。Host 侧同步修正 volatile 更新：`chains` 被显式清空时不再保留旧链，并在当前会话立即重跑发现，无需重启。
 - **加载时丢弃不完整 hop**：配置里残留的缺 provider / model 的 hop（与 Host `normalizeChains` 一致）在进编辑器前就被过滤，不再显示成待手填的红字行。
+- **空配置不再回填示例链**：已保存的空 `chains` 视为「未配置」（0 个 hop），不再把内置 4 条示例 hop 显示成用户草稿，避免再次保存时把从未选过的示例链写进配置。
 - **`chains.errNoHop` 文案下线**：空链不再是错误，七语字典同步删除该键。
 
 ### 验证
 
-- `test/settings-render-smoke.test.mjs`：新增 G 用例锁定「默认首屏恰好 3 个决策项 + 1 个详细入口、无 Tab / 无卡片网格」；A–F 全部改为在新结构下验证 TDZ、inject 边界、SectionBoundary、style 工厂与子组件无崩溃。
-- `test/chain-editor.test.mjs`：CE-8 锁定「空链保存为 `{}`、不完整 hop 仍阻断、加载过滤不完整 hop」。
-- UI 相关 43 个用例全绿；`npm test` 全量门禁通过。
+- `test/settings-render-smoke.test.mjs`：新增 G 用例锁定「默认首屏恰好 3 个决策项 + 1 个详细入口、无 Tab / 无卡片网格」；A–F 全部改为在新结构下验证 TDZ、inject 边界、SectionBoundary、style 工厂与子组件无崩溃；另加链路编辑器行为用例锁空链保存 / 不完整 hop 阻断 / 失败提示。
+- `test/chain-editor.test.mjs`：CE-8 锁定「空链分支在校验前写 `{}`、不完整 hop 仍阻断、加载过滤不完整 hop、空配置不回填示例链」。
+- `test/p1-wiring.test.mjs`：新增 Host 级回归——volatile 清空 `chains` 后当前会话重建发现链。
+- `npm test` 全量门禁通过。
 
 ## 3.3.0
 

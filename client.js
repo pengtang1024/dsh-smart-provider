@@ -1796,13 +1796,13 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       const save = async () => {
         setRowErrors({})
-        // 空链 = 自动发现：写入 {}（Host normalizeChains 归一到 DEFAULT_CHAINS
-        // 并走 discoverAutoChain），与「恢复默认」按钮同一语义，不再报红。
+        // 空链 = 自动发现：写入 {}（Host 视为未配置并立即重跑发现，无需重启），
+        // 与「恢复默认」按钮同一语义，不再报红。
         if (!chain.hops.length) {
           const r = await mutate([{ op: 'set', path: ['chains'], value: {} }], revision)
           const ok = r?.ok === true
           setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
-          if (ok) setGroups([])
+          if (ok) { setGroups([]); clearSelection() }
           return
         }
         const problems = validate()
@@ -1818,7 +1818,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         // 用户文案短而明确；form/state 这类内部串进折叠诊断（item 5）。
         setMsg({ ok, msg: ok ? t('action.saved') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
       }
-      // 恢复默认：Host 契约（lib/chains.js normalizeChains:70-86）—— chains 传
+      // 恢复默认：Host 契约（lib/chains.js normalizeChains:366-386）—— chains 传
       // undefined / null / {} 都会归一到 DEFAULT_CHAINS（{smart: []}）并走自动发现。
       // 所以这里写 {} （不需要、也不去赌 set undefined 的语义），成功才提示已清空。
       const clearCustom = async () => {
@@ -1826,7 +1826,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         const r = await mutate([{ op: 'set', path: ['chains'], value: {} }], revision)
         const ok = r?.ok === true
         setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
-        if (ok) setGroups([])
+        if (ok) { setGroups([]); clearSelection() }
       }
       // 链头：固定 smart 键 + 一键生成 + 恢复默认；偏差偏置复用现有排名策略控件。
       // 一键按「模型定位」全部模型生成备用顺序：两段确认后仍只是草稿态。

@@ -322,9 +322,23 @@ test('CE-8: single-chain validation, save shape and legacy merge are locked', ()
   assert.match(chains, /if \(bad > 0\) \{[\s\S]{0,220}?setMsg\(\{ ok: false, msg: fmt\(t, 'chains\.errBlocked'/,
     'validation failures stop the save and report red text')
   // An empty draft saves as {} (auto-discovery), never as a blocking red error.
-  assert.match(chains, /if \(!chain\.hops\.length\) \{/, 'an empty chain must be handled before validation')
-  assert.match(chains, /mutate\(\[\{ op: 'set', path: \['chains'\], value: \{\} \}\]/,
+  // Scope to save(): an unscoped match is satisfied by clearCustom's identical
+  // write, so deleting the whole branch would still keep this assertion green.
+  const saveBody = chains.slice(chains.indexOf('const save = async () => {'))
+  const emptyBranch = saveBody.match(/if \(!chain\.hops\.length\) \{[\s\S]*?\n        \}/)
+  assert.ok(emptyBranch, 'save() must handle an empty chain before validation')
+  assert.ok(saveBody.indexOf('if (!chain.hops.length) {') < saveBody.indexOf('const problems = validate()'),
+    'the empty-chain branch must short-circuit before validation')
+  assert.match(emptyBranch[0], /mutate\(\[\{ op: 'set', path: \['chains'\], value: \{\} \}\]/,
     'an empty chain persists as {} to restore auto-discovery')
+  assert.match(saveBody, /const problems = validate\(\)[\s\S]{0,80}?const bad = Object\.keys\(problems\)\.length/,
+    'validation must still drive the save decision (no silent write of bad hops)')
+  // A persisted empty config is "unconfigured", not the built-in example chain.
+  // Otherwise the config-sync effect backfills hops the user never chose.
+  assert.match(chains, /const chainsSet = config\?\.chains !== undefined/,
+    'an explicit chains config (even {}) must be distinguished from an absent one')
+  assert.match(chains, /const displayed = chainsSet \? configured : STATIC_DEFAULT_CHAINS/,
+    'only an absent config may fall back to the static example chain')
   // Incomplete hops in a stale config are dropped on load (Host normalizes the
   // same way), so the editor never shows a phantom hop to hand-complete.
   assert.match(client, /if \(!normalized\.provider \|\| !normalized\.model\) continue/,
