@@ -39,11 +39,11 @@ node scripts/query-cost.mjs --file <path>        # 指定账本
 
 **缺延迟键的老行不计入延迟统计**（绝不当 0ms：一个 0 会报出从未观测到的「变快」），`ttft_ms` 真为 0 是合法样本；样本 <3 打 `*`，无样本打 `-`，垃圾值进不了统计。
 
-## 3. 账号择优（P1，默认启用 + 中立等权）
+## 3. 账号择优（P1，默认启用 + 默认 `cost-first`）
 
 `ranking.js` 提供多因子账号评分（成本 / 速度 / 等级 / 负载）。
 
-- 默认 `enabled:true` + `strategy:'balanced'`（四因子各 0.25）；
+- 默认 `enabled:true` + `strategy:'cost-first'`（权重 cost .7 / speed .05 / tier .1 / load .15）；显式配置仍可覆盖，`balanced` 是用户可选的中性预设（四因子各 0.25）；
 - 显式 `enabled:false` 或 `strategy:'legacy'` 时排序回到旧行为（路线优先 + 最少使用）；
 - 策略枚举：`legacy` / `balanced` / `cost-first` / `speed-first` / `tier-first` / `custom`，权重可自定义、保存时归一化到和 = 1。
 

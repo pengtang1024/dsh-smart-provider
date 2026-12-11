@@ -13,7 +13,7 @@ dsh-smart-provider/
 │   ├── chains.js             内置默认链（刻意空）、discoverAutoChain、evidence 派生链、链校验、resolveChain
 │   ├── tier-ids.js           虚拟模型 / 六档强度 id、名称键、旧 id 别名、原生 effort 声明
 │   ├── account-pool.js       账号模型、模型→账号池、poolStrategyOrder、双层 plan()
-│   ├── ranking.js            多因子账号择优（默认启用、中立 .25）+ 账本派生证据 + speedSla
+│   ├── ranking.js            多因子账号择优（默认启用、默认 cost-first .7/.05/.1/.15，balanced 可选）+ 账本派生证据 + speedSla
 │   ├── routing.js            P2 两层路由四个纯函数：classifyTask / derivePosition / selectTiers / resolveRoutingPolicy
 │   ├── availability.js       L1 路由健康注册表：故障分类 P0–P4、状态机、计费置信度
 │   ├── account-health.js     L2 账号状态机：冷却 / 退避 / 半开恢复、账本重建

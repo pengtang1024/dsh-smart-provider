@@ -4,6 +4,7 @@
 > 唯一写入：本报告 `diagnosis.md`（任务指定）。
 > 采样时间：2026-11-27 18:34+08:00。工作目录：`/Users/catbox/Documents/deepseek-harness/default-workspace/dsh-smart-provider`。
 > 现行口径覆盖（2026-12-03）：本报告记录 2026-11-27 的只读诊断与当时用户口径；现行契约以 `SPEC-2026-11-27-smart-provider.md` §0 与 README 为准——虚拟目录只暴露单一 `smart` 模型，旧四类目标退为偏向，链路只编辑/保存 `chains.smart`。下文出现的历史判断仅作追溯。
+> 2026-12-11 更新：默认 ranking/routing 策略已改为 `cost-first`（省钱；权重 cost .7 / speed .05 / tier .1 / load .15），显式配置仍可覆盖，`balanced` 为用户可选的中性预设；下文「代码默认本身是中立 balanced」等 2026-11-27 的判断为历史记录，保留溯源。
 
 
 ---

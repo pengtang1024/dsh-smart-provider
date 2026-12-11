@@ -68,9 +68,9 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv`），因�
 
 `accounts` 缺失或为空时 `AccountPool` 处于隐式模式：每个链跳次对应一个账号，id 为 `hop:<provider>/<model>`，尝试顺序即链顺序。**只有配置池路径是新行为；默认路径逐字节不变。**
 
-## 3. 两层智能路由（P2，默认启用 + 中立等权）
+## 3. 两层智能路由（P2，默认启用 + 默认 `cost-first`）
 
-`lib/routing.js` 四个纯函数：`classifyTask`（请求分类）、`derivePosition`（位置标签）、`selectTiers`（层一候选层选择）、`resolveRoutingPolicy`（预设解析）。配置嵌在 `ranking.routing` 下（volatile）。无用户 `ranking` 配置时由 `index.js` 注入 `DEFAULT_RANKING_CONFIG.routing`（`enabled:true` / `balanced`）；只有显式 `ranking.routing.enabled !== true`（含 `null`）才逐字节走 legacy。
+`lib/routing.js` 四个纯函数：`classifyTask`（请求分类）、`derivePosition`（位置标签）、`selectTiers`（层一候选层选择）、`resolveRoutingPolicy`（预设解析）。配置嵌在 `ranking.routing` 下（volatile）。无用户 `ranking` 配置时由 `index.js` 注入 `DEFAULT_RANKING_CONFIG.routing`（`enabled:true` / `cost-first` / 权重 cost .7 / speed .05 / tier .1 / load .15）；显式配置仍可覆盖，`balanced` 是用户可选的中性预设（四因子各 .25）。只有显式 `ranking.routing.enabled !== true`（含 `null`）才逐字节走 legacy。
 
 | 字段 | 语义 |
 |---|---|
@@ -86,7 +86,7 @@ DSH/pi-ai 每条 provider 路由只绑定一个 key（单 `apiKeyEnv`），因�
 
 **层一无匹配时 relax 不阻断请求**：所有可用路由原样放行。告警首行字面不变（`grep 'relaxing to all available routes'` 继续有效），续行给出缺失标签、每个候选实际携带的标签、无法自动推导的原因、可复制的两种 `positionOverrides` 写法与 `tierPolicy` 边界。
 
-**向后兼容**：P2 全部逻辑前置于 `if (this.routing)`，未启用时四个纯函数一个都不会运行；`resolveChain` 的 `dynamicAuto` 也只在没有显式链时介入。**未配置 routing 时行为逐字节等于 legacy**；配置错误只会 WARN 并回退 legacy。
+**向后兼容**：P2 全部逻辑前置于 `if (this.routing)`，未启用时四个纯函数一个都不会运行；`resolveChain` 的 `dynamicAuto` 也只在没有显式链时介入。**未配置 routing 且无用户 ranking 配置时，宿主注入的是启用的 `cost-first` 默认 routing，并非 legacy；仅在显式 `ranking.routing.enabled !== true`（含 `null`）时才逐字节走 legacy**；配置错误只会 WARN 并回退 legacy。
 
 ## 4. 链路解析与兜底
 
