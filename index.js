@@ -899,6 +899,9 @@ export function apply(ctx, config = Config({})) {
             fallbackBudgetMs: unwrap(config.fallbackBudgetMs),
           },
         })
+        // The user just cleared chains: rebuild the auto chain in THIS session
+        // instead of waiting for a restart or the next registry event.
+        if (chainsEdited && nextChains === undefined) void refreshDiscoveredChains()
       }
       ctx.logger?.info?.('dsh-smart-provider: applied volatile config update (%s)', [...changed].join(', '))
     } catch (error) {

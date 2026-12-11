@@ -1704,8 +1704,16 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         return batchCandidates(gi).filter(o => pick[o.v] === true)
       }
       const configured = normalizeChainKeys(config?.chains)
+      // A persisted chains object (even {}) is an explicit setting: empty means
+      // "auto discovery" (0 hops), NOT the built-in example chain. Only a truly
+      // absent config falls back to STATIC_DEFAULT_CHAINS for display. Reusing
+      // that example after a clear would show hops the user never chose and let
+      // a second save silently persist them.
+      const chainsSet = config?.chains !== undefined && config?.chains !== null
+        && typeof config.chains === 'object' && !Array.isArray(config.chains)
+      const displayed = chainsSet ? configured : STATIC_DEFAULT_CHAINS
       const usingDefault = Object.keys(configured).length === 0
-      const initial = usingDefault ? STATIC_DEFAULT_CHAINS : configured
+      const initial = displayed
       // 一处归一化：初值、config 同步与 dirty 基线必须同形状，否则"没动过"
       // 会被判成脏（或改动被判成没动）。
       const normalize = src => Object.entries(obj(src)).map(([model, hops]) => ({
@@ -1713,7 +1721,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }))
       const [groups, setGroups] = useState(() => normalize(initial))
       const configuredChainsSig = stableSig(config?.chains)
-      useEffect(() => { setGroups(normalize(Object.keys(configured).length ? configured : STATIC_DEFAULT_CHAINS)) }, [configuredChainsSig])
+      useEffect(() => { setGroups(normalize(displayed)) }, [configuredChainsSig])
       const chain = groups[0] || { model: 'smart', hops: [] }
       const chainIndex = 0
       // 提示状态是显式 {ok,msg}：早先用正则 /error|失败/i 猜颜色，英文失败
@@ -1721,7 +1729,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const [msg, setMsg] = useState(null)
       const [rowErrors, setRowErrors] = useState({})
       // dirty = 当前草稿 vs 打开时快照（顺序无关指纹，键序抖动不算脏）。
-      const baseline = stableSig(normalize(Object.keys(configured).length ? configured : STATIC_DEFAULT_CHAINS))
+      const baseline = stableSig(normalize(displayed))
       const dirty = stableSig(groups) !== baseline
       useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
       // 删除两步确认：第一次点变成红字「确认删除？」，3 秒后自动还原（不单击即消失）。
