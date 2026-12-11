@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.4.0'
+    const PLUGIN_VERSION = '3.4.1'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -472,7 +472,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         description: 'Read paged cost ledger detail with bounded aggregations',
         invocation: { kind: 'direct' },
         parameters: [{
-          name: 'opts', wire: 'opts', description: 'pagination {offset,limit}', source: 'json',
+          name: 'opts', wire: 'opts', description: 'pagination {offset,limit} with optional since', source: 'json',
           // P0 task-102: src-json codec fails requireStrictCodec() at mount time
           // ("field undefined has no strict codec") — the whole namespace fails
           // to mount, killing cost()/costDetail()/availabilityStatus() together.
@@ -483,7 +483,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             create: () => (() => {
               let zod; try { zod = require('zod') } catch { return { parse: v => v } }
               const z = zod.z ?? zod
-              return z.object({ offset: z.number().optional(), limit: z.number().optional() })
+              return z.object({
+                offset: z.number().optional(), limit: z.number().optional(),
+                // Same since shape as statsSince(): canonical ISO string or epoch ms.
+                since: z.union([z.string(), z.number()]).nullable().optional(),
+              })
             })(),
           },
         }],
@@ -665,6 +669,17 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // (0.25 × 4), never cost-biased. A drifted client copy would silently
     // rewrite a user's weights the moment they click a preset.
     const DEFAULT_WEIGHTS = { cost: 0.25, speed: 0.25, tier: 0.25, load: 0.25 }
+    // One preset selection = one consistent ranking write: both layer keys get
+    // the preset weights (legacy/custom fall back to the neutral defaults) and
+    // every other explicitly saved field survives. RoutingForm edits only the
+    // routing sub-object, so it passes routingOnly.
+    const presetWrite = (cfg, id, routingOnly = false) => {
+      const current = obj(cfg)
+      const preset = STATIC_STRATEGIES.find(s => str(s?.id) === id)
+      const weights = preset?.weights ? { ...preset.weights } : { ...DEFAULT_WEIGHTS }
+      const next = { ...current, strategy: id, weights }
+      return routingOnly ? next : { ...next, routing: { ...obj(current.routing), strategy: id, weights } }
+    }
     // Hop-scoring layer, mirrored from lib/hop-dimensions.js for the same
     // reason: the browser module table cannot resolve local ESM files. The Host
     // normalizes whatever it receives, so these are DISPLAY defaults for the 12
@@ -2167,16 +2182,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h(Field, { label: t('ranking.strategy') },
           h('select', {
             value: strategyId,
-            onChange: e => {
-              const next = strategies.find(s => str(s?.id) === e.target.value)
-              // Selecting a preset fills its weights immediately — visible proof
-              // the presets are live, not a decorative empty dropdown.
-              onChange({
-                ...c,
-                strategy: e.target.value,
-                weights: next?.weights ? { ...next.weights } : { ...DEFAULT_WEIGHTS },
-              })
-            },
+            // Selecting a preset fills its weights immediately — visible proof
+            // the presets are live, not a decorative empty dropdown.
+            onChange: e => onChange(presetWrite(c, e.target.value)),
             style: { ...S.input, ...S.select },
           }, strategies.map(s => h('option', { key: str(s.id), value: str(s.id) }, `${str(s.id)} · ${t(s.labelKey)}`))),
         ),
@@ -2255,7 +2263,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     }
 
     // P2 两层路由设置。只陈述 configForms 里真实保存的配置，不声称运行状态。
-    // 开关默认启用均衡；策略用大白话预设；定位/识别规则为只读说明，不造假数据。
+    // 开关默认启用省钱；策略用大白话预设；定位/识别规则为只读说明，不造假数据。
     function RoutingForm({ t, cfg, onChange }) {
       const c = obj(cfg)
       // 未设置 = 开启（Host 默认 routing.enabled true）；只有显式 false 才是关。
@@ -2273,7 +2281,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         h(Field, { label: t('routing.strategy') },
           h('select', {
             value: strategy,
-            onChange: e => set('strategy', e.target.value),
+            onChange: e => onChange(presetWrite(c, e.target.value, true)),
             style: { ...S.input, ...S.select },
           }, ROUTING_PRESETS.map(p => h('option', { key: p.id, value: p.id }, t(p.labelKey)))),
         ),
@@ -4293,18 +4301,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const applyPreset = useCallback(async id => {
         const preset = STATIC_STRATEGIES.find(s => str(s?.id) === id)
         if (!preset) return
-        const current = obj(config?.ranking)
-        const next = {
-          ...current,
-          enabled: true,
-          strategy: id,
-          weights: preset.weights ? { ...preset.weights } : { ...DEFAULT_WEIGHTS },
-          // 第一层档位读的是 ranking.routing.strategy（lib/routing.js
-          // resolveRoutingPolicy，它按 {routing:{strategy}} 解析）；只写
-          // ranking.strategy 等于"点了一键预设但档位没变"。保留用户已有的
-          // 其它 routing 字段（tierPolicy / positionOverrides / weights…）。
-          routing: { ...obj(current.routing), enabled: true, strategy: id },
-        }
+        const written = presetWrite(obj(config?.ranking), id)
+        // 一键预设要把两层都打开：第一层档位读的是 ranking.routing.strategy
+        // （lib/routing.js resolveRoutingPolicy），只写 ranking.strategy 等于
+        // "点了一键预设但档位没变"。其余字段由 presetWrite 原样保留。
+        const next = { ...written, enabled: true, routing: { ...written.routing, enabled: true } }
         setWorking(true); setPresetNotice(null)
         const r = await mutate([{ op: 'set', path: ['ranking'], value: next }], revision)
         setWorking(false)
@@ -4424,8 +4425,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             h(PositionCard, { t, costService: activeCostService }),
             h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
               h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
-              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost') }, t('preset.cost')),
-              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed') }, t('preset.speed')),
+              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost-first') }, t('preset.cost')),
+              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed-first') }, t('preset.speed')),
               h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => {} }, t('account.generateAll')),
             ),
           ),
@@ -4565,23 +4566,17 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }, [form])
       const snap = (() => { try { return obj(form?.getSnapshot?.()) } catch { return {} } })()
       const config = obj(snap.value)
-      const revision = Number.isFinite(snap.revision) ? snap.revision : 0
       const [notice, setNotice] = useState(null)
       const save = useCallback(async (path, value) => {
         setNotice(null)
-        // Read the fence at call time: two quick edits would otherwise reuse
-        // the revision from the previous render and the second write would
-        // fail with settings-conflict.
-        let fresh = revision
+        // No explicit fence: ConfigFormController.mutate picks expectedRevision
+        // ?? pendingRevision ?? snapshot.revision, so two quick edits never
+        // reuse a stale render revision and hit settings-conflict.
         try {
-          const now = Number(obj(form?.getSnapshot?.()).revision)
-          if (Number.isFinite(now)) fresh = now
-        } catch { /* keep the render revision */ }
-        try {
-          const r = await form?.mutate?.([{ op: 'set', path, value }], fresh > 0 ? fresh : undefined)
+          const r = await form?.mutate?.([{ op: 'set', path, value }])
           if (!(r === true || r?.ok === true)) setNotice(t('error.saveFailed'))
         } catch { setNotice(t('error.saveFailed')) }
-      }, [form, revision, t])
+      }, [form, t])
 
       const [stats, setStats] = useState(null)
       useEffect(() => {
@@ -4619,7 +4614,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         let alive = true
         const load = async () => {
           try {
-            const r = await liveCost?.costDetail?.({ offset: 0, limit: 1 })
+            // Same canonical since as the top summary: after clearStats the
+            // table must not keep showing the whole historical ledger.
+            const r = await liveCost?.costDetail?.({ offset: 0, limit: 1, since: stats?.since })
             if (alive && r?.ok === true) setDetail(obj(r.value))
           } catch { /* section renders its empty state */ }
           try {
@@ -4629,7 +4626,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         }
         void load()
         return () => { alive = false }
-      }, [view, liveCost])
+      }, [view, liveCost, stats?.since])
 
       const usd = v => '$' + (Number(v) || 0).toFixed(2)
       const usd4 = v => '$' + (Number(v) || 0).toFixed(4)
@@ -4643,16 +4640,22 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const freeCount = Number(stats?.freeCount ?? 0)
       const paidCount = Number(stats?.paidCount ?? 0)
       const failedCount = Number(stats?.failedCount ?? 0)
-      const calls = freeCount + paidCount
+      // `records` counts every ledger row, failed and unknown-price ones too;
+      // using free+paid alone makes the failure share exceed 100%.
+      const recorded = Number(stats?.records)
+      const calls = Number.isFinite(recorded) ? recorded : freeCount + paidCount + failedCount
       const costUsd = Number(stats?.estimatedCostUsd ?? 0)
-      const freePct = calls > 0 ? Math.round(freeCount * 100 / calls) : 0
+      const pctOf = n => calls > 0 ? Math.min(100, Math.round(n * 100 / calls)) : 0
+      const freePct = pctOf(freeCount)
 
       const costFigure = () => h('div', { style: P.figure },
         h('div', { style: P.big }, stats === null ? '—' : usd(costUsd)),
         (() => {
           if (stats === null || calls === 0) return null
-          const failPct = Math.round(failedCount * 100 / calls)
-          const paidPct = Math.max(0, 100 - freePct - failPct)
+          const failPct = Math.min(100 - freePct, pctOf(failedCount))
+          // Remainder covers paid plus unknown-price rows; the existing gray
+          // segment renders them neutrally and the three widths sum to 100%.
+          const paidPct = 100 - freePct - failPct
           return h('div', { style: P.bar, 'aria-hidden': true },
             freePct > 0 ? h('span', { style: P.seg(freePct) }) : null,
             paidPct > 0 ? h('span', { style: P.segPaid(paidPct) }) : null,
@@ -4764,12 +4767,15 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 { label: t('pure.status') },
               ], sortedModels.map(r => {
                 const n = Number(r?.calls) || 0
-                const price = n > 0 ? (Number(r?.costUsd) || 0) / n : 0
+                // Only priced calls belong in the denominator: failures and
+                // unknown-price rows would dilute the average.
+                const priced = (Number(r?.freeCalls) || 0) + (Number(r?.paidCalls) || 0)
+                const price = priced > 0 ? (Number(r?.costUsd) || 0) / priced : null
                 return [
                   h('div', null,
                     h('div', null, str(r?.model) || '?'),
                     h('div', { style: P.hint }, str(r?.provider) || '?')),
-                  n, usd4(r?.costUsd), usd4(price), modelHealth(r?.model),
+                  n, usd4(r?.costUsd), price === null ? '—' : usd4(price), modelHealth(r?.model),
                 ]
               }))
               : h('div', { style: P.empty }, detail === null ? t('pure.detailLoading') : t('pure.noRows')),
@@ -4808,6 +4814,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const strategy = str(ranking.strategy) || DEFAULT_RANKING_STRATEGY
       const effort = effortOf(config)
       const onlySmart = hideOtherProvidersOf(config)
+      // Cost-pill: same config the conversation slots read. Surfaced on the
+      // first screen because "where to show the running total" is a real
+      // user decision, not an internal knob — the rest of its tuning
+      // (refresh interval) stays in the full view.
+      const pillOn = costPillEnabledOf(config)
+      const pillPos = costPillPositionOf(config[COST_PILL_POSITION_KEY])
 
       // Reuse the canonical strategy labels: 'preset.'+v would render raw keys
       // for cost-first / speed-first (only preset.cost / preset.speed exist).
@@ -4824,16 +4836,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('div', { style: P.groupTitle }, t('pure.choices')),
           h('div', { style: P.line },
             h('span', { style: P.lineLabel }, t('preset.pick')),
+            // Write the preset's weights with its strategy: strategy alone
+            // would leave the previous weights in place and make the label
+            // disagree with the score actually used.
             select(modeOpts, strategy, v => {
-              // Write the preset's weights with its strategy: strategy alone
-              // would leave the previous weights in place and make the label
-              // disagree with the score actually used.
-              const preset = STATIC_STRATEGIES.find(x => x.id === v)
-              const weights = preset?.weights ? { ...preset.weights } : { ...DEFAULT_WEIGHTS }
-              save(['ranking'], {
-                ...ranking, enabled: true, strategy: v, weights,
-                routing: { ...obj(ranking.routing), enabled: true, strategy: v, weights },
-              })
+              const written = presetWrite(ranking, v)
+              save(['ranking'], { ...written, enabled: true, routing: { ...written.routing, enabled: true } })
             }, t('preset.pick')),
           ),
           h('div', { style: P.line },
@@ -4845,6 +4853,25 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             h('input', { type: 'checkbox', style: P.check, checked: onlySmart, 'aria-label': t('modelPicker.hideOthers'), onChange: e => save([HIDE_OTHER_PROVIDERS_KEY], e.target.checked) }),
           ),
           notice ? h('div', { style: { ...P.hint, color: 'var(--dsw-alias-state-error-primary)' } }, notice) : null,
+        ),
+        h('div', { style: P.group },
+          h('div', { style: P.groupTitle }, t('costPill.cardTitle')),
+          h('div', { style: P.line },
+            h('span', { style: P.lineLabel }, t('costPill.enabled')),
+            h('input', {
+              type: 'checkbox', style: P.check, checked: pillOn, 'aria-label': t('costPill.enabled'),
+              onChange: e => save([COST_PILL_ENABLED_KEY], e.target.checked),
+            }),
+          ),
+          pillOn
+            ? h('div', { style: P.line },
+              h('span', { style: P.lineLabel }, t('costPill.position')),
+              select(
+                COST_PILL_SLOTS.map(v => ({ v, l: t('costPill.pos.' + v) })),
+                pillPos, v => save([COST_PILL_POSITION_KEY], v), t('costPill.position'),
+              ),
+            )
+            : null,
         ),
         h('div', { style: P.group },
           h('div', { style: P.groupHead },
@@ -4945,7 +4972,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'pi.freeModelsHint': '状态来自真实使用记录：有足够成功样本才显示"可用"，其余显示"资费未确认"（不是"不可用"）。无论状态如何都保留在列表里。',
       'pi.otherProvidersHint': 'Trae / Qoder / WorkBuddy 等插件的免费模型与可用性由各自插件管理，这里不标注。',
       'preset.pick': '你想让它怎么选？点一下就好（随时可改）',
-      'preset.balanced': '⚖ 均衡（推荐）', 'preset.balancedSub': '省心又省钱，大多数人选这个',
+      'preset.balanced': '⚖ 均衡', 'preset.balancedSub': '省心又省钱，大多数人选这个',
       'preset.cost': '💰 更省钱', 'preset.costSub': '尽量用便宜的模型',
       'preset.speed': '⚡ 更快', 'preset.speedSub': '优先用响应快的模型',
       'preset.legacy': '🧩 兼容', 'preset.legacySub': '保持旧行为，完全按原逻辑选路',
@@ -4954,12 +4981,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'virtualModel.balanced': '均衡', 'virtualModel.cost': '省钱',
       'virtualModel.speed': '效率', 'virtualModel.smart': '智能',
       'strategy.legacy.label': '兼容模式', 'strategy.legacy.desc': '完全保持旧行为：route 优先 + 最少使用',
-      'strategy.balanced.label': '均衡（推荐）', 'strategy.balanced.desc': '各项均衡，不偏向省钱或速度',
+      'strategy.balanced.label': '均衡', 'strategy.balanced.desc': '各项均衡，不偏向省钱或速度',
       'strategy.costFirst.label': '成本优先', 'strategy.costFirst.desc': '长任务、批量、后台跑',
       'strategy.speedFirst.label': '速度优先', 'strategy.speedFirst.desc': '交互、低延迟需求',
       'strategy.tierFirst.label': '等级优先', 'strategy.tierFirst.desc': '先用高等级；配 low 方向先耗备份',
       'strategy.custom.label': '自定义', 'strategy.custom.desc': '自定义权重',
-      'routingPreset.balanced.label': '均衡（推荐）', 'routingPreset.balanced.desc': '按任务自动挑合适的模型档位',
+      'routingPreset.balanced.label': '均衡', 'routingPreset.balanced.desc': '按任务自动挑合适的模型档位',
       'routingPreset.costFirst.label': '更省钱', 'routingPreset.costFirst.desc': '优先便宜模型，适合长任务/批量',
       'routingPreset.speedFirst.label': '更快', 'routingPreset.speedFirst.desc': '优先响应快的模型，适合日常对话',
       'routingPreset.reasoningFirst.label': '深度思考优先', 'routingPreset.reasoningFirst.desc': '推理类任务优先用擅长思考的模型',
@@ -5245,7 +5272,7 @@ const en = {
       'pi.freeModelsHint': 'Status comes from real usage: "available" only with enough success samples; otherwise "billing unconfirmed" (not "unavailable"). All entries stay listed regardless.',
       'pi.otherProvidersHint': 'Free models and availability from Trae / Qoder / WorkBuddy and other plugins are managed by those plugins, not marked here.',
       'preset.pick': 'How should it choose? Tap one (change anytime)',
-      'preset.balanced': '⚖ Balanced (recommended)', 'preset.balancedSub': 'Reliable and thrifty — good for most people',
+      'preset.balanced': '⚖ Balanced', 'preset.balancedSub': 'Reliable and thrifty — good for most people',
       'preset.cost': '💰 Save money', 'preset.costSub': 'Prefer the cheapest models',
       'preset.speed': '⚡ Be fast', 'preset.speedSub': 'Prefer the quickest models',
       'preset.legacy': '🧩 Legacy', 'preset.legacySub': 'Keep the old behavior and original routing logic',
@@ -5254,12 +5281,12 @@ const en = {
       'virtualModel.balanced': 'Balanced', 'virtualModel.cost': 'Economy',
       'virtualModel.speed': 'Efficient', 'virtualModel.smart': 'Smart',
       'strategy.legacy.label': 'Compat mode', 'strategy.legacy.desc': 'Keeps the old behaviour verbatim: route first + least used.',
-      'strategy.balanced.label': 'Balanced (recommended)', 'strategy.balanced.desc': 'Even on every factor, no bias toward cheap or fast.',
+      'strategy.balanced.label': 'Balanced', 'strategy.balanced.desc': 'Even on every factor, no bias toward cheap or fast.',
       'strategy.costFirst.label': 'Cost first', 'strategy.costFirst.desc': 'Long jobs, batches, background runs.',
       'strategy.speedFirst.label': 'Speed first', 'strategy.speedFirst.desc': 'Interactive, low-latency requests.',
       'strategy.tierFirst.label': 'Tier first', 'strategy.tierFirst.desc': 'Try the high tier first; with direction low, burn backups first.',
       'strategy.custom.label': 'Custom', 'strategy.custom.desc': 'Custom weights.',
-      'routingPreset.balanced.label': 'Balanced (recommended)', 'routingPreset.balanced.desc': 'Pick a suitable model tier per task automatically.',
+      'routingPreset.balanced.label': 'Balanced', 'routingPreset.balanced.desc': 'Pick a suitable model tier per task automatically.',
       'routingPreset.costFirst.label': 'Cheaper', 'routingPreset.costFirst.desc': 'Prefer cheap models for long or batch work.',
       'routingPreset.speedFirst.label': 'Faster', 'routingPreset.speedFirst.desc': 'Prefer fast models for everyday chat.',
       'routingPreset.reasoningFirst.label': 'Reasoning first', 'routingPreset.reasoningFirst.desc': 'Prefer models that reason well for reasoning tasks.',
@@ -5580,7 +5607,7 @@ const de = {
       'pi.freeModelsHint': 'Der Status stammt aus echten Nutzungsdaten: „verfügbar“ nur bei ausreichend erfolgreichen Versuchen, sonst „Abrechnung unbestätigt“ (nicht „nicht verfügbar“). Alle Einträge bleiben unabhängig vom Status gelistet.',
       'pi.otherProvidersHint': 'Kostenlose Modelle und Verfügbarkeit von Trae / Qoder / WorkBuddy und anderen Plugins werden von diesen Plugins verwaltet und hier nicht markiert.',
       'preset.pick': 'Wie soll ausgewählt werden? Einfach antippen (jederzeit änderbar)',
-      'preset.balanced': '⚖ Ausgewogen (empfohlen)',
+      'preset.balanced': '⚖ Ausgewogen',
       'preset.balancedSub': 'Zuverlässig und sparsam – für die meisten geeignet',
       'preset.cost': '💰 Geld sparen',
       'preset.costSub': 'Günstigste Modelle bevorzugen',
@@ -5592,12 +5619,12 @@ const de = {
       'virtualModel.balanced': 'Ausgewogen', 'virtualModel.cost': 'Sparsam',
       'virtualModel.speed': 'Effizient', 'virtualModel.smart': 'Intelligent',
       'strategy.legacy.label': 'Kompatibilitätsmodus', 'strategy.legacy.desc': 'Exakt altes Verhalten: Route zuerst + am seltensten genutzt.',
-      'strategy.balanced.label': 'Ausgewogen (empfohlen)', 'strategy.balanced.desc': 'Alle Faktoren gleich, weder günstig noch schnell bevorzugt.',
+      'strategy.balanced.label': 'Ausgewogen', 'strategy.balanced.desc': 'Alle Faktoren gleich, weder günstig noch schnell bevorzugt.',
       'strategy.costFirst.label': 'Kosten zuerst', 'strategy.costFirst.desc': 'Lange Jobs, Stapel, Hintergrundläufe.',
       'strategy.speedFirst.label': 'Tempo zuerst', 'strategy.speedFirst.desc': 'Interaktive Anfragen mit niedriger Latenz.',
       'strategy.tierFirst.label': 'Stufe zuerst', 'strategy.tierFirst.desc': 'Zuerst die hohe Stufe; bei Richtung low zuerst Backups verbrauchen.',
       'strategy.custom.label': 'Benutzerdefiniert', 'strategy.custom.desc': 'Eigene Gewichte.',
-      'routingPreset.balanced.label': 'Ausgewogen (empfohlen)', 'routingPreset.balanced.desc': 'Wählt pro Aufgabe automatisch eine passende Modellstufe.',
+      'routingPreset.balanced.label': 'Ausgewogen', 'routingPreset.balanced.desc': 'Wählt pro Aufgabe automatisch eine passende Modellstufe.',
       'routingPreset.costFirst.label': 'Günstiger', 'routingPreset.costFirst.desc': 'Bevorzugt günstige Modelle für lange oder Stapel-Aufgaben.',
       'routingPreset.speedFirst.label': 'Schneller', 'routingPreset.speedFirst.desc': 'Bevorzugt schnelle Modelle für den Alltagschat.',
       'routingPreset.reasoningFirst.label': 'Denken zuerst', 'routingPreset.reasoningFirst.desc': 'Bevorzugt Modelle mit gutem Schlussfolgern.',
@@ -5965,7 +5992,7 @@ const es = {
       'pi.freeModelsHint': 'El estado procede del uso real: «disponible» solo con suficientes muestras correctas; si no, «facturación sin confirmar» (no «no disponible»). Todas las entradas se mantienen en la lista.',
       'pi.otherProvidersHint': 'Los modelos gratuitos y su disponibilidad de Trae / Qoder / WorkBuddy y otros plugins los gestionan esos plugins; no se marcan aquí.',
       'preset.pick': '¿Cómo quieres que elija? Pulsa uno (puedes cambiarlo cuando quieras)',
-      'preset.balanced': '⚖ Equilibrado (recomendado)',
+      'preset.balanced': '⚖ Equilibrado',
       'preset.balancedSub': 'Fiable y económico: va bien para la mayoría',
       'preset.cost': '💰 Ahorrar',
       'preset.costSub': 'Preferir los modelos más baratos',
@@ -5977,12 +6004,12 @@ const es = {
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Económico',
       'virtualModel.speed': 'Eficiente', 'virtualModel.smart': 'Inteligente',
       'strategy.legacy.label': 'Modo compatible', 'strategy.legacy.desc': 'Mantiene el comportamiento anterior: ruta primero + menos usado.',
-      'strategy.balanced.label': 'Equilibrado (recomendado)', 'strategy.balanced.desc': 'Equilibrio en todos los factores, sin sesgo a barato o rápido.',
+      'strategy.balanced.label': 'Equilibrado', 'strategy.balanced.desc': 'Equilibrio en todos los factores, sin sesgo a barato o rápido.',
       'strategy.costFirst.label': 'Coste primero', 'strategy.costFirst.desc': 'Tareas largas, lotes, segundo plano.',
       'strategy.speedFirst.label': 'Velocidad primero', 'strategy.speedFirst.desc': 'Peticiones interactivas de baja latencia.',
       'strategy.tierFirst.label': 'Nivel primero', 'strategy.tierFirst.desc': 'Primero el nivel alto; con dirección low, gastar respaldos antes.',
       'strategy.custom.label': 'Personalizado', 'strategy.custom.desc': 'Pesos propios.',
-      'routingPreset.balanced.label': 'Equilibrado (recomendado)', 'routingPreset.balanced.desc': 'Elige el nivel de modelo adecuado por tarea.',
+      'routingPreset.balanced.label': 'Equilibrado', 'routingPreset.balanced.desc': 'Elige el nivel de modelo adecuado por tarea.',
       'routingPreset.costFirst.label': 'Más económico', 'routingPreset.costFirst.desc': 'Prefiere modelos baratos para tareas largas o por lotes.',
       'routingPreset.speedFirst.label': 'Más rápido', 'routingPreset.speedFirst.desc': 'Prefiere modelos rápidos para el chat diario.',
       'routingPreset.reasoningFirst.label': 'Razonamiento primero', 'routingPreset.reasoningFirst.desc': 'Prefiere modelos que razonan bien.',
@@ -6315,7 +6342,7 @@ const es = {
       'pi.freeModelsHint': 'Le statut provient d’utilisations réelles : « disponible » uniquement avec suffisamment de réussites, sinon « facturation non confirmée » (et non « indisponible »). Toutes les entrées restent listées quel que soit le statut.',
       'pi.otherProvidersHint': 'Les modèles gratuits et la disponibilité de Trae / Qoder / WorkBuddy et autres plugins sont gérés par ces plugins et ne sont pas indiqués ici.',
       'preset.pick': 'Comment doit-il choisir ? Cliquez sur une option (modifiable à tout moment)',
-      'preset.balanced': '⚖ Équilibré (recommandé)', 'preset.balancedSub': 'Fiable et économique — convient à la plupart des utilisateurs',
+      'preset.balanced': '⚖ Équilibré', 'preset.balancedSub': 'Fiable et économique — convient à la plupart des utilisateurs',
       'preset.cost': '💰 Économiser', 'preset.costSub': 'Privilégier les modèles les moins chers',
       'preset.speed': '⚡ Aller vite', 'preset.speedSub': 'Privilégier les modèles les plus rapides',
       'preset.legacy': '🧩 Compatible', 'preset.legacySub': "Conserver l'ancien comportement et la logique d'origine",
@@ -6324,12 +6351,12 @@ const es = {
       'virtualModel.balanced': 'Équilibré', 'virtualModel.cost': 'Économique',
       'virtualModel.speed': 'Efficace', 'virtualModel.smart': 'Intelligent',
       'strategy.legacy.label': 'Mode compatible', 'strategy.legacy.desc': "Conserve l'ancien comportement : route d'abord + le moins utilisé.",
-      'strategy.balanced.label': 'Équilibré (recommandé)', 'strategy.balanced.desc': 'Équilibre tous les facteurs, sans biais coût ou rapidité.',
+      'strategy.balanced.label': 'Équilibré', 'strategy.balanced.desc': 'Équilibre tous les facteurs, sans biais coût ou rapidité.',
       'strategy.costFirst.label': "Coût d'abord", 'strategy.costFirst.desc': 'Tâches longues, lots, arrière-plan.',
       'strategy.speedFirst.label': "Vitesse d'abord", 'strategy.speedFirst.desc': 'Requêtes interactives à faible latence.',
       'strategy.tierFirst.label': "Niveau d'abord", 'strategy.tierFirst.desc': 'Niveau haut d’abord ; avec la direction low, épuiser les secours.',
       'strategy.custom.label': 'Personnalisé', 'strategy.custom.desc': 'Poids personnalisés.',
-      'routingPreset.balanced.label': 'Équilibré (recommandé)', 'routingPreset.balanced.desc': 'Choisit automatiquement un niveau de modèle adapté.',
+      'routingPreset.balanced.label': 'Équilibré', 'routingPreset.balanced.desc': 'Choisit automatiquement un niveau de modèle adapté.',
       'routingPreset.costFirst.label': 'Plus économique', 'routingPreset.costFirst.desc': 'Privilégie les modèles bon marché pour les tâches longues.',
       'routingPreset.speedFirst.label': 'Plus rapide', 'routingPreset.speedFirst.desc': 'Privilégie les modèles rapides pour le chat quotidien.',
       'routingPreset.reasoningFirst.label': "Raisonnement d'abord", 'routingPreset.reasoningFirst.desc': 'Privilégie les modèles qui raisonnent bien.',
@@ -6616,7 +6643,7 @@ const es = {
       'pi.freeModelsHint': 'O status vem de uso real: "disponível" apenas com sucessos suficientes; caso contrário, "cobrança não confirmada" (não "indisponível"). Todas as entradas permanecem listadas, independentemente do status.',
       'pi.otherProvidersHint': 'Modelos gratuitos e disponibilidade de Trae / Qoder / WorkBuddy e outros plugins são gerenciados por esses plugins e não são marcados aqui.',
       'preset.pick': 'Como ele deve escolher? Clique em uma opção (alterável a qualquer momento)',
-      'preset.balanced': '⚖ Equilibrado (recomendado)', 'preset.balancedSub': 'Confiável e econômico — adequado para a maioria',
+      'preset.balanced': '⚖ Equilibrado', 'preset.balancedSub': 'Confiável e econômico — adequado para a maioria',
       'preset.cost': '💰 Economizar', 'preset.costSub': 'Preferir os modelos mais baratos',
       'preset.speed': '⚡ Ser rápido', 'preset.speedSub': 'Preferir os modelos mais rápidos',
       'preset.legacy': '🧩 Compatível', 'preset.legacySub': 'Manter o comportamento antigo e a lógica original',
@@ -6625,12 +6652,12 @@ const es = {
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Econômico',
       'virtualModel.speed': 'Eficiente', 'virtualModel.smart': 'Inteligente',
       'strategy.legacy.label': 'Modo compatível', 'strategy.legacy.desc': 'Mantém o comportamento antigo: rota primeiro + menos usado.',
-      'strategy.balanced.label': 'Equilibrado (recomendado)', 'strategy.balanced.desc': 'Equilíbrio em todos os fatores, sem viés para barato ou rápido.',
+      'strategy.balanced.label': 'Equilibrado', 'strategy.balanced.desc': 'Equilíbrio em todos os fatores, sem viés para barato ou rápido.',
       'strategy.costFirst.label': 'Custo primeiro', 'strategy.costFirst.desc': 'Tarefas longas, lotes, segundo plano.',
       'strategy.speedFirst.label': 'Velocidade primeiro', 'strategy.speedFirst.desc': 'Pedidos interativos de baixa latência.',
       'strategy.tierFirst.label': 'Nível primeiro', 'strategy.tierFirst.desc': 'Nível alto primeiro; com direção low, gastar backups antes.',
       'strategy.custom.label': 'Personalizado', 'strategy.custom.desc': 'Pesos próprios.',
-      'routingPreset.balanced.label': 'Equilibrado (recomendado)', 'routingPreset.balanced.desc': 'Escolhe o nível de modelo adequado por tarefa.',
+      'routingPreset.balanced.label': 'Equilibrado', 'routingPreset.balanced.desc': 'Escolhe o nível de modelo adequado por tarefa.',
       'routingPreset.costFirst.label': 'Mais barato', 'routingPreset.costFirst.desc': 'Prefere modelos baratos para tarefas longas ou em lote.',
       'routingPreset.speedFirst.label': 'Mais rápido', 'routingPreset.speedFirst.desc': 'Prefere modelos rápidos para o dia a dia.',
       'routingPreset.reasoningFirst.label': 'Raciocínio primeiro', 'routingPreset.reasoningFirst.desc': 'Prefere modelos que raciocinam bem.',
@@ -6951,7 +6978,7 @@ const ru = {
       'pi.freeModelsHint': 'Статус основан на реальном использовании: «доступна» только при sufficient числе успешных вызовов, иначе «тарификация не подтверждена» (не «недоступна»). Все записи остаются в списке независимо от статуса.',
       'pi.otherProvidersHint': 'Бесплатные модели и доступность от Trae / Qoder / WorkBuddy и других плагинов управляются этими плагинами, здесь они не отмечаются.',
       'preset.pick': 'Как выбирать? Нажмите один вариант (можно изменить в любой момент)',
-      'preset.balanced': '⚖ Сбалансированный (рекомендуется)',
+      'preset.balanced': '⚖ Сбалансированный',
       'preset.balancedSub': 'Надёжно и экономно — подходит большинству пользователей',
       'preset.cost': '💰 Экономить',
       'preset.costSub': 'Предпочитать самые дешёвые модели',
@@ -6963,12 +6990,12 @@ const ru = {
       'virtualModel.balanced': 'Сбалансированный', 'virtualModel.cost': 'Экономичный',
       'virtualModel.speed': 'Эффективный', 'virtualModel.smart': 'Интеллектуальный',
       'strategy.legacy.label': 'Режим совместимости', 'strategy.legacy.desc': 'Сохраняет прежнее поведение: маршрут первым + реже всего.',
-      'strategy.balanced.label': 'Сбалансированный (рекомендуется)', 'strategy.balanced.desc': 'Равновесие всех факторов, без уклона в дешевизну или скорость.',
+      'strategy.balanced.label': 'Сбалансированный', 'strategy.balanced.desc': 'Равновесие всех факторов, без уклона в дешевизну или скорость.',
       'strategy.costFirst.label': 'Сначала стоимость', 'strategy.costFirst.desc': 'Долгие задачи, пакеты, фон.',
       'strategy.speedFirst.label': 'Сначала скорость', 'strategy.speedFirst.desc': 'Интерактивные запросы с низкой задержкой.',
       'strategy.tierFirst.label': 'Сначала уровень', 'strategy.tierFirst.desc': 'Сначала высокий уровень; при направлении low сначала резервы.',
       'strategy.custom.label': 'Свой', 'strategy.custom.desc': 'Свои веса.',
-      'routingPreset.balanced.label': 'Сбалансированный (рекомендуется)', 'routingPreset.balanced.desc': 'Автоматически выбирает подходящий уровень модели.',
+      'routingPreset.balanced.label': 'Сбалансированный', 'routingPreset.balanced.desc': 'Автоматически выбирает подходящий уровень модели.',
       'routingPreset.costFirst.label': 'Экономнее', 'routingPreset.costFirst.desc': 'Предпочитает дешёвые модели для долгих задач.',
       'routingPreset.speedFirst.label': 'Быстрее', 'routingPreset.speedFirst.desc': 'Предпочитает быстрые модели для повседневного чата.',
       'routingPreset.reasoningFirst.label': 'Сначала рассуждение', 'routingPreset.reasoningFirst.desc': 'Предпочитает модели, хорошо рассуждающие.',

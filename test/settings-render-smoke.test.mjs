@@ -45,6 +45,11 @@ const NOOP = () => {}
  * - useState 支持惰性初始化（本组件有 4 处 `useState(() => ...)`）。
  */
 function createReactStub() {
+  // useEffect 默认只占一个 hook 槽、不跑回调（其余用例要保持同步渲染）。
+  // G2 的行为级统计用例按需 enableEffects() + flushEffects()：真执行本轮
+  // 注册的 effect（异步读取 fixture），再重渲染看数据落地。
+  let effectsEnabled = false
+  let pendingEffects = []
   // 每个组件一份 hooks 槽位（帧），而不是全局一条游标：用例 F 要递归执行
   // 子组件，若共享同一条游标，子组件的第一个 useState 会读到上一个组件留下的
   // useRef(null)，表现为「Cannot read properties of null」的假崩溃。
@@ -78,6 +83,15 @@ function createReactStub() {
     enter,
     exit,
     resetChildren,
+    enableEffects: () => { effectsEnabled = true },
+    /** Run every effect registered since the last flush; await async loaders. */
+    flushEffects: async () => {
+      const batch = pendingEffects.splice(0)
+      for (const fn of batch) await fn()
+      // 真 useEffect 里的 load() 是 async：让它的后续 await 落地再返回。
+      await new Promise(resolve => setImmediate(resolve))
+      return batch.length
+    },
     react: {
       createElement: (type, props, ...children) => {
         const out = Object.assign({}, props || {})
@@ -95,7 +109,10 @@ function createReactStub() {
         // （只有 begin() 清），所以第二次 component() 会读到更新后的 state。
         return [c.value, next => { c.value = typeof next === 'function' ? next(c.value) : next }]
       },
-      useEffect: () => { cell() },
+      useEffect: fn => {
+        cell()
+        if (effectsEnabled) pendingEffects.push(fn)
+      },
       useCallback: fn => { cell(); return fn },
       useRef: initial => {
         const c = cell()
@@ -115,8 +132,9 @@ function createReactStub() {
 }
 
 /** 把真实的 client.js 全文跑进 vm，返回 factory 与 React 桩。 */
-function loadClientModule() {
+function loadClientModule({ runEffects = false } = {}) {
   const stub = createReactStub()
+  if (runEffects) stub.enableEffects()
   // factory 内部是 `const React = require('react')`，必须把同一个桩喂进去，
   // 否则 factory 拿到 null，组件挂不上 hooks。
   CURRENT_REACT = stub.react
@@ -321,11 +339,17 @@ test('G: 默认首屏极简——只有 3 个决策项 + 1 个详细入口，没
     if (!node || typeof node.type !== 'string') return
     if (node.type === 'select' || (node.type === 'input' && node.props?.type === 'checkbox')) controls.push(node)
   })
-  assert.equal(controls.length, 3, `首屏应恰好 3 个决策项（2 下拉 + 1 开关），实际 ${controls.length}`)
+  // 智能模式 / 思考强度 / 专注推荐 / 对话页显示总额 = 4 个决策项。
+  // 花费显示位置下拉只在开关打开时才出现（默认关 → 不渲染）。
+  assert.equal(controls.length, 4, `首屏应恰好 4 个决策项（2 下拉 + 2 开关），实际 ${controls.length}`)
   const selects = controls.filter(n => n.type === 'select')
   assert.equal(selects.length, 2, '应有且仅有「智能模式」与「思考强度」两个下拉')
   assert.equal(selects[0].props.value, 'cost-first', '默认策略必须是省钱（cost-first）')
-  assert.equal(controls.filter(n => n.type === 'input').length, 1, '应有且仅有「专注推荐」一个开关')
+  const checks = controls.filter(n => n.type === 'input')
+  assert.equal(checks.length, 2, '应有「专注推荐」与「对话页显示总额」两个开关')
+  const labels = checks.map(n => n.props['aria-label'])
+  assert.ok(labels.includes('modelPicker.hideOthers') && labels.includes('costPill.enabled'),
+    `两个开关的文案标签应齐全，实际：${labels.join(',')}`)
 
   // 首屏没有 Tab 导航、没有卡片网格（data-advanced 折叠层只存在于详细视图）。
   assert.equal(findElement(el, node => node.type === 'button' && node.props?.children === 'tab.routing'), null,
@@ -348,6 +372,108 @@ test('G: 默认首屏极简——只有 3 个决策项 + 1 个详细入口，没
   back.props.onClick()
   stub.nextRender()
   assert.equal(component(props).props['data-view'], 'pure', '返回后应回到极简首屏')
+})
+
+/**
+ * G2: 统计二级页的行为级回归。G 只验证 view 切换，这里让真实的
+ * SimpleSmartPage 执行 useEffect（异步 fixture），再断言表格数据、条形段
+ * 上限与均价分母，最后验证返回后首屏不残留统计 UI。
+ */
+test('G2: 统计二级页展示 fixture 数据、失败占比不超 100%、均价只按已定价调用，返回后仍是极简首屏', async () => {
+  const calls = []
+  const fixture = {
+    statsSince: async () => {
+      calls.push('statsSince')
+      return { ok: true, value: {
+        // 失败多于成功：旧实现用 free+paid 作分母会算出 400% 的失败段。
+        records: 10, freeCount: 1, paidCount: 1, failedCount: 8,
+        estimatedCostUsd: 0.5, byProvider: { FixtureProvider: 0.5 },
+        since: '2026-12-10T00:00:00.000Z',
+      } }
+    },
+    accountHealth: async () => {
+      calls.push('accountHealth')
+      return { ok: true, value: { accounts: [{ id: 'fixture-account', state: 'ACTIVE' }] } }
+    },
+    costDetail: async () => {
+      calls.push('costDetail')
+      return { ok: true, value: {
+        byModel: [{
+          provider: 'FixtureProvider', model: 'fixture-model', calls: 100,
+          costUsd: 0.5, freeCalls: 2, paidCalls: 3, failedCalls: 95,
+        }],
+        timeline: [{ day: '2026-12-10', calls: 7, costUsd: 0.5 }],
+      } }
+    },
+    availabilityStatus: async () => {
+      calls.push('availabilityStatus')
+      return { ok: true, value: { 'fixture-model': { health: 'HEALTHY' } } }
+    },
+  }
+
+  const { mod, stub } = loadClientModule({ runEffects: true })
+  const { ctx, store } = makePermissiveCtx()
+  ctx.remote.smartProvider = fixture
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+  assert.equal(props.smartProvider, fixture, 'fixture 未通过 remote.smartProvider 注入组件')
+
+  stub.begin()
+  let el = component(props)
+  assert.equal(el.props['data-view'], 'pure', '起始必须是极简首屏')
+  await stub.flushEffects()
+  stub.nextRender()
+  el = component(props)
+  assert.ok(calls.includes('statsSince') && calls.includes('accountHealth'),
+    `首屏应加载总览数据，实际调用：${calls.join(',')}`)
+  assert.ok(!calls.includes('costDetail'), '明细只在二级页打开后加载，不得拖慢首屏')
+
+  const statsEntry = findElement(el, node => node.type === 'button' && node.props?.children === 'pure.statsDetail')
+  assert.ok(statsEntry, '首屏缺少统计详情入口')
+  statsEntry.props.onClick()
+  stub.nextRender()
+  el = component(props)
+  assert.equal(el.props['data-view'], 'stats', '点统计入口应打开二级页')
+  await stub.flushEffects()
+  stub.nextRender()
+  el = component(props)
+  assert.ok(calls.includes('costDetail') && calls.includes('availabilityStatus'),
+    `二级页应加载 costDetail/availabilityStatus，实际调用：${calls.join(',')}`)
+  assert.equal(el.props['data-view'], 'stats', '数据落地后仍应在二级页')
+
+  const texts = []
+  walkTree(el, node => {
+    const child = node.props?.children
+    if (typeof child === 'string' || typeof child === 'number') texts.push(String(child))
+  })
+  assert.ok(texts.includes('FixtureProvider'), '提供商表应显示 fixture 的提供商')
+  assert.ok(texts.includes('fixture-model'), '模型表应显示 fixture 的模型')
+  assert.ok(texts.includes('95'), '表格应显示 fixture 的失败次数')
+  // 均价 = costUsd / (freeCalls + paidCalls) = 0.5 / 5 = 0.1，失败调用不得稀释分母。
+  assert.ok(texts.includes('$0.1000'), `均价应按已定价的 5 次调用计算，实际文本：${texts.join(' | ')}`)
+  assert.ok(!texts.includes('$0.0050'), '均价不得按全部 100 次调用稀释')
+
+  const widths = []
+  walkTree(el, node => {
+    const width = node.props?.style?.width
+    if (typeof width === 'string' && width.endsWith('%')) widths.push(width)
+  })
+  assert.ok(widths.length >= 3, `渲染树里应有条形段，实际宽度：${widths.join(',')}`)
+  for (const width of widths) {
+    const pct = parseFloat(width)
+    assert.ok(Number.isFinite(pct) && pct >= 0 && pct <= 100,
+      `条形段宽度 ${width} 超出 0-100%（失败数 > 成功数时不应出现 >100% 的段）`)
+  }
+
+  const back = findElement(el, node => node.type === 'button' && node.props?.children === 'pure.back')
+  assert.ok(back, '统计二级页应有返回入口')
+  back.props.onClick()
+  stub.nextRender()
+  const home = component(props)
+  assert.equal(home.props['data-view'], 'pure', '返回后应回到极简首屏')
+  assert.equal(findElement(home, node => node.type === 'table'), null, '首屏不应残留统计表')
+  assert.ok(findElement(home, node => node.type === 'button' && node.props?.children === 'pure.statsDetail'),
+    '返回后首屏仍应保留统计详情入口')
 })
 
 test('A: SmartSettingsSection 渲染不抛 TDZ（overviewPillOpen 声明顺序）', () => {
