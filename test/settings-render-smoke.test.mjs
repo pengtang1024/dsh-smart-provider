@@ -324,7 +324,7 @@ function enterFullView(component, props, stub) {
   return { el: renderFull(), renderFull }
 }
 
-test('G: 默认首屏极简——只有 3 个决策项 + 1 个详细入口，没有 Tab/卡片网格', () => {
+test('G: 默认首屏极简——只有 4 个决策项 + 1 个详细入口，没有 Tab/卡片网格', () => {
   const { mod, stub } = loadClientModule()
   const { ctx, store } = makePermissiveCtx()
   const { spec, component } = bootWith(ctx, store, mod)
