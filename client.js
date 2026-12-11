@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.3.0'
+    const PLUGIN_VERSION = '3.4.0'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -729,6 +729,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const addHops = key => {
         for (const hop of arr(source[key])) {
           const normalized = { provider: str(hop?.provider), model: str(hop?.model) }
+          // Host normalizeChains drops incomplete hops (lib/chains.js:379-381);
+          // mirror it here so a stale config never shows a phantom hop that the
+          // editor would then force the user to hand-complete.
+          if (!normalized.provider || !normalized.model) continue
           if (!hops.some(existing => sameHop(existing, normalized))) hops.push(normalized)
         }
       }
@@ -1771,15 +1775,28 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       // 保存前校验：过去空 hop / 空模型的行被 filter 掉还提示"已保存"，
       // 用户的输入静默消失。现在逐行报出原因并阻止保存。
+      // 注意：整链为空（0 个 hop）不是错误——它等于「未配置」，走自动发现；
+      // 由 save() 直接写 {} 恢复自动，不经这里。
       const validate = () => {
         const problems = {}
-        const badHop = chain.hops.findIndex(h => !str(h.provider) || !str(h.model))
         if (!str(chain.model)) problems[0] = t('chains.errNoModel')
-        else if (!chain.hops.length) problems[0] = t('chains.errNoHop')
-        else if (badHop >= 0) problems[0] = fmt(t, 'chains.errEmptyHop', { step: badHop + 1 })
+        else {
+          const badHop = chain.hops.findIndex(h => !str(h.provider) || !str(h.model))
+          if (badHop >= 0) problems[0] = fmt(t, 'chains.errEmptyHop', { step: badHop + 1 })
+        }
         return problems
       }
       const save = async () => {
+        setRowErrors({})
+        // 空链 = 自动发现：写入 {}（Host normalizeChains 归一到 DEFAULT_CHAINS
+        // 并走 discoverAutoChain），与「恢复默认」按钮同一语义，不再报红。
+        if (!chain.hops.length) {
+          const r = await mutate([{ op: 'set', path: ['chains'], value: {} }], revision)
+          const ok = r?.ok === true
+          setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
+          if (ok) setGroups([])
+          return
+        }
         const problems = validate()
         setRowErrors(problems)
         const bad = Object.keys(problems).length
@@ -4456,6 +4473,153 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       )
     }
 
+    // ---- default view -----------------------------------------------------
+    // Apple's *design philosophy*, not its visual skin: sensible defaults, a
+    // handful of real decisions, everything else built in, changes take effect
+    // immediately. Visually this stays a plain DSH tool panel — same tokens and
+    // control language as the rest of the settings, no oversized headlines, no
+    // blue text links, no imitation of a particular vendor's look.
+    const P = {
+      page: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 720, width: '100%', boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: '20px' },
+      head: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' },
+      title: { fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+      state: { display: 'flex', alignItems: 'center', gap: 6, color: 'var(--dsw-alias-label-secondary)', fontSize: 12 },
+      dot: { width: 6, height: 6, borderRadius: '50%', background: 'var(--dsw-alias-state-success-primary)', flex: 'none' },
+      group: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)', padding: '4px 14px', background: 'var(--dsw-alias-bg-layer-1)', display: 'flex', flexDirection: 'column', minWidth: 0 },
+      groupTitle: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', padding: '10px 0 4px' },
+      line: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 42, borderTop: '1px solid var(--dsw-alias-border-l1)' },
+      lineLabel: { color: 'var(--dsw-alias-label-primary)', fontSize: 13 },
+      sel: { fontFamily: 'inherit', fontSize: 13, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)', padding: '4px 8px', outlineColor: 'var(--dsw-alias-border-selected)' },
+      check: { width: 16, height: 16, accentColor: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)' },
+      figure: { display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '6px 0 12px' },
+      big: { fontSize: 24, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary)' },
+      bar: { display: 'flex', height: 4, borderRadius: 2, overflow: 'hidden', background: 'var(--dsw-alias-bg-layer-2)', gap: 1, flex: '1 1 120px', minWidth: 80 },
+      seg: pct => ({ width: pct + '%', background: 'var(--dsw-alias-state-success-primary)' }),
+      segPaid: pct => ({ width: pct + '%', background: 'var(--dsw-alias-label-tertiary)' }),
+      segFail: pct => ({ width: pct + '%', background: 'var(--dsw-alias-state-error-primary)' }),
+      sub: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', flex: '1 1 100%' },
+      detail: { alignSelf: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)', padding: '5px 10px' },
+      back: { alignSelf: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', background: 'none', border: 'none', padding: '0 0 4px' },
+    }
+
+    function SimpleSmartPage(props) {
+      const { t, form, smartProvider, costService: propCostService } = props
+      const [expanded, setExpanded] = useState(false)
+      const costService = smartProvider ?? propCostService
+
+      const [, bump] = useReducer(n => n + 1, 0)
+      useEffect(() => {
+        let alive = true
+        let off
+        try { off = form?.subscribe?.(() => { if (alive) bump() }) } catch { off = undefined }
+        return () => { alive = false; try { off?.() } catch {} }
+      }, [form])
+      const snap = (() => { try { return obj(form?.getSnapshot?.()) } catch { return {} } })()
+      const config = obj(snap.value)
+      const revision = Number.isFinite(snap.revision) ? snap.revision : 0
+      const save = useCallback(async (path, value) => {
+        try { await form?.mutate?.([{ op: 'set', path, value }], revision) } catch { /* surfaced by the classic view */ }
+      }, [form, revision])
+
+      const [stats, setStats] = useState(null)
+      useEffect(() => {
+        let alive = true
+        const load = async () => {
+          try {
+            const r = await costService?.statsSince?.({})
+            if (alive && r?.ok === true) setStats(obj(r.value))
+          } catch { /* keep last good value */ }
+        }
+        void load()
+        return () => { alive = false }
+      }, [costService])
+
+      const [health, setHealth] = useState(null)
+      useEffect(() => {
+        let alive = true
+        const load = async () => {
+          try {
+            const r = await costService?.accountHealth?.()
+            if (alive && r?.ok === true) setHealth(obj(r.value))
+          } catch { /* keep last good value */ }
+        }
+        void load()
+        return () => { alive = false }
+      }, [costService])
+
+      if (expanded) {
+        return h('div', { 'data-view': 'full' },
+          h('button', { type: 'button', style: P.back, onClick: () => setExpanded(false) }, t('pure.back')),
+          h(SmartSettingsSection, props),
+        )
+      }
+
+      const ranking = obj(config.ranking)
+      const strategy = str(ranking.strategy) || 'balanced'
+      const effort = effortOf(config)
+      const onlySmart = hideOtherProvidersOf(config)
+      const accounts = health && health !== false ? arr(health.accounts) : []
+      const cooling = accounts.filter(a => ['COOLING', 'HALF_OPEN'].includes(str(a?.state).toUpperCase())).length
+      const freeCount = Number(stats?.freeCount ?? 0)
+      const paidCount = Number(stats?.paidCount ?? 0)
+      const calls = freeCount + paidCount
+      const costUsd = Number(stats?.estimatedCostUsd ?? 0)
+      const freePct = calls > 0 ? Math.round(freeCount * 100 / calls) : 0
+      const stateLine = health === null || health === false
+        ? t('pure.starting')
+        : cooling > 0
+          ? fmt(t, 'pure.stateCooling', { accounts: accounts.length, cooling })
+          : fmt(t, 'pure.stateReady', { accounts: accounts.length })
+
+      const modeOpts = ['balanced', 'cost-first', 'speed-first', 'legacy'].map(v => ({ v, l: t('preset.' + v) }))
+      const effortOpts = VIRTUAL_EFFORT_IDS.map(v => ({ v, l: v === 'auto' ? (t('defaultEffort.autoOption') || t('virtualEffort.auto')) : t('virtualEffort.' + v) }))
+
+      return h('div', { style: P.page, 'data-view': 'pure' },
+        h('div', { style: P.head },
+          h('div', { style: P.title }, t('nav')),
+          h('div', { style: P.state }, h('span', { style: P.dot }), stateLine),
+        ),
+        h('div', { style: P.group },
+          h('div', { style: P.groupTitle }, t('pure.choices')),
+          h('div', { style: P.line },
+            h('span', { style: P.lineLabel }, t('preset.pick')),
+            select(modeOpts, strategy, v => save(['ranking'], { ...ranking, enabled: true, strategy: v, routing: { ...obj(ranking.routing), enabled: true, strategy: v } }), t('preset.pick')),
+          ),
+          h('div', { style: P.line },
+            h('span', { style: P.lineLabel }, t('defaultEffort.label')),
+            select(effortOpts, effort, v => save([DEFAULT_EFFORT_KEY], v), t('defaultEffort.label')),
+          ),
+          h('div', { style: P.line },
+            h('span', { style: P.lineLabel }, t('modelPicker.hideOthers')),
+            h('input', { type: 'checkbox', style: P.check, checked: onlySmart, 'aria-label': t('modelPicker.hideOthers'), onChange: e => save([HIDE_OTHER_PROVIDERS_KEY], e.target.checked) }),
+          ),
+        ),
+        h('div', { style: P.group },
+          h('div', { style: P.groupTitle }, t('pure.stats')),
+          h('div', { style: P.figure },
+            h('div', { style: P.big }, '$' + costUsd.toFixed(2)),
+            (() => {
+              if (stats === null || calls === 0) return null
+              const failed = Number(stats?.failedCount ?? 0)
+              const paid = Math.max(0, paidCount)
+              const failPct = calls > 0 ? Math.round(failed * 100 / calls) : 0
+              const paidPct = calls > 0 ? Math.max(0, 100 - freePct - failPct) : 0
+              return h('div', { style: P.bar, 'aria-hidden': true },
+                freePct > 0 ? h('span', { style: P.seg(freePct) }) : null,
+                paidPct > 0 ? h('span', { style: P.segPaid(paidPct) }) : null,
+                failPct > 0 ? h('span', { style: P.segFail(failPct) }) : null,
+              )
+            })(),
+            h('div', { style: P.sub }, stats === null
+              ? t('pure.loading')
+              : fmt(t, 'pure.callsLine', { calls, free: freePct })
+                + (stats?.since ? ' · ' + fmt(t, 'pure.since', { day: str(stats.since).slice(0, 10) }) : '')),
+          ),
+        ),
+        h('button', { type: 'button', style: P.detail, onClick: () => setExpanded(true) }, t('pure.detail')),
+      )
+    }
+
     function SmartSectionIcon({ size, active }) {
       const s = Number.isFinite(size) ? size : 16
       return h('svg', {
@@ -4471,6 +4635,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
     const zh = {
       nav: 'Smart 智能路由',
+      'pure.back': '返回概览', 'pure.choices': '智能', 'pure.stats': '花费',
+      'pure.detail': '详细设置', 'pure.starting': '正在了解你的模型…',
+      'pure.stateReady': '{accounts} 个账号就绪', 'pure.stateCooling': '{accounts} 个账号 · {cooling} 个冷却中',
+      'pure.loading': '正在读取账本…', 'pure.callsLine': '{calls} 次调用 · 免费 {free}%', 'pure.since': '自 {day}',
       'action.save': '保存', 'action.saved': '已保存，立即生效（无需重启）',
       'action.refresh': '刷新', 'action.retry': '重试', 'action.confirmDelete': '确认删除？',
       'card.unsaved': '● 未保存',
@@ -4600,7 +4768,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'accounts.countEmpty': '尚未在 DSH 中配置任何 API Key，请先在 DSH 设置里添加。',
       'accounts.healthDisabled': '健康层未启用——这里不显示账号健康，也不影响已配置的账号。',
       'chains.errNoModel': '第 {n} 组还没选模型，保存已取消。',
-      'chains.errNoHop': '第 {n} 组还没有任何一步（服务商 / 模型），保存已取消。',
       'chains.errEmptyHop': '第 {n} 组第 {step} 步还没选全服务商 / 模型，保存已取消。',
       'chains.errBlocked': '有 {n} 组链路没填完整（见下方红字），这次没有保存；补齐后再点保存。',
       'chains.clearCustom': '清空自定义（恢复自动发现）',
@@ -4768,6 +4935,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     }
 const en = {
       nav: 'Smart provider',
+      'pure.back': 'Back to overview', 'pure.choices': 'Intelligence', 'pure.stats': 'Spending',
+      'pure.detail': 'Full settings', 'pure.starting': 'Getting to know your models…',
+      'pure.stateReady': '{accounts} accounts ready', 'pure.stateCooling': '{accounts} accounts · {cooling} cooling',
+      'pure.loading': 'Reading your ledger…', 'pure.callsLine': '{calls} calls · {free}% free', 'pure.since': 'since {day}',
       'action.save': 'Save', 'action.saved': 'Saved — live without restart',
       'action.refresh': 'Refresh', 'action.retry': 'Retry', 'action.confirmDelete': 'Confirm delete?',
       'card.unsaved': '● Unsaved',
@@ -4897,7 +5068,6 @@ const en = {
       'accounts.countEmpty': 'No API keys configured in DSH yet — add one in DSH settings first.',
       'accounts.healthDisabled': 'Health layer is off — no account health is shown here; configured accounts are unaffected.',
       'chains.errNoModel': 'Model #{n} has no model selected — save cancelled.',
-      'chains.errNoHop': 'Model #{n} has no step (provider / model) yet — save cancelled.',
       'chains.errEmptyHop': 'Model #{n} step {step} is missing a provider or model — save cancelled.',
       'chains.errBlocked': '{n} chain(s) are incomplete (see the red notes) — nothing was saved. Fix them and save again.',
       'chains.clearCustom': 'Clear custom chains (back to auto-discovery)',
@@ -5065,6 +5235,10 @@ const en = {
     }
 const de = {
       nav: 'Smart-Provider',
+      'pure.back': 'Zurück zur Übersicht', 'pure.choices': 'Intelligenz', 'pure.stats': 'Ausgaben',
+      'pure.detail': 'Alle Einstellungen', 'pure.starting': 'Modelle werden erkannt…',
+      'pure.stateReady': '{accounts} Konten bereit', 'pure.stateCooling': '{accounts} Konten · {cooling} in Abkühlung',
+      'pure.loading': 'Konto wird gelesen…', 'pure.callsLine': '{calls} Aufrufe · {free} % kostenlos', 'pure.since': 'seit {day}',
       'action.save': 'Speichern',
       'action.saved': 'Gespeichert – sofort aktiv, kein Neustart nötig',
       'action.refresh': 'Aktualisieren',
@@ -5232,7 +5406,6 @@ const de = {
       'accounts.countEmpty': 'Noch keine API-Keys in DSH konfiguriert – fügen Sie zuerst einen in den DSH-Einstellungen hinzu.',
       'accounts.healthDisabled': 'Gesundheitsebene ist aus – hier wird kein Kontozustand angezeigt; konfigurierte Konten sind nicht betroffen.',
       'chains.errNoModel': 'Modell #{n} hat kein Modell ausgewählt – Speichern abgebrochen.',
-      'chains.errNoHop': 'Modell #{n} hat noch keinen Schritt (Anbieter / Modell) – Speichern abgebrochen.',
       'chains.errEmptyHop': 'Schritt {step} von Modell #{n} fehlen Anbieter oder Modell – Speichern abgebrochen.',
       'chains.errBlocked': '{n} Kette(n) sind unvollständig (siehe rote Hinweise) – nichts wurde gespeichert. Beheben Sie das und speichern Sie erneut.',
       'chains.clearCustom': 'Eigene Ketten löschen (zurück zur automatischen Erkennung)',
@@ -5447,6 +5620,10 @@ const de = {
     }
 const es = {
       nav: 'Proveedor inteligente',
+      'pure.back': 'Volver al resumen', 'pure.choices': 'Inteligencia', 'pure.stats': 'Gasto',
+      'pure.detail': 'Ajustes completos', 'pure.starting': 'Conociendo tus modelos…',
+      'pure.stateReady': '{accounts} cuentas listas', 'pure.stateCooling': '{accounts} cuentas · {cooling} en espera',
+      'pure.loading': 'Leyendo el registro…', 'pure.callsLine': '{calls} llamadas · {free}% gratis', 'pure.since': 'desde {day}',
       'action.save': 'Guardar',
       'action.saved': 'Guardado: activo al instante, sin reiniciar',
       'action.refresh': 'Actualizar',
@@ -5614,7 +5791,6 @@ const es = {
       'accounts.countEmpty': 'Aún no hay claves API en DSH: añade una primero en los ajustes de DSH.',
       'accounts.healthDisabled': 'La capa de salud está desactivada: aquí no se muestra el estado; las cuentas configuradas no se ven afectadas.',
       'chains.errNoModel': 'El modelo n.º {n} no tiene modelo seleccionado: no se guardó.',
-      'chains.errNoHop': 'El modelo n.º {n} aún no tiene ningún paso (proveedor / modelo): no se guardó.',
       'chains.errEmptyHop': 'Al modelo n.º {n} le falta proveedor o modelo en el paso {step}: no se guardó.',
       'chains.errBlocked': '{n} cadena(s) están incompletas (ver las notas rojas): no se guardó nada. Corrígelas y guarda de nuevo.',
       'chains.clearCustom': 'Borrar cadenas personalizadas (volver al descubrimiento automático)',
@@ -5829,6 +6005,10 @@ const es = {
     }
     const fr = {
       nav: 'Fournisseur intelligent',
+      'pure.back': 'Retour à l’aperçu', 'pure.choices': 'Intelligence', 'pure.stats': 'Dépenses',
+      'pure.detail': 'Tous les réglages', 'pure.starting': 'Découverte de vos modèles…',
+      'pure.stateReady': '{accounts} comptes prêts', 'pure.stateCooling': '{accounts} comptes · {cooling} en refroidissement',
+      'pure.loading': 'Lecture du journal…', 'pure.callsLine': '{calls} appels · {free} % gratuits', 'pure.since': 'depuis {day}',
       'action.save': 'Enregistrer', 'action.saved': 'Enregistré — actif immédiatement, sans redémarrage',
       'action.refresh': 'Actualiser', 'action.retry': 'Réessayer', 'action.confirmDelete': 'Confirmer la suppression ?',
       'card.unsaved': '● Non enregistré',
@@ -5958,7 +6138,6 @@ const es = {
       'accounts.countEmpty': 'Aucune clé API configurée dans DSH — ajoutez-en d’abord une dans les paramètres DSH.',
       'accounts.healthDisabled': 'La couche santé est désactivée — aucun état de compte affiché ici ; les comptes configurés ne sont pas affectés.',
       'chains.errNoModel': 'Le modèle n°{n} n’a pas de modèle sélectionné — enregistrement annulé.',
-      'chains.errNoHop': 'Le modèle n°{n} n’a pas encore d’étape (fournisseur / modèle) — enregistrement annulé.',
       'chains.errEmptyHop': 'L’étape {step} du modèle n°{n} est incomplète (fournisseur ou modèle manquant) — enregistrement annulé.',
       'chains.errBlocked': '{n} chaîne(s) sont incomplètes (voir les notes rouges) — rien n’a été enregistré. Corrigez-les puis enregistrez à nouveau.',
       'chains.clearCustom': 'Effacer les chaînes personnalisées (retour à la détection automatique)',
@@ -6126,6 +6305,10 @@ const es = {
     }
     const pt = {
       nav: 'Provedor inteligente',
+      'pure.back': 'Voltar ao resumo', 'pure.choices': 'Inteligência', 'pure.stats': 'Gasto',
+      'pure.detail': 'Configurações completas', 'pure.starting': 'Conhecendo seus modelos…',
+      'pure.stateReady': '{accounts} contas prontas', 'pure.stateCooling': '{accounts} contas · {cooling} em resfriamento',
+      'pure.loading': 'Lendo o registro…', 'pure.callsLine': '{calls} chamadas · {free}% grátis', 'pure.since': 'desde {day}',
       'action.save': 'Salvar', 'action.saved': 'Salvo — ativo imediatamente, sem reinício',
       'action.refresh': 'Atualizar', 'action.retry': 'Tentar novamente', 'action.confirmDelete': 'Confirmar exclusão?',
       'card.unsaved': '● Não salvo',
@@ -6256,7 +6439,6 @@ const es = {
       'accounts.countEmpty': 'Nenhuma chave de API configurada no DSH — adicione uma primeiro nas configurações do DSH.',
       'accounts.healthDisabled': 'A camada de saúde está desativada — nenhum estado de conta é exibido aqui; as contas configuradas não são afetadas.',
       'chains.errNoModel': 'Modelo #{n} não tem modelo selecionado — salvamento cancelado.',
-      'chains.errNoHop': 'Modelo #{n} ainda não tem etapa (provedor / modelo) — salvamento cancelado.',
       'chains.errEmptyHop': 'Etapa {step} do modelo #{n} está incompleta (falta provedor ou modelo) — salvamento cancelado.',
       'chains.errBlocked': '{n} cadeia(s) estão incompletas (veja os avisos vermelhos) — nada foi salvo. Corrija e salve novamente.',
       'chains.clearCustom': 'Limpar cadeias personalizadas (voltar à descoberta automática)',
@@ -6424,6 +6606,10 @@ const es = {
     }
 const ru = {
       nav: 'Умный провайдер',
+      'pure.back': 'Назад к обзору', 'pure.choices': 'Интеллект', 'pure.stats': 'Расходы',
+      'pure.detail': 'Все настройки', 'pure.starting': 'Изучаем ваши модели…',
+      'pure.stateReady': '{accounts} аккаунтов готовы', 'pure.stateCooling': '{accounts} аккаунтов · {cooling} на восстановлении',
+      'pure.loading': 'Читаем журнал…', 'pure.callsLine': '{calls} вызовов · {free}% бесплатно', 'pure.since': 'с {day}',
       'action.save': 'Сохранить',
       'action.saved': 'Сохранено — применяется сразу, без перезапуска',
       'action.refresh': 'Обновить',
@@ -6591,7 +6777,6 @@ const ru = {
       'accounts.countEmpty': 'В DSH ещё не настроены API-ключи — сначала добавьте один в настройках DSH.',
       'accounts.healthDisabled': 'Слой здоровья отключён — состояние аккаунтов здесь не показывается; настроенные аккаунты не затронуты.',
       'chains.errNoModel': 'У модели №{n} не выбрана модель — сохранение отменено.',
-      'chains.errNoHop': 'У модели №{n} нет ни одного шага (провайдер / модель) — сохранение отменено.',
       'chains.errEmptyHop': 'У модели №{n} шаг {step} не имеет провайдера или модели — сохранение отменено.',
       'chains.errBlocked': '{n} цепочек неполные (см. красные примечания) — ничего не сохранено. Исправьте их и сохраните снова.',
       'chains.clearCustom': 'Очистить пользовательские цепочки (вернуться к автообнаружению)',
@@ -6885,7 +7070,7 @@ const ru = {
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section', id: 'smart-provider', order: 20,
           label: () => t('nav'), locale: NS, inject: injected,
-        }, SmartSettingsSection))
+        }, SimpleSmartPage))
 
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon', id: 'smart-provider', locale: NS,

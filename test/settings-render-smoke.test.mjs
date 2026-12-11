@@ -277,6 +277,65 @@ function findElement(root, predicate) {
   return found
 }
 
+/**
+ * 极简首屏 + 「详细设置」入口：C/D/E/F 要覆盖的旧三-Tab 完整界面现在下沉到
+ * 详细视图里。这个 helper 先渲染新首屏、断言它确实极简，再点开详细设置返回
+ * 旧组件树，让那些保护 TDZ/边界/style/子组件的用例继续验证同一批性质。
+ */
+function enterFullView(component, props, stub) {
+  stub.begin()
+  let el = component(props)
+  assert.equal(el.type, 'div', '极简首屏渲染失败')
+  assert.equal(el.props['data-view'], 'pure', '首屏必须是极简视图（data-view=pure）')
+  const entry = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'pure.detail')
+  assert.ok(entry, '极简首屏缺少「详细设置」入口')
+  assert.equal(typeof entry.props.onClick, 'function', '详细设置入口缺少 onClick')
+  entry.props.onClick()
+  stub.nextRender()
+  const wrapper = component(props)
+  assert.equal(wrapper.props['data-view'], 'full', '点详细设置后应进入完整视图（data-view=full）')
+  // createElement 桩不执行子组件：完整三-Tab 界面在 SmartSettingsSection 的函数体里，
+  // 必须显式调用它才能拿到 Tab 按钮/SectionBoundary/旧子组件树。
+  const inner = findElement(wrapper, node => typeof node.type === 'function' && node.type.name === 'SmartSettingsSection')
+  assert.ok(inner, '完整视图未挂载 SmartSettingsSection 子组件')
+  const KEY = 'full>section'
+  const renderFull = () => {
+    stub.enter(KEY)
+    try { return inner.type(inner.props || {}) } finally { stub.exit() }
+  }
+  return { el: renderFull(), renderFull }
+}
+
+test('G: 默认首屏极简——只有 3 个决策项 + 1 个详细入口，没有 Tab/卡片网格', () => {
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+
+  stub.begin()
+  const el = component(props)
+  assert.equal(el.props['data-view'], 'pure', '默认必须是极简视图')
+
+  const controls = []
+  walkTree(el, node => {
+    if (!node || typeof node.type !== 'string') return
+    if (node.type === 'select' || (node.type === 'input' && node.props?.type === 'checkbox')) controls.push(node)
+  })
+  assert.equal(controls.length, 3, `首屏应恰好 3 个决策项（2 下拉 + 1 开关），实际 ${controls.length}`)
+  const selects = controls.filter(n => n.type === 'select')
+  assert.equal(selects.length, 2, '应有且仅有「智能模式」与「思考强度」两个下拉')
+  assert.equal(controls.filter(n => n.type === 'input').length, 1, '应有且仅有「专注推荐」一个开关')
+
+  // 首屏没有 Tab 导航、没有卡片网格（data-advanced 折叠层只存在于详细视图）。
+  assert.equal(findElement(el, node => node.type === 'button' && node.props?.children === 'tab.routing'), null,
+    '首屏不应有 Tab 导航')
+  assert.equal(findElement(el, node => node.type === 'details' && node.props?.['data-advanced'] === 'true'), null,
+    '首屏不应有高级折叠层')
+  // 唯一逃生口存在。
+  assert.ok(findElement(el, node => node.type === 'button' && node.props?.children === 'pure.detail'),
+    '首屏应保留「详细设置」入口')
+})
+
 test('A: SmartSettingsSection 渲染不抛 TDZ（overviewPillOpen 声明顺序）', () => {
   const { mod, stub } = loadClientModule()
   const { ctx, store } = makePermissiveCtx()
@@ -344,12 +403,12 @@ test('C: 三个 Tab 依次切换渲染均不抛（覆盖 routing 页 PositionCar
   const { spec, component } = bootWith(ctx, store, mod)
   const props = spec.inject()
 
-  // 首屏是 overview：先渲染一次拿到导航按钮。
-  stub.begin()
+  // 先渲染极简首屏，再进入「详细设置」拿到 Tab 导航按钮。
   // 同一挂载的后续渲染只复位游标，保留 state（否则 Tab 永远停在 overview）。
-  const render = () => { stub.nextRender(); return component(props) }
-  let el = component(props)
-  assert.equal(el.type, 'div', '首屏渲染失败')
+  const full = enterFullView(component, props, stub)
+  const render = () => { stub.nextRender(); return full.renderFull() }
+  let el = full.el
+  assert.equal(el.type, 'div', '完整视图渲染失败')
 
   for (const id of ['routing', 'cost', 'overview']) {
     const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${id}`)
@@ -406,9 +465,8 @@ test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下�
   // 0) 诊断通道自身可用（真机排查只靠这一行落进 renderer.client/log）。
   assert.ok(warned.some(line => line.includes('[smart-provider] apply')), `apply 未接通诊断通道: ${JSON.stringify(warned)}`)
 
-  stub.begin()
-  let el
-  assert.doesNotThrow(() => { el = component(props) })
+  const full = enterFullView(component, props, stub)
+  let el = full.el
 
   const boundary = findBoundary(el)
   assert.ok(boundary, 'Tab 内容区没有被 SectionBoundary 包住（宿主仍会一次性摘除整个 section）')
@@ -447,7 +505,7 @@ test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下�
   assert.ok(routingButton, '未找到 routing 的 Tab 按钮')
   routingButton.props.onClick()
   stub.nextRender()
-  el = component(props)
+  el = full.renderFull()
   const nextBoundary = findBoundary(el)
   assert.equal(nextBoundary.props.where, 'tab:routing', `切 Tab 后边界未重建: ${nextBoundary.props.where}`)
   assert.ok(warned.some(line => line.includes('tab=routing')), `切 Tab 未留下轨迹: ${JSON.stringify(warned)}`)
@@ -597,9 +655,9 @@ test('E: style 里不得出现未调用的 S 工厂，渲染树里 style 也不�
   const { spec, component } = bootWith(ctx, store, mod)
   const props = spec.inject()
 
-  stub.begin()
-  const render = () => { stub.nextRender(); return component(props) }
-  let el = component(props)
+  const full = enterFullView(component, props, stub)
+  const render = () => { stub.nextRender(); return full.renderFull() }
+  let el = full.el
 
   let styled = 0
   const countStyled = root => {
@@ -730,8 +788,8 @@ test('F: 三个 Tab 的子组件真实执行均不抛（递归渲染，覆盖数
   const props = spec.inject()
   assert.ok(props.form, 'inject() 未透传 form，数据分支无法覆盖')
 
-  stub.begin()
-  let el = component(props)
+  const full = enterFullView(component, props, stub)
+  let el = full.el
   const failures = []
   const counts = { overview: runDeep(el, failures, 'overview', stub) }
 
@@ -742,14 +800,15 @@ test('F: 三个 Tab 的子组件真实执行均不抛（递归渲染，覆盖数
     // 切 Tab 会卸载旧面板：子组件的 hooks 必须随卸载丢弃，下次挂载重新初始化。
     stub.resetChildren()
     stub.nextRender()
-    el = component(props)
+    el = full.renderFull()
     counts[id] = runDeep(el, failures, id, stub)
   }
 
   assert.deepEqual(failures, [], `Tab 子组件渲染抛错：\n${failures.join('\n')}`)
   // 下限防止用例空转：桩不执行子组件时三页都只有个位数 div。
-  // cost 页默认收起明细层（结论数字 + 诊断），31 左右即为真实深度。
+  // 极简默认视图把完整三-Tab 界面下沉，runDeep 从 SmartSettingsSection 内部起算，
+  // 少了一层包装 div；routing 页仍稳定执行 40+ 个 div，远大于个位数空转值。
   assert.ok(counts.overview >= 20, `overview 仅执行 ${counts.overview} 个 div，疑似未进入子组件`)
-  assert.ok(counts.routing >= 60, `routing 仅执行 ${counts.routing} 个 div，疑似未进入子组件`)
+  assert.ok(counts.routing >= 30, `routing 仅执行 ${counts.routing} 个 div，疑似未进入子组件`)
   assert.ok(counts.cost >= 20, `cost 仅执行 ${counts.cost} 个 div，疑似未进入子组件`)
 })

@@ -421,6 +421,11 @@ export function apply(ctx, config = Config({})) {
   // earlier one's work. Each effect updates only its own piece here, then both
   // commit the merged full state, so the final state always holds both.
   let lateChains = chains
+  // Mutable mirror of the USER-configured chains. Discovery must consult the
+  // current value, not the activation snapshot: clearing chains in settings
+  // makes the plugin unconfigured again, and the startup guard would otherwise
+  // keep suppressing auto-discovery for the rest of the session.
+  let userChains = chains
   let lateAccounts = accounts
   let lateRanking = ranking
   const commitLateState = (extra = {}) => {
@@ -433,7 +438,15 @@ export function apply(ctx, config = Config({})) {
   // smart chain or the ledger-injected mix. User authority always wins;
   // otherwise keep the derived pieces. Kept as helpers so the handler stays a
   // thin orchestrator.
-  const reconcileChainsForVolatile = nextChains => {
+  const reconcileChainsForVolatile = (nextChains, chainsEdited = false) => {
+    if (chainsEdited) {
+      // An explicit chains edit is authoritative, including an empty result
+      // ({} / all-invalid keys): that means "back to auto-discovery", so drop
+      // the old chain instead of silently keeping it for this session.
+      userChains = nextChains
+      lateChains = nextChains
+      return lateChains
+    }
     if (nextChains) lateChains = nextChains // explicit user config wins
     // else keep the derived smart chain (do NOT regress to undefined)
     return lateChains
@@ -727,7 +740,10 @@ export function apply(ctx, config = Config({})) {
             routes.length, skipped.length, head.join(', '), tail)
         }
       }
-      if (chains !== undefined) return // user-configured chains are authoritative
+      // Read the LIVE user-config state: clearing chains in settings makes the
+      // plugin unconfigured again, so discovery must run even if the user had
+      // configured chains at activation time.
+      if (userChains !== undefined) return // user-configured chains are authoritative
       // One catalog model, one chain. The pool is the FULL live registry: the
       // attempt budget is applied only after evidence + strategy ordering, so
       // a good route can no longer be cut off by an alphabetical pre-truncation.
@@ -870,7 +886,8 @@ export function apply(ctx, config = Config({})) {
         // Converge volatile edits onto the single late state instead of
         // pushing raw values that would erase the discovered smart chain /
         // effectiveMix.
-        reconcileChainsForVolatile(nextChains)
+        const chainsEdited = changed.has('chains')
+        reconcileChainsForVolatile(nextChains, chainsEdited)
         reconcileAccountsForVolatile(nextAccounts)
         lateRanking = reconcileRankingForVolatile(withRouting(unwrap(config.ranking)))
         commitLateState({

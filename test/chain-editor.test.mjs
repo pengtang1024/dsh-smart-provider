@@ -314,12 +314,21 @@ test('CE-7: all new chains.* keys exist in the seven inline dictionaries', () =>
 })
 
 test('CE-8: single-chain validation, save shape and legacy merge are locked', () => {
-  // Empty provider / model / whole hop still block the save.
+  // An incomplete hop (missing provider or model) still blocks the save; a
+  // wholly-empty chain no longer blocks — it means auto-discovery.
   assert.match(chains, /const badHop = chain\.hops\.findIndex\(h => !str\(h\.provider\) \|\| !str\(h\.model\)\)/)
-  assert.match(chains, /'chains\.errNoHop'/, 'a hop-less chain still blocks')
   assert.match(chains, /'chains\.errEmptyHop'/, 'an incomplete hop still blocks')
+  assert.doesNotMatch(chains, /'chains\.errNoHop'/, 'a hop-less chain must fall back to auto-discovery, not block')
   assert.match(chains, /if \(bad > 0\) \{[\s\S]{0,220}?setMsg\(\{ ok: false, msg: fmt\(t, 'chains\.errBlocked'/,
     'validation failures stop the save and report red text')
+  // An empty draft saves as {} (auto-discovery), never as a blocking red error.
+  assert.match(chains, /if \(!chain\.hops\.length\) \{/, 'an empty chain must be handled before validation')
+  assert.match(chains, /mutate\(\[\{ op: 'set', path: \['chains'\], value: \{\} \}\]/,
+    'an empty chain persists as {} to restore auto-discovery')
+  // Incomplete hops in a stale config are dropped on load (Host normalizes the
+  // same way), so the editor never shows a phantom hop to hand-complete.
+  assert.match(client, /if \(!normalized\.provider \|\| !normalized\.model\) continue/,
+    'incomplete persisted hops must be filtered out on load')
   // Exactly one fixed smart chain: no tier selector, no add-group button.
   assert.doesNotMatch(chains, /chainKeyOpts/, 'tier dropdown must be gone')
   assert.doesNotMatch(chains, /select\([^\n]*g\.model/, 'chain key must not be editable')
