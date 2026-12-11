@@ -28,7 +28,7 @@ import assert from 'node:assert/strict'
 import { format } from 'node:util'
 
 import {
-  deriveEvidenceChain, isProvenDeadHop, EVIDENCE_CHAIN_LIMIT, EVIDENCE_DEAD_MIN_FAILURES,
+  deriveEvidenceChain, buildAutoChain, isProvenDeadHop, EVIDENCE_CHAIN_LIMIT, EVIDENCE_DEAD_MIN_FAILURES,
 } from '../lib/chains.js'
 
 const routes = (...providers) => providers.map(([provider, models]) => ({ provider, models }))
@@ -228,6 +228,34 @@ test('non-integer counts never reach the comparator as NaN', () => {
   assert.deepEqual(chain.map(id), ['p/healthy', 'p/string-fail'],
     'a non-integer count means "no history"; the dead shape is still excluded')
   assert.ok(chain.every(hop => typeof hop.provider === 'string' && typeof hop.model === 'string'))
+})
+
+test('cost-first applies to the derived chain: a real free route outranks a proven paid one', () => {
+  // Pure seam behind SmartAdapter.#effectiveChain/#deriveEvidenceChain
+  // (lib/adapter.js:2138-2143): the adapter gathers routes + ledger evidence +
+  // isFree, then buildAutoChain adds the strategy bias. The default posture is
+  // cost-first, so a chain derived for an unconfigured user must promote a
+  // genuinely free hop even when the ledger favours a paid one.
+  const pool = routes(['p-free', ['m-free']], ['p-paid', ['m-paid']])
+  const evidence = {
+    'hop:p-free/m-free': { ok: 0, fail: 0 },   // unproven, but truly free
+    'hop:p-paid/m-paid': { ok: 9, fail: 1 },   // reliable, but paid
+  }
+  const isFree = hop => hop.provider === 'p-free'
+  const neutral = deriveEvidenceChain(pool, evidence).map(id)
+
+  assert.deepEqual(neutral, ['p-paid/m-paid', 'p-free/m-free'],
+    'the evidence-only chain puts the proven paid hop first (precondition)')
+  assert.deepEqual(
+    buildAutoChain(pool, { outcomeEvidence: evidence, strategy: 'cost-first', isFree }).map(id),
+    ['p-free/m-free', 'p-paid/m-paid'],
+    'cost-first must promote the real free route to the head of the derived chain',
+  )
+  assert.deepEqual(
+    buildAutoChain(pool, { outcomeEvidence: evidence, strategy: 'balanced', isFree }).map(id),
+    neutral,
+    'a neutral preset must not reorder the evidence chain',
+  )
 })
 
 // ---------------------------------------------------------------------------

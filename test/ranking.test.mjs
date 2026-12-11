@@ -17,6 +17,7 @@ import {
   observedAccountAttempts,
   DEFAULT_AUTO_CHAIN_LIMIT, AUTO_CHAIN_LIMIT_CEILING,
 } from '../lib/ranking.js'
+import { resolveRoutingPolicy } from '../lib/routing.js'
 
 // task-2 (pricing2) changed lib/pricing.js: with no user table the module now
 // answers coarse tier estimates instead of the historical author prices. The
@@ -268,8 +269,26 @@ test('normalizeRankingConfig keeps an explicit 0 auto-chain limit and clamps eve
 })
 
 test('default posture is cost-saving', () => {
+  const costFirstWeights = { cost: 0.7, speed: 0.05, tier: 0.1, load: 0.15 }
   assert.equal(DEFAULT_RANKING_CONFIG.strategy, 'cost-first')
   assert.equal(DEFAULT_RANKING_CONFIG.routing.strategy, 'cost-first')
+  // Missing config and an empty object must agree on BOTH the strategy and the
+  // weights: a neutral .25x4 here would make the shipped default contradict
+  // the preset it claims to be (ranking.js:95-114, 1034-1144).
+  for (const cfg of [normalizeRankingConfig(), normalizeRankingConfig({})]) {
+    assert.equal(cfg.strategy, 'cost-first', 'the default strategy must be cost-first')
+    assert.deepEqual(cfg.weights, costFirstWeights, 'normalized weights must match the cost-first preset')
+  }
+  // The second (routing) layer resolves from no input to the same posture.
+  assert.deepEqual(resolveRoutingPolicy({}).weights, costFirstWeights,
+    'resolveRoutingPolicy({}) must use the shipped cost-first preset')
+  // One canonical definition: config default == strategy preset == routing preset.
+  const preset = RANKING_STRATEGIES.find(s => s.id === 'cost-first')
+  assert.ok(preset, 'cost-first preset must exist in RANKING_STRATEGIES')
+  assert.deepEqual(DEFAULT_RANKING_CONFIG.weights, preset.weights,
+    'DEFAULT_RANKING_CONFIG.weights must equal the cost-first strategy preset')
+  assert.deepEqual(DEFAULT_RANKING_CONFIG.weights, costFirstWeights,
+    'the config default weights must stay .7/.05/.1/.15')
 })
 
 test('normalizeRankingConfig clamps negative weights and bogus enums', () => {

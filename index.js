@@ -314,10 +314,22 @@ export function apply(ctx, config = Config({})) {
     if (userRouting && typeof userRouting === 'object') {
       out.routing = userRouting // explicit user choice always wins
     } else if (!cfg || Object.keys(raw).length === 0) {
-      // No user ranking config at all -> capability stage 2 default: neutral
-      // balanced two-layer routing ON. Users who configured ranking keep their
-      // own behavior (no silent override of their settings).
+      // No user ranking config at all -> the shipped cost-first two-layer
+      // routing default. Users who configured ranking keep their own behavior.
       out.routing = DEFAULT_RANKING_CONFIG.routing
+    } else {
+      // Explicit top-level ranking config WITHOUT routing: follow the user's
+      // own strategy for routing too. The adapter scores accounts from routing
+      // weights (adapter.js:1532-1539), so injecting the shipped cost-first
+      // default here would silently turn an explicit `balanced` (or any other
+      // preset) into cost-first for scoring while the chain stays balanced.
+      const preset = RANKING_STRATEGIES.find(s => s.id === out.strategy)
+      const weights = preset?.weights ?? (out.strategy === 'custom' ? out.weights : DEFAULT_RANKING_CONFIG.weights)
+      out.routing = {
+        ...DEFAULT_RANKING_CONFIG.routing,
+        strategy: out.strategy,
+        weights: { ...weights },
+      }
     }
     // Merge user's position overrides (file) UNDER explicit config so cordis
     // ranking.routing.positionOverrides, if present, still wins.
@@ -747,8 +759,9 @@ export function apply(ctx, config = Config({})) {
       // One catalog model, one chain. The pool is the FULL live registry: the
       // attempt budget is applied only after evidence + strategy ordering, so
       // a good route can no longer be cut off by an alphabetical pre-truncation.
-      // ranking.strategy only biases the order; balanced (default/missing) and
-      // all other presets keep the evidence order. `isFree` must be real price
+      // ranking.strategy only biases the order; cost-first (default/missing)
+      // promotes real free routes, while the other presets keep the evidence
+      // order. `isFree` must be real price
       // evidence: priceForExact's exact-row result with estimated !== true (a
       // name-only "free" hop resolves to an estimated tier hint — SPEC C4).
       const isFree = hop => {

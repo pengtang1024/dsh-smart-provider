@@ -19,7 +19,7 @@ import {
   POSITION_TAGS, classifyTask, derivePosition, selectTiers, explainTierMiss,
   resolveRoutingPolicy,
 } from '../lib/routing.js'
-import { normalizeRankingConfig, DEFAULT_RANKING_CONFIG } from '../lib/ranking.js'
+import { normalizeRankingConfig, DEFAULT_RANKING_CONFIG, RANKING_STRATEGIES } from '../lib/ranking.js'
 
 const RELAX_LINE = 'smart routing: no tier matches task "reasoning"; relaxing to all available routes'
 
@@ -307,11 +307,14 @@ function makeWithRouting({ positionOverrides = {} } = {}) {
   const body = extractWithRouting(INDEX_SRC)
   const cfg = { routing: undefined }
   const unwrap = v => v
+  // withRouting now derives routing.weights from the user's own preset through
+  // RANKING_STRATEGIES: inject the REAL table so the extracted shipped function
+  // runs with production semantics (a missing injection would be a false fail).
   const factory = new Function(
-    'unwrap', 'normalizeRankingConfig', 'config', 'userPositionOverrides', 'DEFAULT_RANKING_CONFIG',
+    'unwrap', 'normalizeRankingConfig', 'config', 'userPositionOverrides', 'DEFAULT_RANKING_CONFIG', 'RANKING_STRATEGIES',
     `${body}; return withRouting`,
   )
-  return factory(unwrap, normalizeRankingConfig, cfg, positionOverrides, DEFAULT_RANKING_CONFIG)
+  return factory(unwrap, normalizeRankingConfig, cfg, positionOverrides, DEFAULT_RANKING_CONFIG, RANKING_STRATEGIES)
 }
 
 test('withRouting keeps layer-1 routing enabled when user sets strategy plus position overrides', () => {
@@ -355,4 +358,26 @@ test('withRouting keeps layer-1 enabled for an explicit enabled:true with overri
   const out = withRouting({ strategy: 'balanced' })
   assert.equal(out.routing.enabled, true)
   assert.deepEqual(out.routing.positionOverrides, { 'alpha-route/chat-pro': ['reasoning'] })
+  // Host compatibility: an explicit top-level strategy is also the routing
+  // default. Injecting the shipped cost-first posture here would silently
+  // turn a user's balanced chain into cost-first scoring (index.js:321-332).
+  assert.equal(out.routing.strategy, 'balanced',
+    'an explicit balanced strategy must not be overwritten by the cost-first default')
+  assert.deepEqual(resolveRoutingPolicy(out.routing).weights,
+    { cost: 0.25, speed: 0.25, tier: 0.25, load: 0.25 },
+    'balanced routing must keep its neutral .25 x 4 preset weights')
+})
+
+test('withRouting keeps an explicit cost-first strategy and its preset weights', () => {
+  const withRouting = makeWithRouting()
+  const out = withRouting({ strategy: 'cost-first' })
+  assert.equal(out.routing.strategy, 'cost-first',
+    'an explicit cost-first strategy must survive the routing default merge')
+  assert.deepEqual(resolveRoutingPolicy(out.routing).weights,
+    { cost: 0.7, speed: 0.05, tier: 0.1, load: 0.15 },
+    'cost-first routing weights must match the cost-first preset')
+  // The two presets must actually differ, otherwise the assertions above are vacuous.
+  assert.notDeepEqual(resolveRoutingPolicy(out.routing).weights,
+    resolveRoutingPolicy(withRouting({ strategy: 'balanced' }).routing).weights,
+    'cost-first and balanced must derive different routing weights')
 })

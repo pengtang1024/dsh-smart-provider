@@ -49,12 +49,12 @@ export const Config = z.object({
    */
   health: z.any().default(undefined).volatile(),
   /**
-   * P2 two-layer routing (default ON with neutral equal weights; explicitly
+   * P2 two-layer routing (default ON with the cost-first preset; explicitly
    * disableable). Nested under ranking by convention: ranking.routing =
    * {enabled, strategy, tierPolicy, weights, positionOverrides, tierLimit}.
    * Kept in the same volatile object so the settings page can edit it without
    * a restart. Absent = DEFAULT_RANKING_CONFIG.routing (enabled:true,
-   * balanced, four factors .25); explicit enabled:false = byte-for-byte legacy.
+   * cost-first, .7/.05/.1/.15); explicit enabled:false = byte-for-byte legacy.
    */
   routing: z.any().default(undefined).volatile(),
   /**
