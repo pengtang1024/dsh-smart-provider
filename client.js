@@ -1159,7 +1159,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const rankingCfg = obj(cfg.ranking)
       const hasRanking = Object.keys(rankingCfg).length > 0
       const rankingOn = hasRanking && rankingCfg.enabled === true
-      const strategy = hasRanking ? (str(rankingCfg.strategy) || 'balanced') : ''
+      const strategy = hasRanking ? (str(rankingCfg.strategy) || DEFAULT_RANKING_STRATEGY) : ''
       const strategyName = STRATEGY_LABEL_KEYS[strategy] ? t(STRATEGY_LABEL_KEYS[strategy]) : strategy
       // pi-ai 真实资源（只读，防空）。
       const providerCount = arr(pi?.providers).length
@@ -2128,7 +2128,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // Strategies are static metadata embedded in this client — no command
       // channel, always available, identical across installs.
       const strategies = STATIC_STRATEGIES
-      const strategyId = str(c.strategy) || 'balanced'
+      const strategyId = str(c.strategy) || DEFAULT_RANKING_STRATEGY
       const selected = strategies.find(s => str(s?.id) === strategyId)
       // When weights are not configured, mirror the selected preset's weights so
       // the form is never blank on a fresh install.
@@ -2260,7 +2260,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const c = obj(cfg)
       // 未设置 = 开启（Host 默认 routing.enabled true）；只有显式 false 才是关。
       const enabled = c.enabled !== false
-      const strategy = str(c.strategy) || 'balanced'
+      const strategy = str(c.strategy) || DEFAULT_RANKING_STRATEGY
       const selected = ROUTING_PRESETS.find(p => p.id === strategy)
       const set = (key, value) => onChange({ ...c, [key]: value })
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
@@ -4487,6 +4487,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // immediately. Visually this stays a plain DSH tool panel — same tokens and
     // control language as the rest of the settings, no oversized headlines, no
     // blue text links, no imitation of a particular vendor's look.
+    // Mirrors lib/ranking.js DEFAULT_RANKING_CONFIG.strategy: the UI must show
+    // the same default the Host actually applies, never a UI-only preference.
+    const DEFAULT_RANKING_STRATEGY = 'cost-first'
     const P = {
       page: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 720, width: '100%', boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: '20px' },
       head: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' },
@@ -4508,12 +4511,50 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       sub: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', flex: '1 1 100%' },
       detail: { alignSelf: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)', padding: '5px 10px' },
       back: { alignSelf: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', background: 'none', border: 'none', padding: '0 0 4px' },
+      groupHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 0 4px' },
+      hint: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' },
+      link: { cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', background: 'none', border: 'none', padding: 0 },
+      table: { width: '100%', borderCollapse: 'collapse', fontSize: 12 },
+      th: { textAlign: 'left', padding: '6px 8px', color: 'var(--dsw-alias-label-secondary)', fontWeight: 500, borderBottom: '1px solid var(--dsw-alias-border-l2)', whiteSpace: 'nowrap' },
+      td: { padding: '6px 8px', borderBottom: '1px solid var(--dsw-alias-border-l1)', verticalAlign: 'top' },
+      num: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+      scroll: { maxHeight: 280, overflow: 'auto' },
+      empty: { padding: '10px 0', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12 },
+      track: { flex: 1, height: 6, borderRadius: 3, background: 'var(--dsw-alias-bg-layer-2)', overflow: 'hidden', minWidth: 60 },
+      fill: pct => ({ width: pct + '%', height: '100%', background: 'var(--dsw-alias-state-success-primary)' }),
+      timelineRow: { display: 'flex', alignItems: 'center', gap: 10, padding: '3px 0', fontSize: 12 },
+      day: { width: 84, color: 'var(--dsw-alias-label-secondary)', flex: 'none' },
     }
 
     function SimpleSmartPage(props) {
       const { t, form, smartProvider, costService: propCostService } = props
-      const [expanded, setExpanded] = useState(false)
+      // One view state, no nested drawers: home -> stats | settings, each with
+      // a single way back. Anything deeper is a detail page, never a tab stack.
+      const [view, setView] = useState('home')
       const costService = smartProvider ?? propCostService
+      // The @Remote namespace is installed by an async $mount, so the first
+      // render often has no cost service yet. Mirror the full view's short
+      // retry; otherwise the first screen stays on its loading state forever.
+      const [liveCost, setLiveCost] = useState(costService)
+      useEffect(() => {
+        if (costService && costService !== liveCost) setLiveCost(costService)
+      }, [costService, liveCost])
+      useEffect(() => {
+        if (liveCost) return
+        let alive = true
+        const probe = () => {
+          let svc
+          try { svc = props.remote?.smartProvider } catch { svc = undefined }
+          if (svc && alive) { setLiveCost(svc); return true }
+          return false
+        }
+        if (probe()) return
+        const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
+          if (!alive) return
+          if (probe()) timers.forEach(clearTimeout)
+        }, ms))
+        return () => { alive = false; timers.forEach(clearTimeout) }
+      }, [liveCost, props.remote])
 
       const [, bump] = useReducer(n => n + 1, 0)
       useEffect(() => {
@@ -4525,61 +4566,253 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const snap = (() => { try { return obj(form?.getSnapshot?.()) } catch { return {} } })()
       const config = obj(snap.value)
       const revision = Number.isFinite(snap.revision) ? snap.revision : 0
+      const [notice, setNotice] = useState(null)
       const save = useCallback(async (path, value) => {
-        try { await form?.mutate?.([{ op: 'set', path, value }], revision) } catch { /* surfaced by the classic view */ }
-      }, [form, revision])
+        setNotice(null)
+        // Read the fence at call time: two quick edits would otherwise reuse
+        // the revision from the previous render and the second write would
+        // fail with settings-conflict.
+        let fresh = revision
+        try {
+          const now = Number(obj(form?.getSnapshot?.()).revision)
+          if (Number.isFinite(now)) fresh = now
+        } catch { /* keep the render revision */ }
+        try {
+          const r = await form?.mutate?.([{ op: 'set', path, value }], fresh > 0 ? fresh : undefined)
+          if (!(r === true || r?.ok === true)) setNotice(t('error.saveFailed'))
+        } catch { setNotice(t('error.saveFailed')) }
+      }, [form, revision, t])
 
       const [stats, setStats] = useState(null)
       useEffect(() => {
         let alive = true
         const load = async () => {
           try {
-            const r = await costService?.statsSince?.({})
+            const r = await liveCost?.statsSince?.({})
             if (alive && r?.ok === true) setStats(obj(r.value))
           } catch { /* keep last good value */ }
         }
         void load()
         return () => { alive = false }
-      }, [costService])
+      }, [liveCost])
 
       const [health, setHealth] = useState(null)
       useEffect(() => {
         let alive = true
         const load = async () => {
           try {
-            const r = await costService?.accountHealth?.()
+            const r = await liveCost?.accountHealth?.()
             if (alive && r?.ok === true) setHealth(obj(r.value))
           } catch { /* keep last good value */ }
         }
         void load()
         return () => { alive = false }
-      }, [costService])
+      }, [liveCost])
 
-      if (expanded) {
-        return h('div', { 'data-view': 'full' },
-          h('button', { type: 'button', style: P.back, onClick: () => setExpanded(false) }, t('pure.back')),
-          h(SmartSettingsSection, props),
-        )
-      }
+      // Detail-only sources load when the second page opens, never on the
+      // first screen: costDetail carries byModel + timeline, availabilityStatus
+      // carries each model's measured health.
+      const [detail, setDetail] = useState(null)
+      const [avail, setAvail] = useState(null)
+      useEffect(() => {
+        if (view !== 'stats') return
+        let alive = true
+        const load = async () => {
+          try {
+            const r = await liveCost?.costDetail?.({ offset: 0, limit: 1 })
+            if (alive && r?.ok === true) setDetail(obj(r.value))
+          } catch { /* section renders its empty state */ }
+          try {
+            const r = await liveCost?.availabilityStatus?.()
+            if (alive && r?.ok === true) setAvail(obj(r.value))
+          } catch { /* status column shows a dash */ }
+        }
+        void load()
+        return () => { alive = false }
+      }, [view, liveCost])
 
-      const ranking = obj(config.ranking)
-      const strategy = str(ranking.strategy) || 'balanced'
-      const effort = effortOf(config)
-      const onlySmart = hideOtherProvidersOf(config)
+      const usd = v => '$' + (Number(v) || 0).toFixed(2)
+      const usd4 = v => '$' + (Number(v) || 0).toFixed(4)
       const accounts = health && health !== false ? arr(health.accounts) : []
       const cooling = accounts.filter(a => ['COOLING', 'HALF_OPEN'].includes(str(a?.state).toUpperCase())).length
-      const freeCount = Number(stats?.freeCount ?? 0)
-      const paidCount = Number(stats?.paidCount ?? 0)
-      const calls = freeCount + paidCount
-      const costUsd = Number(stats?.estimatedCostUsd ?? 0)
-      const freePct = calls > 0 ? Math.round(freeCount * 100 / calls) : 0
       const stateLine = health === null || health === false
         ? t('pure.starting')
         : cooling > 0
           ? fmt(t, 'pure.stateCooling', { accounts: accounts.length, cooling })
           : fmt(t, 'pure.stateReady', { accounts: accounts.length })
+      const freeCount = Number(stats?.freeCount ?? 0)
+      const paidCount = Number(stats?.paidCount ?? 0)
+      const failedCount = Number(stats?.failedCount ?? 0)
+      const calls = freeCount + paidCount
+      const costUsd = Number(stats?.estimatedCostUsd ?? 0)
+      const freePct = calls > 0 ? Math.round(freeCount * 100 / calls) : 0
 
-      const modeOpts = ['balanced', 'cost-first', 'speed-first', 'legacy'].map(v => ({ v, l: t('preset.' + v) }))
+      const costFigure = () => h('div', { style: P.figure },
+        h('div', { style: P.big }, stats === null ? '—' : usd(costUsd)),
+        (() => {
+          if (stats === null || calls === 0) return null
+          const failPct = Math.round(failedCount * 100 / calls)
+          const paidPct = Math.max(0, 100 - freePct - failPct)
+          return h('div', { style: P.bar, 'aria-hidden': true },
+            freePct > 0 ? h('span', { style: P.seg(freePct) }) : null,
+            paidPct > 0 ? h('span', { style: P.segPaid(paidPct) }) : null,
+            failPct > 0 ? h('span', { style: P.segFail(failPct) }) : null,
+          )
+        })(),
+        h('div', { style: P.sub }, stats === null
+          ? t('pure.loading')
+          : fmt(t, 'pure.callsLine', { calls, free: freePct })
+            + (stats?.since ? ' · ' + fmt(t, 'pure.since', { day: str(stats.since).slice(0, 10) }) : '')),
+      )
+
+      const stateLabel = k => {
+        const key = str(k).toUpperCase()
+        if (key === 'ACTIVE') return t('health.stateActive')
+        if (key === 'COOLING') return t('health.stateCooling')
+        if (key === 'HALF_OPEN') return t('health.stateHalfOpen')
+        return t('health.stateUnknown')
+      }
+      const modelHealth = model => {
+        const k = str(obj(avail)[str(model)]?.health).toUpperCase()
+        if (k === 'HEALTHY') return t('health.healthHealthy')
+        if (k === 'DEGRADED') return t('health.healthDegraded')
+        if (k === 'DEPRECATED') return t('health.healthDeprecated')
+        return k ? t('health.healthUnknown') : '—'
+      }
+      const duration = ms => {
+        const n = Number(ms)
+        if (!Number.isFinite(n) || n <= 0) return '—'
+        const sec = Math.round(n / 1000)
+        if (sec < 60) return sec + 's'
+        const min = Math.floor(sec / 60)
+        if (min < 60) return min + 'm'
+        return Math.floor(min / 60) + 'h ' + (min % 60) + 'm'
+      }
+      const clock = ts => Number.isFinite(Number(ts)) && Number(ts) > 0
+        ? new Date(Number(ts)).toLocaleString()
+        : '—'
+
+      if (view === 'settings') {
+        return h('div', { 'data-view': 'full' },
+          h('button', { type: 'button', style: P.back, onClick: () => setView('home') }, t('pure.back')),
+          h(SmartSettingsSection, props),
+        )
+      }
+
+      if (view === 'stats') {
+        const modelRows = arr(detail?.byModel)
+        const providerMap = new Map()
+        for (const r of modelRows) {
+          const id = str(r?.provider) || '?'
+          const cur = providerMap.get(id) ?? { id, calls: 0, cost: 0, free: 0, paid: 0, failed: 0, models: new Set() }
+          cur.calls += Number(r?.calls) || 0
+          cur.cost += Number(r?.costUsd) || 0
+          cur.free += Number(r?.freeCalls) || 0
+          cur.paid += Number(r?.paidCalls) || 0
+          cur.failed += Number(r?.failedCalls) || 0
+          cur.models.add(str(r?.model))
+          providerMap.set(id, cur)
+        }
+        const providerRows = [...providerMap.values()].sort((a, b) => b.cost - a.cost)
+        if (providerRows.length === 0) {
+          for (const [id, cost] of Object.entries(obj(stats?.byProvider))) {
+            providerRows.push({ id, calls: null, cost: Number(cost) || 0, free: null, paid: null, failed: null, models: new Set() })
+          }
+        }
+        const sortedModels = [...modelRows].sort((a, b) => (Number(b.costUsd) || 0) - (Number(a.costUsd) || 0)
+          || (Number(b.calls) || 0) - (Number(a.calls) || 0))
+        const timeline = arr(detail?.timeline).slice(-14)
+        const maxCalls = Math.max(1, ...timeline.map(x => Number(x.calls) || 0))
+        const table = (headers, rows) => h('div', { style: P.scroll },
+          h('table', { style: P.table },
+            h('thead', null, h('tr', null, headers.map((x, i) => h('th', {
+              key: i, scope: 'col', style: { ...P.th, ...(x.num ? P.num : {}) },
+            }, x.label)))),
+            h('tbody', null, rows.map((cells, ri) => h('tr', { key: ri },
+              cells.map((cell, ci) => h('td', { key: ci, style: { ...P.td, ...(headers[ci]?.num ? P.num : {}) } }, cell))))),
+          ),
+        )
+        return h('div', { style: P.page, 'data-view': 'stats' },
+          h('button', { type: 'button', style: P.back, onClick: () => setView('home') }, t('pure.back')),
+          h('div', { style: P.head }, h('div', { style: P.title }, t('pure.statsDetail'))),
+          h('div', { style: P.group },
+            h('div', { style: P.groupTitle }, t('pure.stats')),
+            costFigure(),
+          ),
+          h('div', { style: P.group },
+            h('div', { style: P.groupHead },
+              h('div', { style: P.groupTitle }, t('pure.providerBreakdown')),
+              h('span', { style: P.hint }, fmt(t, 'pure.callsLine', { calls, free: freePct })),
+            ),
+            providerRows.length
+              ? table([
+                { label: t('health.provider') }, { label: t('pi.models'), num: true },
+                { label: t('pure.calls'), num: true }, { label: t('cost.col.cost'), num: true },
+                { label: t('pure.free'), num: true }, { label: t('pure.paid'), num: true },
+                { label: t('pure.failed'), num: true },
+              ], providerRows.map(r => [
+                r.id, r.models.size, r.calls ?? '—', usd(r.cost), r.free ?? '—', r.paid ?? '—', r.failed ?? '—',
+              ]))
+              : h('div', { style: P.empty }, detail === null ? t('pure.detailLoading') : t('pure.noRows')),
+          ),
+          h('div', { style: P.group },
+            h('div', { style: P.groupHead }, h('div', { style: P.groupTitle }, t('cost.byModelTitle'))),
+            sortedModels.length
+              ? table([
+                { label: t('pure.model') }, { label: t('pure.calls'), num: true },
+                { label: t('cost.col.cost'), num: true }, { label: t('pure.avgPrice'), num: true },
+                { label: t('pure.status') },
+              ], sortedModels.map(r => {
+                const n = Number(r?.calls) || 0
+                const price = n > 0 ? (Number(r?.costUsd) || 0) / n : 0
+                return [
+                  h('div', null,
+                    h('div', null, str(r?.model) || '?'),
+                    h('div', { style: P.hint }, str(r?.provider) || '?')),
+                  n, usd4(r?.costUsd), usd4(price), modelHealth(r?.model),
+                ]
+              }))
+              : h('div', { style: P.empty }, detail === null ? t('pure.detailLoading') : t('pure.noRows')),
+          ),
+          timeline.length
+            ? h('div', { style: P.group },
+              h('div', { style: P.groupHead }, h('div', { style: P.groupTitle }, t('cost.timelineTitle'))),
+              timeline.map(b => {
+                const n = Number(b?.calls) || 0
+                return h('div', { key: str(b?.day), style: P.timelineRow },
+                  h('span', { style: P.day }, str(b?.day).slice(5)),
+                  h('div', { style: P.track }, h('div', { style: P.fill(Math.round(n * 100 / maxCalls)) })),
+                  h('span', { style: { ...P.num, minWidth: 90 } }, `${n} · ${usd(b?.costUsd)}`),
+                )
+              }),
+            )
+            : null,
+          h('div', { style: P.group },
+            h('div', { style: P.groupHead }, h('div', { style: P.groupTitle }, t('health.title'))),
+            accounts.length
+              ? table([
+                { label: t('health.id') }, { label: t('health.provider') }, { label: t('health.state') },
+                { label: t('pure.cooldown') }, { label: t('pure.lastOk') },
+              ], accounts.map(a => [
+                str(a?.id) || '?', str(a?.provider) || '?', stateLabel(a?.state),
+                duration(a?.remainingMs), clock(a?.lastSuccessAt),
+              ]))
+              : h('div', { style: P.empty }, health === null ? t('pure.detailLoading') : t('pure.noRows')),
+          ),
+        )
+      }
+
+      const ranking = obj(config.ranking)
+      // Cost-saving is the default posture: an unset strategy resolves to the
+      // same default the Host uses (DEFAULT_RANKING_CONFIG), never a UI-only lie.
+      const strategy = str(ranking.strategy) || DEFAULT_RANKING_STRATEGY
+      const effort = effortOf(config)
+      const onlySmart = hideOtherProvidersOf(config)
+
+      // Reuse the canonical strategy labels: 'preset.'+v would render raw keys
+      // for cost-first / speed-first (only preset.cost / preset.speed exist).
+      const modeOpts = ['cost-first', 'balanced', 'speed-first', 'legacy']
+        .map(v => ({ v, l: t(STRATEGY_LABEL_KEYS[v] || ('preset.' + v)) }))
       const effortOpts = VIRTUAL_EFFORT_IDS.map(v => ({ v, l: v === 'auto' ? (t('defaultEffort.autoOption') || t('virtualEffort.auto')) : t('virtualEffort.' + v) }))
 
       return h('div', { style: P.page, 'data-view': 'pure' },
@@ -4591,7 +4824,17 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           h('div', { style: P.groupTitle }, t('pure.choices')),
           h('div', { style: P.line },
             h('span', { style: P.lineLabel }, t('preset.pick')),
-            select(modeOpts, strategy, v => save(['ranking'], { ...ranking, enabled: true, strategy: v, routing: { ...obj(ranking.routing), enabled: true, strategy: v } }), t('preset.pick')),
+            select(modeOpts, strategy, v => {
+              // Write the preset's weights with its strategy: strategy alone
+              // would leave the previous weights in place and make the label
+              // disagree with the score actually used.
+              const preset = STATIC_STRATEGIES.find(x => x.id === v)
+              const weights = preset?.weights ? { ...preset.weights } : { ...DEFAULT_WEIGHTS }
+              save(['ranking'], {
+                ...ranking, enabled: true, strategy: v, weights,
+                routing: { ...obj(ranking.routing), enabled: true, strategy: v, weights },
+              })
+            }, t('preset.pick')),
           ),
           h('div', { style: P.line },
             h('span', { style: P.lineLabel }, t('defaultEffort.label')),
@@ -4601,30 +4844,16 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             h('span', { style: P.lineLabel }, t('modelPicker.hideOthers')),
             h('input', { type: 'checkbox', style: P.check, checked: onlySmart, 'aria-label': t('modelPicker.hideOthers'), onChange: e => save([HIDE_OTHER_PROVIDERS_KEY], e.target.checked) }),
           ),
+          notice ? h('div', { style: { ...P.hint, color: 'var(--dsw-alias-state-error-primary)' } }, notice) : null,
         ),
         h('div', { style: P.group },
-          h('div', { style: P.groupTitle }, t('pure.stats')),
-          h('div', { style: P.figure },
-            h('div', { style: P.big }, '$' + costUsd.toFixed(2)),
-            (() => {
-              if (stats === null || calls === 0) return null
-              const failed = Number(stats?.failedCount ?? 0)
-              const paid = Math.max(0, paidCount)
-              const failPct = calls > 0 ? Math.round(failed * 100 / calls) : 0
-              const paidPct = calls > 0 ? Math.max(0, 100 - freePct - failPct) : 0
-              return h('div', { style: P.bar, 'aria-hidden': true },
-                freePct > 0 ? h('span', { style: P.seg(freePct) }) : null,
-                paidPct > 0 ? h('span', { style: P.segPaid(paidPct) }) : null,
-                failPct > 0 ? h('span', { style: P.segFail(failPct) }) : null,
-              )
-            })(),
-            h('div', { style: P.sub }, stats === null
-              ? t('pure.loading')
-              : fmt(t, 'pure.callsLine', { calls, free: freePct })
-                + (stats?.since ? ' · ' + fmt(t, 'pure.since', { day: str(stats.since).slice(0, 10) }) : '')),
+          h('div', { style: P.groupHead },
+            h('div', { style: P.groupTitle }, t('pure.stats')),
+            h('button', { type: 'button', style: P.link, onClick: () => setView('stats') }, t('pure.statsDetail')),
           ),
+          costFigure(),
         ),
-        h('button', { type: 'button', style: P.detail, onClick: () => setExpanded(true) }, t('pure.detail')),
+        h('button', { type: 'button', style: P.detail, onClick: () => setView('settings') }, t('pure.detail')),
       )
     }
 
@@ -4646,7 +4875,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'pure.back': '返回概览', 'pure.choices': '智能', 'pure.stats': '花费',
       'pure.detail': '详细设置', 'pure.starting': '正在了解你的模型…',
       'pure.stateReady': '{accounts} 个账号就绪', 'pure.stateCooling': '{accounts} 个账号 · {cooling} 个冷却中',
-      'pure.loading': '正在读取账本…', 'pure.callsLine': '{calls} 次调用 · 免费 {free}%', 'pure.since': '自 {day}',
+      'pure.loading': '正在读取账本…', 'pure.callsLine': '{calls} 次调用 · 免费 {free}%', 'pure.since': '自 {day}', 'pure.statsDetail': '统计详情', 'pure.providerBreakdown': '按提供商', 'pure.calls': '次数', 'pure.avgPrice': '均价', 'pure.free': '免费', 'pure.paid': '付费', 'pure.failed': '失败', 'pure.status': '状态', 'pure.noRows': '暂无数据', 'pure.cooldown': '冷却剩余', 'pure.lastOk': '最近成功', 'pure.detailLoading': '正在读取明细…', 'pure.model': '模型',
       'action.save': '保存', 'action.saved': '已保存，立即生效（无需重启）',
       'action.refresh': '刷新', 'action.retry': '重试', 'action.confirmDelete': '确认删除？',
       'card.unsaved': '● 未保存',
@@ -4946,7 +5175,7 @@ const en = {
       'pure.back': 'Back to overview', 'pure.choices': 'Intelligence', 'pure.stats': 'Spending',
       'pure.detail': 'Full settings', 'pure.starting': 'Getting to know your models…',
       'pure.stateReady': '{accounts} accounts ready', 'pure.stateCooling': '{accounts} accounts · {cooling} cooling',
-      'pure.loading': 'Reading your ledger…', 'pure.callsLine': '{calls} calls · {free}% free', 'pure.since': 'since {day}',
+      'pure.loading': 'Reading your ledger…', 'pure.callsLine': '{calls} calls · {free}% free', 'pure.since': 'since {day}', 'pure.statsDetail': 'Stats detail', 'pure.providerBreakdown': 'By provider', 'pure.calls': 'Calls', 'pure.avgPrice': 'Avg price', 'pure.free': 'Free', 'pure.paid': 'Paid', 'pure.failed': 'Failed', 'pure.status': 'Status', 'pure.noRows': 'No data yet', 'pure.cooldown': 'Cooldown', 'pure.lastOk': 'Last success', 'pure.detailLoading': 'Reading details…', 'pure.model': 'Model',
       'action.save': 'Save', 'action.saved': 'Saved — live without restart',
       'action.refresh': 'Refresh', 'action.retry': 'Retry', 'action.confirmDelete': 'Confirm delete?',
       'card.unsaved': '● Unsaved',
@@ -5246,7 +5475,7 @@ const de = {
       'pure.back': 'Zurück zur Übersicht', 'pure.choices': 'Intelligenz', 'pure.stats': 'Ausgaben',
       'pure.detail': 'Alle Einstellungen', 'pure.starting': 'Modelle werden erkannt…',
       'pure.stateReady': '{accounts} Konten bereit', 'pure.stateCooling': '{accounts} Konten · {cooling} in Abkühlung',
-      'pure.loading': 'Konto wird gelesen…', 'pure.callsLine': '{calls} Aufrufe · {free} % kostenlos', 'pure.since': 'seit {day}',
+      'pure.loading': 'Konto wird gelesen…', 'pure.callsLine': '{calls} Aufrufe · {free} % kostenlos', 'pure.since': 'seit {day}', 'pure.statsDetail': 'Statistikdetails', 'pure.providerBreakdown': 'Nach Anbieter', 'pure.calls': 'Aufrufe', 'pure.avgPrice': 'Ø-Preis', 'pure.free': 'Kostenlos', 'pure.paid': 'Bezahlt', 'pure.failed': 'Fehlgeschlagen', 'pure.status': 'Status', 'pure.noRows': 'Noch keine Daten', 'pure.cooldown': 'Abklingzeit', 'pure.lastOk': 'Letzter Erfolg', 'pure.detailLoading': 'Details werden geladen…', 'pure.model': 'Modell',
       'action.save': 'Speichern',
       'action.saved': 'Gespeichert – sofort aktiv, kein Neustart nötig',
       'action.refresh': 'Aktualisieren',
@@ -5631,7 +5860,7 @@ const es = {
       'pure.back': 'Volver al resumen', 'pure.choices': 'Inteligencia', 'pure.stats': 'Gasto',
       'pure.detail': 'Ajustes completos', 'pure.starting': 'Conociendo tus modelos…',
       'pure.stateReady': '{accounts} cuentas listas', 'pure.stateCooling': '{accounts} cuentas · {cooling} en espera',
-      'pure.loading': 'Leyendo el registro…', 'pure.callsLine': '{calls} llamadas · {free}% gratis', 'pure.since': 'desde {day}',
+      'pure.loading': 'Leyendo el registro…', 'pure.callsLine': '{calls} llamadas · {free}% gratis', 'pure.since': 'desde {day}', 'pure.statsDetail': 'Detalle de estadísticas', 'pure.providerBreakdown': 'Por proveedor', 'pure.calls': 'Llamadas', 'pure.avgPrice': 'Precio medio', 'pure.free': 'Gratis', 'pure.paid': 'De pago', 'pure.failed': 'Fallidas', 'pure.status': 'Estado', 'pure.noRows': 'Aún no hay datos', 'pure.cooldown': 'Enfriamiento', 'pure.lastOk': 'Último éxito', 'pure.detailLoading': 'Cargando detalles…', 'pure.model': 'Modelo',
       'action.save': 'Guardar',
       'action.saved': 'Guardado: activo al instante, sin reiniciar',
       'action.refresh': 'Actualizar',
@@ -6016,7 +6245,7 @@ const es = {
       'pure.back': 'Retour à l’aperçu', 'pure.choices': 'Intelligence', 'pure.stats': 'Dépenses',
       'pure.detail': 'Tous les réglages', 'pure.starting': 'Découverte de vos modèles…',
       'pure.stateReady': '{accounts} comptes prêts', 'pure.stateCooling': '{accounts} comptes · {cooling} en refroidissement',
-      'pure.loading': 'Lecture du journal…', 'pure.callsLine': '{calls} appels · {free} % gratuits', 'pure.since': 'depuis {day}',
+      'pure.loading': 'Lecture du journal…', 'pure.callsLine': '{calls} appels · {free} % gratuits', 'pure.since': 'depuis {day}', 'pure.statsDetail': 'Détail des statistiques', 'pure.providerBreakdown': 'Par fournisseur', 'pure.calls': 'Appels', 'pure.avgPrice': 'Prix moyen', 'pure.free': 'Gratuit', 'pure.paid': 'Payant', 'pure.failed': 'Échecs', 'pure.status': 'Statut', 'pure.noRows': 'Aucune donnée', 'pure.cooldown': 'Refroidissement', 'pure.lastOk': 'Dernier succès', 'pure.detailLoading': 'Chargement des détails…', 'pure.model': 'Modèle',
       'action.save': 'Enregistrer', 'action.saved': 'Enregistré — actif immédiatement, sans redémarrage',
       'action.refresh': 'Actualiser', 'action.retry': 'Réessayer', 'action.confirmDelete': 'Confirmer la suppression ?',
       'card.unsaved': '● Non enregistré',
@@ -6316,7 +6545,7 @@ const es = {
       'pure.back': 'Voltar ao resumo', 'pure.choices': 'Inteligência', 'pure.stats': 'Gasto',
       'pure.detail': 'Configurações completas', 'pure.starting': 'Conhecendo seus modelos…',
       'pure.stateReady': '{accounts} contas prontas', 'pure.stateCooling': '{accounts} contas · {cooling} em resfriamento',
-      'pure.loading': 'Lendo o registro…', 'pure.callsLine': '{calls} chamadas · {free}% grátis', 'pure.since': 'desde {day}',
+      'pure.loading': 'Lendo o registro…', 'pure.callsLine': '{calls} chamadas · {free}% grátis', 'pure.since': 'desde {day}', 'pure.statsDetail': 'Detalhes das estatísticas', 'pure.providerBreakdown': 'Por provedor', 'pure.calls': 'Chamadas', 'pure.avgPrice': 'Preço médio', 'pure.free': 'Grátis', 'pure.paid': 'Pago', 'pure.failed': 'Falhas', 'pure.status': 'Status', 'pure.noRows': 'Ainda sem dados', 'pure.cooldown': 'Resfriamento', 'pure.lastOk': 'Último sucesso', 'pure.detailLoading': 'Lendo detalhes…', 'pure.model': 'Modelo',
       'action.save': 'Salvar', 'action.saved': 'Salvo — ativo imediatamente, sem reinício',
       'action.refresh': 'Atualizar', 'action.retry': 'Tentar novamente', 'action.confirmDelete': 'Confirmar exclusão?',
       'card.unsaved': '● Não salvo',
@@ -6617,7 +6846,7 @@ const ru = {
       'pure.back': 'Назад к обзору', 'pure.choices': 'Интеллект', 'pure.stats': 'Расходы',
       'pure.detail': 'Все настройки', 'pure.starting': 'Изучаем ваши модели…',
       'pure.stateReady': '{accounts} аккаунтов готовы', 'pure.stateCooling': '{accounts} аккаунтов · {cooling} на восстановлении',
-      'pure.loading': 'Читаем журнал…', 'pure.callsLine': '{calls} вызовов · {free}% бесплатно', 'pure.since': 'с {day}',
+      'pure.loading': 'Читаем журнал…', 'pure.callsLine': '{calls} вызовов · {free}% бесплатно', 'pure.since': 'с {day}', 'pure.statsDetail': 'Детали статистики', 'pure.providerBreakdown': 'По провайдерам', 'pure.calls': 'Вызовы', 'pure.avgPrice': 'Средняя цена', 'pure.free': 'Бесплатно', 'pure.paid': 'Платно', 'pure.failed': 'Ошибки', 'pure.status': 'Статус', 'pure.noRows': 'Данных пока нет', 'pure.cooldown': 'Восстановление', 'pure.lastOk': 'Последний успех', 'pure.detailLoading': 'Загружаем детали…', 'pure.model': 'Модель',
       'action.save': 'Сохранить',
       'action.saved': 'Сохранено — применяется сразу, без перезапуска',
       'action.refresh': 'Обновить',

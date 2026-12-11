@@ -761,7 +761,7 @@ export function apply(ctx, config = Config({})) {
       const evidence = adapter.accountPool?.readSpeedEvidence?.() ?? {}
       const ttftFor = hop => evidence[implicitAccountId(hop.provider, hop.model)]?.ttftMs
       const rawStrategy = unwrap(config.ranking)?.strategy
-      const strategy = RANKING_STRATEGIES.some(s => s.id === rawStrategy) ? rawStrategy : 'balanced'
+      const strategy = RANKING_STRATEGIES.some(s => s.id === rawStrategy) ? rawStrategy : DEFAULT_RANKING_CONFIG.strategy
       const ordered = buildAutoChain(routes, {
         outcomeEvidence: adapter.ranking?.outcomeEvidence,
         strategy,

@@ -267,6 +267,11 @@ test('normalizeRankingConfig keeps an explicit 0 auto-chain limit and clamps eve
   assert.equal(normalizeRankingConfig({ autoChainLimit: 9999 }).autoChainLimit, AUTO_CHAIN_LIMIT_CEILING)
 })
 
+test('default posture is cost-saving', () => {
+  assert.equal(DEFAULT_RANKING_CONFIG.strategy, 'cost-first')
+  assert.equal(DEFAULT_RANKING_CONFIG.routing.strategy, 'cost-first')
+})
+
 test('normalizeRankingConfig clamps negative weights and bogus enums', () => {
   const n = normalizeRankingConfig({
     enabled: 1, strategy: 'bogus', tierDirection: 'sideways', respectHopRoute: 0,
@@ -274,7 +279,7 @@ test('normalizeRankingConfig clamps negative weights and bogus enums', () => {
     tokenMix: { input: -1 }, historical: { window: -5, mixWeight: 9 },
   })
   assert.equal(n.enabled, false)
-  assert.equal(n.strategy, 'balanced')
+  assert.equal(n.strategy, DEFAULT_RANKING_CONFIG.strategy)
   assert.equal(n.tierDirection, 'high')
   assert.equal(n.respectHopRoute, true)
   assert.equal(n.priorityMode, 'hard')

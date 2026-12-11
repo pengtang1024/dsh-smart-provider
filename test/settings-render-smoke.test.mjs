@@ -324,6 +324,7 @@ test('G: 默认首屏极简——只有 3 个决策项 + 1 个详细入口，没
   assert.equal(controls.length, 3, `首屏应恰好 3 个决策项（2 下拉 + 1 开关），实际 ${controls.length}`)
   const selects = controls.filter(n => n.type === 'select')
   assert.equal(selects.length, 2, '应有且仅有「智能模式」与「思考强度」两个下拉')
+  assert.equal(selects[0].props.value, 'cost-first', '默认策略必须是省钱（cost-first）')
   assert.equal(controls.filter(n => n.type === 'input').length, 1, '应有且仅有「专注推荐」一个开关')
 
   // 首屏没有 Tab 导航、没有卡片网格（data-advanced 折叠层只存在于详细视图）。
@@ -334,6 +335,19 @@ test('G: 默认首屏极简——只有 3 个决策项 + 1 个详细入口，没
   // 唯一逃生口存在。
   assert.ok(findElement(el, node => node.type === 'button' && node.props?.children === 'pure.detail'),
     '首屏应保留「详细设置」入口')
+
+  // 统计二级页：首屏的花费组只给一个入口，点进去是独立页面，返回不丢状态。
+  const statsEntry = findElement(el, node => node.type === 'button' && node.props?.children === 'pure.statsDetail')
+  assert.ok(statsEntry, '首屏应有「统计详情」入口')
+  statsEntry.props.onClick()
+  stub.nextRender()
+  const statsEl = component(props)
+  assert.equal(statsEl.props['data-view'], 'stats', '统计入口应打开二级页面')
+  const back = findElement(statsEl, node => node.type === 'button' && node.props?.children === 'pure.back')
+  assert.ok(back, '统计二级页应有返回入口')
+  back.props.onClick()
+  stub.nextRender()
+  assert.equal(component(props).props['data-view'], 'pure', '返回后应回到极简首屏')
 })
 
 test('A: SmartSettingsSection 渲染不抛 TDZ（overviewPillOpen 声明顺序）', () => {
