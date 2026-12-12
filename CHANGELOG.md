@@ -4,7 +4,7 @@
 
 ## 3.5.0
 
-功能版本（3.4.1 → 3.5.0，2026-12-12）：「详细设置」重构为**纯配置清单**。用户的口径是「详细设置顾名思义就是详细设置，不是详细描述」——它现在按配置域组织，每一项都是可改动的配置控件，不再是老版本的三 Tab 描述页。
+功能版本（3.4.1 → 3.5.0，2026-12-12）：「详细设置」重构为**纯配置清单**。用户的口径是「详细设置顾名思义就是详细设置，不是详细描述」——它现在按配置域组织，每一项都是可改动的配置控件，不再是老版本的三 Tab 描述页。另含三项稳定性与判据修复：发现刷新、thinking 回传、免费判据收紧。
 
 ### 重构
 
@@ -14,10 +14,19 @@
 - **SectionBoundary 保留并改标 `where='detail'`**：去掉随 Tab 重建的 key，任一组出错仍在本页边界内消化，不会让宿主一次性摘除整个设置条目。
 - **七语新增 5 个配置域标题键**：`detail.group.ranking/routing/chains/accounts/advanced`，zh/en/de/es/fr/pt/ru 一致；既有词条复用，不使用硬编码中文。
 
+### 修复
+
+- **provider 自更新不再陈旧到重启**：宿主 `commit()` 在 `sameRoutes` 时不发任何 `llm/*` 事件，`dsh-opencode-go` 等 provider 自行 `registration.replace()` 刷新模型目录后，smart 的路由表长期不更新。新增 60s 低频轮询（`unref` + effect disposer 清理）重扫 LIVE 注册表；`refreshDiscoveredChains()` 幂等覆盖，重复 tick 无害。
+- **跨适配器 thinking 回传不再导致 INVALID_REQUEST**：smart 转发历史到 deepseek hop 时，宿主 `forAdapter()` 剥掉 `source.replayState`（签名在其中），序列化器仍发无签名 thinking 块，上游以「thinking must be passed back」拒绝。转发前按目标 hop 投影历史、剥离该 hop 无法 replay 的 reasoning 块（同 provider 历史原样保留）；同时把此契约错误从误判 `SERVER` 改为 `INVALID_REQUEST`，不再错误冷却账号。
+- **免费判据收紧为只认模型名 + 倍率 + 价格**：provider / group 名信任度最低，不再授予免费；`hasFreeName` 与 `tierGuess` 只看模型 id / 显示名，client.js 镜像与向量表同步。模型名含 free、倍率或真实价格为 0、探测判 free 仍是三类有效证据，硬付费证据继续一票否决。
+
 ### 验证
 
 - `test/settings-render-smoke.test.mjs`：C/D/E/F/H 从「三 Tab 切换」改为「一次完整配置组渲染」的断言，继续覆盖 TDZ / 边界 / style 工厂 / 子组件真执行与链路保存行为。
 - `test/free-ui-chain.test.mjs`：结构与 i18n 门禁同步到新布局。
+- `test/discovery-refresh.test.mjs`：无事件下仍应用新 provider 列表的回归测试，并锁定定时周期与导出常量一致。
+- `test/history-projection.test.mjs` / `test/failure-matrix.test.mjs`：跨 provider reasoning 剥离、同 provider 历史字节不变与 `INVALID_REQUEST` 分类断言。
+- `test/free-policy.test.mjs` / `test/free-signal-tuple.test.mjs`：provider / group 名判 none、模型名判 weak 以及 Host / 浏览器镜像一致。
 - `npm test` 全量门禁：本次改动涉及的 settings-render-smoke / free-ui-chain / chain-editor / model-picker-visibility 断言全部通过。
 
 ## 3.4.1
