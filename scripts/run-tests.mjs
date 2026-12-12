@@ -117,6 +117,9 @@ const UNIT_TESTS = [
   // are sliced out of client.js and executed in a vm; schema and locale counts
   // are source-level. No DSH imports, runs under any Node.
   'test/model-picker-visibility.test.mjs',
+  // Discovery fallback timer: imports index.js (DSH app.asar), self-skips under
+  // plain Node and runs under Electron in the full gate.
+  'test/discovery-refresh.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

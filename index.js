@@ -62,6 +62,14 @@ import {
  */
 export const inject = ['llm']
 
+/**
+ * Fallback cadence for re-reading the LIVE provider registry. Event-driven
+ * refresh (llm/adapters-updated, llm/models-updated) is primary; this timer only
+ * covers providers that refresh their own catalog without emitting either event
+ * (e.g. dsh-opencode-go's registration.replace()). Idempotent overwrite, unref'd.
+ */
+export const DISCOVERY_REFRESH_MS = 60_000
+
 /** Accept either a provider object ({id,...}) or a bare id string. */
 function strId(entry) {
   if (typeof entry === 'string') return entry
@@ -810,7 +818,19 @@ export function apply(ctx, config = Config({})) {
       adapter.probe?.invalidate()
       void refreshDiscoveredChains()
     }) : undefined
+    // FALLBACK POLL: a provider can refresh its OWN model catalog without
+    // emitting either llm/* event. Real case: dsh-opencode-go's GoCatalogManager
+    // onRefresh -> refreshPickers() only calls registration.replace(), whose
+    // host commit() sees sameRoutes and returns without notifying anyone. With
+    // events alone this.routes stayed stale until a restart, so new/removed
+    // models were never applied. A low-frequency rescan of the LIVE registry
+    // closes that gap; refreshDiscoveredChains() is idempotent (setRoutes is a
+    // full overwrite) so a redundant tick is harmless. unref keeps the timer
+    // from holding the process open; the effect disposer clears it.
+    const discoveryTimer = setInterval(() => { void refreshDiscoveredChains() }, DISCOVERY_REFRESH_MS)
+    discoveryTimer.unref?.()
     return () => {
+      clearInterval(discoveryTimer)
       for (const fn of [off, offModels]) { try { fn?.() } catch { /* disposed */ } }
     }
   }, 'dsh-smart-provider.discovery')
