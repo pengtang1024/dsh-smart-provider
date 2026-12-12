@@ -107,6 +107,8 @@ const UNIT_TESTS = [
   // Shadow decision log: pure JSONL writer/parser, panel join and decision
   // metrics (temp dirs only, no DSH imports) - runs under any Node.
   'test/decision-log.test.mjs',
+  // Cross-adapter thinking replay guard: pure history projection, no DSH imports.
+  'test/history-projection.test.mjs',
   // Cache affinity, task-kind weights, quota pacing degradation (pure).
   'test/affinity.test.mjs',
   // Ledger task_kind: optional metadata, sanitization, old-row tolerance.

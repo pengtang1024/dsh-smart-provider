@@ -242,6 +242,13 @@ test('real ledger bodies route to the extended categories', () => {
   assert.equal(inferCodeFromMessage('this model does not support tools'), 'CAPABILITY_UNSUPPORTED')
   assert.equal(inferCodeFromMessage('400: invalid parameter max_completion_tokens'), 'PARAM_COMPAT')
   assert.equal(inferCodeFromMessage('MissingSessionID: x-opencode-session required'), 'SESSION_HEADER')
+  // Anthropic thinking replay contract: a request-shape/history mismatch, not
+  // server jitter. Must NOT be cooled as a broken account.
+  assert.equal(
+    inferCodeFromMessage('The `content[].thinking` in the thinking mode must be passed back to the API. (request_id: 81c1b67e)'),
+    'INVALID_REQUEST',
+  )
+  assert.equal(inferCodeFromMessage('messages.2.content.0.thinking.signature: invalid signature'), 'INVALID_REQUEST')
 })
 
 test('classifyFailure: extended families keep health or attribute jitter correctly', () => {
