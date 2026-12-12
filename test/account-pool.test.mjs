@@ -262,8 +262,17 @@ test('no pool config: single-account chain behaves exactly as before', async () 
 })
 
 test('hop-selected session record includes accountId', async () => {
-  const { Session, pluginRecordOf } = dshRequire('@deepseek-ai/dsh-session')
-  const session = new Session('test-session')
+  // Newer hosts split session storage into @deepseek-ai/dsh-session-store;
+  // the old @deepseek-ai/dsh-session no longer exports Session / pluginRecordOf.
+  const { Session, pluginRecordOf } = dshRequire('@deepseek-ai/dsh-session-store')
+  const events = []
+  const data = {
+    header: { id: 'test-session', version: 4, createdAt: Date.now(), isSeeded: false },
+    inheritedEventCount: 0,
+    snapshotEvents: () => [],
+    append: event => { events.push(event); return event },
+  }
+  const session = new Session(data, 'create')
   const sessions = { get: id => (id === 'test-session' ? session : undefined) }
   const runtime = fakeRuntime({})
   const adapter = new SmartAdapter({

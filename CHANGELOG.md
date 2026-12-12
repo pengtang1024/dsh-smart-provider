@@ -19,6 +19,9 @@
 - **provider 自更新不再陈旧到重启**：宿主 `commit()` 在 `sameRoutes` 时不发任何 `llm/*` 事件，`dsh-opencode-go` 等 provider 自行 `registration.replace()` 刷新模型目录后，smart 的路由表长期不更新。新增 60s 低频轮询（`unref` + effect disposer 清理）重扫 LIVE 注册表；`refreshDiscoveredChains()` 幂等覆盖，重复 tick 无害。
 - **跨适配器 thinking 回传不再导致 INVALID_REQUEST**：smart 转发历史到 deepseek hop 时，宿主 `forAdapter()` 剥掉 `source.replayState`（签名在其中），序列化器仍发无签名 thinking 块，上游以「thinking must be passed back」拒绝。转发前按目标 hop 投影历史、剥离该 hop 无法 replay 的 reasoning 块（同 provider 历史原样保留）；同时把此契约错误从误判 `SERVER` 改为 `INVALID_REQUEST`，不再错误冷却账号。
 - **免费判据收紧为只认模型名 + 倍率 + 价格**：provider / group 名信任度最低，不再授予免费；`hasFreeName` 与 `tierGuess` 只看模型 id / 显示名，client.js 镜像与向量表同步。模型名含 free、倍率或真实价格为 0、探测判 free 仍是三类有效证据，硬付费证据继续一票否决。
+- **会话记录适配新宿主包**：宿主把 `Session` / `appendPluginRecord` / `pluginRecordOf` 从 `@deepseek-ai/dsh-session` 迁到 `@deepseek-ai/dsh-session-store`，导致 `hop-selected` 记录在新宿主上静默失效；写入侧优先取 store 包并在老宿主回退到旧包，相关测试同步改用新 API。
+- **恢复两处被详细设置重构误删的入口**：自动刷新间隔控件回到详细设置的「高级参数」组（首屏仍只保留开关与位置）；逐笔调用明细与节省账本回到「统计」二级页，不再是不可达的死代码。
+- **thinking 契约错误分类下移**：`thinking ... invalid/passed back` 的 `INVALID_REQUEST` 判据移到 AUTH / QUOTA / 余额等具体规则之后，避免「thinking mode: invalid api key」被误判为请求形状错误而跳过账号冷却。
 
 ### 验证
 
@@ -27,6 +30,7 @@
 - `test/discovery-refresh.test.mjs`：无事件下仍应用新 provider 列表的回归测试，并锁定定时周期与导出常量一致。
 - `test/history-projection.test.mjs` / `test/failure-matrix.test.mjs`：跨 provider reasoning 剥离、同 provider 历史字节不变与 `INVALID_REQUEST` 分类断言。
 - `test/free-policy.test.mjs` / `test/free-signal-tuple.test.mjs`：provider / group 名判 none、模型名判 weak 以及 Host / 浏览器镜像一致。
+- `test/account-pool.test.mjs`：会话记录用例改用 `@deepseek-ai/dsh-session-store` 的最小 data 构造，不再依赖宿主已删除的旧导出。
 - `npm test` 全量门禁：本次改动涉及的 settings-render-smoke / free-ui-chain / chain-editor / model-picker-visibility 断言全部通过。
 
 ## 3.4.1

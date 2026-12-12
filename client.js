@@ -1433,9 +1433,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
     // ---- cost-pill settings card (BX2) ------------------------------------
     // The pill config existed in schema.js but no control ever wrote it, so a
-    // beginner could not turn it on. This card lives on the FIRST overview
-    // screen (never inside Advanced) and writes each field through form.mutate
-    // immediately. Internal values are the Host's real conversation slot names.
+    // beginner could not turn it on. This card owns all three writes and is
+    // the regression gate for the pill contract; the first screen carries the
+    // two everyday controls, and the refresh interval has its own plain field
+    // in detail settings (see CostPillRefreshField). Internal values are the
+    // Host's real conversation slot names.
     function CostPillSettingsCard({ t, config, revision, mutate, bare = false, active = true }) {
       const enabled = config?.[COST_PILL_ENABLED_KEY] === true
       const position = costPillPositionOf(config?.[COST_PILL_POSITION_KEY])
@@ -1492,6 +1494,38 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           `${t('costPill.cardTitle')} · ${enabled ? t('status.yes') : t('status.no')} · ${t('costPill.position')}: ${t('costPill.pos.' + position)} · ${refreshLabel}`,
         ),
         body,
+      )
+    }
+
+    // The advanced settings group must stay a config list, not a copy of the
+    // first-screen card. This field exposes the one remaining tuning knob —
+    // the automatic refresh interval — through the same mutate path.
+    function CostPillRefreshField({ t, config, revision, mutate }) {
+      const key = config?.[COST_PILL_REFRESH_KEY]
+      const [draftMs, setDraftMs] = useState(String(costPillRefreshMsOf(key)))
+      const [notice, setNotice] = useState(null)
+      useEffect(() => { setDraftMs(String(costPillRefreshMsOf(key))) }, [key])
+      const parsedMs = Number(draftMs)
+      const validMs = parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000)
+      const save = useCallback(async value => {
+        setNotice(null)
+        const res = await mutate([{ op: 'set', path: COST_PILL_REFRESH_KEY, value }], revision)
+        setNotice(res?.ok === true
+          ? t('action.saved')
+          : `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}`)
+      }, [mutate, revision, t])
+      return h('div', { style: { marginTop: 10 } },
+        h(Field, { label: t('costPill.refreshMs'), help: t('costPill.refreshMsHelp') },
+          h('input', {
+            type: 'number', min: 1000, step: 1000, value: draftMs,
+            'aria-label': t('costPill.refreshMs'), style: S.input,
+            onChange: e => setDraftMs(e.target.value),
+            onBlur: () => { if (validMs) void save(parsedMs) },
+            onKeyDown: e => { if (e.key === 'Enter' && validMs) void save(parsedMs) },
+          }),
+        ),
+        !validMs ? h('div', { style: { ...S.err, marginLeft: 96 } }, t('costPill.refreshInvalid')) : null,
+        notice ? h('div', { style: { ...S.muted, marginTop: 6 } }, notice) : null,
       )
     }
 
@@ -4248,6 +4282,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               ),
               h('div', { style: S.layerBody },
                 h(AdvancedSettingsCard, { t, config, revision, mutate }),
+                h(CostPillRefreshField, { t, config, revision, mutate }),
               ),
             ),
           ),
@@ -4382,6 +4417,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // carries each model's measured health.
       const [detail, setDetail] = useState(null)
       const [avail, setAvail] = useState(null)
+      // Paginated per-call ledger: the summary above uses limit:1 for byModel
+      // and timeline, so the actual rows and the savings ledger need their own
+      // fetch. Kept in the stats page so the first screen stays unchanged.
+      const [detailRows, setDetailRows] = useState({ status: 'loading' })
+      const [detailPage, setDetailPage] = useState(0)
+      const [detailReload, setDetailReload] = useState(0)
       useEffect(() => {
         if (view !== 'stats') return
         let alive = true
@@ -4400,6 +4441,23 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         void load()
         return () => { alive = false }
       }, [view, liveCost, stats?.since])
+      useEffect(() => {
+        if (view !== 'stats') return
+        let alive = true
+        const load = async () => {
+          setDetailRows({ status: 'loading' })
+          try {
+            const res = await liveCost?.costDetail?.({ offset: detailPage * 50, limit: 50, since: stats?.since })
+            if (!alive) return
+            if (res?.ok === true && res.value) setDetailRows({ status: 'ok', detail: obj(res.value) })
+            else setDetailRows({ status: 'error', reason: String(res?.error?.code ?? res?.error?.message ?? 'no-channel') })
+          } catch (error) {
+            if (alive) setDetailRows({ status: 'error', reason: String(error?.message ?? error) })
+          }
+        }
+        void load()
+        return () => { alive = false }
+      }, [view, liveCost, detailPage, detailReload, stats?.since])
 
       const usd = v => '$' + (Number(v) || 0).toFixed(2)
       const usd4 = v => '$' + (Number(v) || 0).toFixed(4)
@@ -4566,6 +4624,17 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
               }),
             )
             : null,
+          h('details', { style: P.group, 'data-stats-detail': 'true' },
+            h('summary', { style: { ...P.groupHead, cursor: 'pointer' } },
+              h('div', { style: P.groupTitle }, fmt(t, 'cost.detailBlock', { n: calls })),
+            ),
+            h('div', { style: { paddingBottom: 10 } },
+              h(CostDetailBlocks, {
+                t, state: detailRows, page: detailPage, setPage: setDetailPage,
+                onRetry: () => setDetailReload(k => k + 1),
+              }),
+            ),
+          ),
           h('div', { style: P.group },
             h('div', { style: P.groupHead }, h('div', { style: P.groupTitle }, t('health.title'))),
             accounts.length
@@ -7214,4 +7283,3 @@ const ru = {
     }
   },
 })
-
