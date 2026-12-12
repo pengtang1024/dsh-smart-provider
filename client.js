@@ -60,6 +60,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     // compares FREE_POLICY_VECTORS + this function against the Host copy.
     const FREE_SIGNAL_RULE_VERSION = 'free-signal-v2'
     // v2.28.2: 20+ 零成本样本（confirmedFree）不再判免费，浏览器镜像同步删除该分支。
+    // 2026-12-12: 名称弱信号只认模型名/显示名；provider/group 名信任度最低，剔除。
     // Vectors mirror lib/free-policy.js FREE_POLICY_VECTORS verbatim; free-verify
     // (task-26) compares the two exports. Only {name,input,expected:{free,level}}
     // is checked — evidence/source wording may differ between Host and client.
@@ -89,7 +90,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       { name: 'flash-not-free', input: { model: 'deepseek-v4-flash', provider: 'opencode-go' }, expected: { free: false, level: 'none' } },
       { name: 'price-tier-free-not-free', input: { model: 'm', priceTier: 'free' }, expected: { free: false, level: 'none' } },
       { name: 'uppercase-free', input: { provider: 'OPENCODE-GO', model: 'Beam-FREE' }, expected: { free: true, level: 'weak' } },
-      { name: 'group-free', input: { model: 'm', group: 'Free-Tier' }, expected: { free: true, level: 'weak' } },
+      // 2026-12-12: provider / group 名是信任度最低的证据，不再授予免费。
+      { name: 'provider-name-free-not-signal', input: { provider: 'dsh-opencode-free', model: 'm' }, expected: { free: false, level: 'none' } },
       { name: 'empty-input', input: {}, expected: { free: false, level: 'none' } },
     ])
     // Pure classifier — identical decision tree to lib/free-policy.js.
@@ -131,8 +133,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // 都不再判免费；账本只能否决，不能授予 free。
       // 3. User-declared defaults (NOT measured): multiplier=0 / costModel=free.
       if (multiplierZero || costModelFree) return { free: true, level: 'declared', source: 'declared' }
-      // 4. Weak name signal. 'unknown' probe never blocks it.
-      if ([i.provider, i.model, i.name, i.group]
+      // 4. Weak MODEL-name signal only. Provider / group names are the least
+      // trusted evidence (2026-12-12): 'dsh-opencode-free/<plain-model>' is NOT
+      // free on the name alone. 'unknown' probe never blocks a model-name hit.
+      if ([i.model, i.name]
         .some(v => typeof v === 'string' && v.toLowerCase().includes('free'))) {
         return { free: true, level: 'weak', source: 'name' }
       }

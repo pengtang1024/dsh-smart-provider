@@ -66,7 +66,8 @@ function classifier(input) {
   const zero = real && Number(price.input) === 0 && Number(price.output) === 0
   if (input.probeVerdict === 'metered' || positive) return { free: false, level: 'none', source: 'paid' }
   if (input.probeVerdict === 'free' || zero) return { free: true, level: 'measured', source: 'probe-or-price' }
-  if (/free/i.test(input.provider + '/' + input.model)) return { free: true, level: 'weak', source: 'name' }
+  // 2026-12-12 口径: model-name weak signal only; provider name never grants free.
+  if (/free/i.test(input.model)) return { free: true, level: 'weak', source: 'name' }
   return { free: false, level: 'none', source: 'none' }
 }
 

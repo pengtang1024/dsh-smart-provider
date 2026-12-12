@@ -102,9 +102,25 @@ return () => { clearInterval(discoveryTimer); /* 原事件退订 */ }
 ## 未修（需用户决策，避免擅自改产品数据）
 
 1. **P0-a 价格证据**：`pricing.json` 的零价行由 `scripts/gen-custom-routes.mjs` 从
-   `registry/custom-routes.user.yaml` 生成，而后者声明的仍是死的 `x-opencode-free`。要让免费信号
-   真正回来，需用户确认当前哪个 provider/model 是真免费并在自建路由里重新声明（不要手工改生成物，
-   会被下次生成覆盖）。插件按 SPEC C4 坚持「名字含 free 不算免费」，不会仅凭模型名放宽。
+   `registry/custom-routes.user.yaml` 生成，而后者声明的仍是死的 `x-opencode-free`。要让实测级
+   （measured）免费信号真正回来，需用户确认当前哪个 **model** 是真免费并在自建路由里重新声明
+   （不要手工改生成物，会被下次生成覆盖）。
+
+### 2026-12-12 追加：免费判据口径收紧（provider 名称剔除）
+
+用户明确口径：**「dsh-opencode-free 并不是（免费依据）；要以模型名称和倍率还有返回价格多方为准，
+提供商名称是信任度最低的一种。」** 此前 `hasFreeName`（Host + client 镜像）把
+`provider / model / name / group` 四个字段一视同仁做 `free` 子串匹配，provider 名带 `free`
+即可单独判「可能免费」——与口径冲突（且 client 调用点 `group === provider`，group 一并剔除）。
+
+改动（判据版本按先例保持 `free-signal-v2`，v2.28.2 收紧 wording 也未换号）：
+- `lib/free-policy.js` `hasFreeName`：名称弱信号只认 `model` / `name`；provider / group 剔除。
+  `FREE_POLICY_VECTORS` 的 `group-free` 正向向量改为 `provider-name-free-not-signal` 负向量。
+- `client.js` 镜像 `freeSignal` 同步（含向量表与注释）。
+- `lib/pricing.js` `tierGuess`：档位提示只看 model 名（provider 名不再命中 `free` 档）。
+- `test/free-signal-tuple.test.mjs` mock classifier 同步只看 model。
+- 结论：免费判据现在只认三方证据——**模型名称**（weak 未实测）、**倍率** `multiplier/priceMultiplier`
+  （declared）、**返回价格/探测** `price/probeVerdict`（measured）；provider 名称不再授予免费。
 2. **P0-b hydration 交叉过滤**：需给 `hydrateHealthEvidence`/`hydrateProbeEvidence` 传入当前 routes
    白名单并按 key 过滤，改面涉及 `health-persistence.js`/`health-setup.js`/`index.js`/`probe.js`，
    风险较高，单独排期。

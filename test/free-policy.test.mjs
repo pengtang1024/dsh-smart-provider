@@ -91,10 +91,12 @@ test('multiplier accepts only a finite zero number, never string/null/negative/N
   assert.equal(freeSignal({ model: 'm', multiplier: 0 }).level, 'declared')
 })
 
-test('case-insensitive name match only on provider/model/name/group, not flash or trial', () => {
-  assert.equal(freeSignal({ provider: 'FREE-GW', model: 'm' }).level, 'weak')
+test('case-insensitive MODEL-name match only; provider/group names are not free signals', () => {
+  // 2026-12-12 口径: provider / group names are the least-trusted evidence —
+  // they never grant free. Only the model id / display name count as a weak signal.
+  assert.equal(freeSignal({ provider: 'FREE-GW', model: 'm' }).level, 'none')
+  assert.equal(freeSignal({ group: 'free-tier', model: 'm' }).level, 'none')
   assert.equal(freeSignal({ name: 'A Free Tier' }).level, 'weak')
-  assert.equal(freeSignal({ group: 'free-tier' }).level, 'weak')
   assert.equal(freeSignal({ model: 'claude-flash-trial' }).free, false)
   assert.equal(freeSignal({ model: 'hy4-flash-free' }).level, 'weak')
 })
