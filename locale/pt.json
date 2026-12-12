@@ -55,5 +55,14 @@
   },
   "chains": {
     "biasHint": "A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância."
+  },
+  "detail": {
+    "group": {
+      "ranking": "Estratégia de classificação",
+      "routing": "Roteamento em duas camadas",
+      "chains": "Cadeias de fallback",
+      "accounts": "Contas e classificação",
+      "advanced": "Parâmetros avançados"
+    }
   }
 }

@@ -55,5 +55,14 @@
   },
   "chains": {
     "biasHint": "El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo."
+  },
+  "detail": {
+    "group": {
+      "ranking": "Estrategia de clasificación",
+      "routing": "Enrutamiento de dos capas",
+      "chains": "Cadenas de respaldo",
+      "accounts": "Grupo de cuentas + orden",
+      "advanced": "Parámetros avanzados"
+    }
   }
 }

@@ -55,5 +55,14 @@
   },
   "chains": {
     "biasHint": "省钱/速度等偏置由上方「账号池 + 择优」里的排名策略控制，这里只排备用顺序。"
+  },
+  "detail": {
+    "group": {
+      "ranking": "排序策略",
+      "routing": "两层路由",
+      "chains": "链路",
+      "accounts": "账号池",
+      "advanced": "高级参数"
+    }
   }
 }

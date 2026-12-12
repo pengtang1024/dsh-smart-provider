@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.5.0
+
+功能版本（3.4.1 → 3.5.0，2026-12-12）：「详细设置」重构为**纯配置清单**。用户的口径是「详细设置顾名思义就是详细设置，不是详细描述」——它现在按配置域组织，每一项都是可改动的配置控件，不再是老版本的三 Tab 描述页。
+
+### 重构
+
+- **去掉三个 Tab（总览 / 路由设置 / 花费与健康）与跨面板草稿守卫**：详细设置改为一列纵向设置组——排序策略、两层路由、链路、账号池、高级参数；组标题即配置域契约，组内只放能改的设置。
+- **只读描述全部移出详细设置**：状态/健康、探测说明与结论、模型定位只读表、花费明细与统计从本页移除；这些能力在首屏「统计」页与首屏状态区已有等价呈现，配置能力一项不减。
+- **去重与合并**：预设按钮（含兼容旧行为）统一放进「排序策略」组；`RankingForm` / `RoutingForm` 分别归属「排序策略」/「两层路由」组；模型定位的只读表格删掉，其说明文字内联为路由表单上方的帮助文字；`account.generateAll` 空按钮移除。
+- **SectionBoundary 保留并改标 `where='detail'`**：去掉随 Tab 重建的 key，任一组出错仍在本页边界内消化，不会让宿主一次性摘除整个设置条目。
+- **七语新增 5 个配置域标题键**：`detail.group.ranking/routing/chains/accounts/advanced`，zh/en/de/es/fr/pt/ru 一致；既有词条复用，不使用硬编码中文。
+
+### 验证
+
+- `test/settings-render-smoke.test.mjs`：C/D/E/F/H 从「三 Tab 切换」改为「一次完整配置组渲染」的断言，继续覆盖 TDZ / 边界 / style 工厂 / 子组件真执行与链路保存行为。
+- `test/free-ui-chain.test.mjs`：结构与 i18n 门禁同步到新布局。
+- `npm test` 全量门禁：本次改动涉及的 settings-render-smoke / free-ui-chain / chain-editor / model-picker-visibility 断言全部通过。
+
 ## 3.4.1
 
 补丁版本（3.4.0 → 3.4.1，2026-12-11）：修正 3.4.0 默认省钱策略引入的一致性缺口、统计页口径与极简首屏的保存问题。

@@ -530,50 +530,62 @@ test('B: injected() 在 Cordis inject 门禁下不越权访问 ctx.uiState / ctx
 })
 
 /**
- * C: 逐个 Tab 真实切换，覆盖「只有切到某页才渲染」的分支。
+ * C: 详细设置为一列配置组，整棵 full 树一次渲染不抛。
  *
- * 这是 A/B 漏掉的最关键一条：`overviewPillOpen` 与 `uiState` 都在总览页的
- * 必经路径上，所以 A/B 全绿；但 `ReferenceError: openExternal is not defined`
- * （client.js:4186，路由页 PositionCard 的 props）只在该页渲染时才求值，
- * 于是测试全绿、真机照崩。本用例点真实的 Tab 按钮把三个页面都渲染一遍。
+ * 历史崩溃点（openExternal 裸标识符、style: S.badge 未调用）都藏在「只有切到
+ * 某页才构造」的实参列表里；现在五组在同一次渲染里全部构造，任何一组的 props
+ * 求值抛错都会在这里被抓到。stub 不执行子组件函数，组件本体由 F 递归执行。
  */
-test('C: 三个 Tab 依次切换渲染均不抛（覆盖 routing 页 PositionCard 等子组件）', () => {
+test('C: 详细设置是一列配置组，渲染不抛且无 Tab 导航', () => {
   const { mod, stub } = loadClientModule()
   const { ctx, store } = makePermissiveCtx()
   const { spec, component } = bootWith(ctx, store, mod)
   const props = spec.inject()
 
-  // 先渲染极简首屏，再进入「详细设置」拿到 Tab 导航按钮。
-  // 同一挂载的后续渲染只复位游标，保留 state（否则 Tab 永远停在 overview）。
   const full = enterFullView(component, props, stub)
-  const render = () => { stub.nextRender(); return full.renderFull() }
-  let el = full.el
-  assert.equal(el.type, 'div', '完整视图渲染失败')
+  stub.nextRender()
+  let el = null
+  assert.doesNotThrow(() => { el = full.renderFull() }, '详细设置渲染抛错')
+  assert.equal(el.type, 'div', '详细视图渲染后顶层不是 div')
 
-  for (const id of ['routing', 'cost', 'overview']) {
-    const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${id}`)
-    assert.ok(button, `未找到 ${id} 的 Tab 按钮`)
-    assert.equal(typeof button.props.onClick, 'function', `${id} 的 Tab 按钮缺少 onClick`)
+  // 没有 Tab 按钮栏，也没有「未保存守卫」文案。
+  const tabButtons = []
+  walkTree(el, node => {
+    if (node?.type === 'button' && typeof node.props?.children === 'string' && node.props.children.startsWith('tab.')) {
+      tabButtons.push(node.props.children)
+    }
+  })
+  assert.deepEqual(tabButtons, [], `详细设置不应残留 Tab 按钮: ${tabButtons.join(',')}`)
+  assert.equal(findElement(el, node => typeof node.props?.children === 'string' && node.props.children === 'tab.unsavedGuard'), null,
+    '详细设置不应残留跨面板草稿守卫')
 
-    button.props.onClick()
-    assert.doesNotThrow(() => { el = render() }, `切到 ${id} 页后渲染抛错`)
-    assert.equal(el.type, 'div', `${id} 页渲染后顶层不是 div`)
+  // 五个配置组齐全，顺序与标题键固定；标题一律走七语键，不硬编码中文。
+  const groups = []
+  walkTree(el, node => {
+    if (node?.type === 'details' && node.props?.['data-detail-group']) groups.push(node.props['data-detail-group'])
+  })
+  const expected = ['ranking', 'routing', 'chains', 'accounts', 'advanced']
+  assert.deepEqual(groups, expected, `配置组顺序/数量不对: ${groups.join(',')}`)
+  for (const id of expected) {
+    assert.ok(findElement(el, node => node.type === 'span' && node.props?.children === `detail.group.${id}`),
+      `配置组 ${id} 缺少标题 ${'detail.group.' + id}`)
   }
 
-  // 反向证明用例不空转：必须真的渲染到 routing 页的高级层。
-  // 注意 stub 的 createElement 不调用子组件函数，所以 PositionCard 函数体不会执行；
-  // 真正的崩溃点（client.js:4186）是 SmartSettingsSection 自己求值的那个 props 对象。
-  // 因此这里断言「与它同一个 children 列表里的兄弟按钮 preset.balanced 存在」——
-  // 兄弟被构造出来，就说明整条实参列表（含 PositionCard 的 props）都已求值。
-  const routingButton = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'tab.routing')
-  assert.ok(routingButton, '未找到 routing 的 Tab 按钮')
-  routingButton.props.onClick()
-  el = render()
+  // 反空转：预设、高级层与五个配置组件都在同一棵树里构造出来。
+  assert.ok(findElement(el, node => node.type === 'button' && node.props?.children === 'preset.balanced'), '缺少排序预设按钮')
+  assert.ok(findElement(el, node => node.type === 'button' && node.props?.children === 'preset.legacy'), '缺少兼容旧行为预设按钮')
+  const advancedLayer = findElement(el, node => node.type === 'details' && node.props?.['data-advanced'] === 'true')
+  assert.ok(advancedLayer, '高级参数组缺少 data-advanced 标记')
+  for (const name of ['RankingForm', 'RoutingForm', 'ChainsTab', 'AccountsTab', 'AdvancedSettingsCard']) {
+    assert.ok(findElement(el, node => typeof node.type === 'function' && node.type.name === name), `详细设置未挂载 ${name}`)
+  }
 
-  const advancedLayer = findElement(el, node => node.type === 'details' && node.props && node.props['data-advanced'] === 'true')
-  assert.ok(advancedLayer, 'routing 页未渲染出高级层（用例未覆盖到崩溃点所在的层）')
-  const balancedPreset = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'preset.balanced')
-  assert.ok(balancedPreset, '高级层未渲染出预设按钮（PositionCard 所在实参列表未被求值，用例覆盖不到崩溃点）')
+  // 只读描述已请出本页：没有统计/定位表格，也没有旧三 Tab 的组件节点。
+  assert.equal(findElement(el, node => node.type === 'table'), null, '详细设置不应残留只读统计表')
+  for (const name of ['Overview', 'CostHealthTab', 'PositionCard']) {
+    assert.equal(findElement(el, node => typeof node.type === 'function' && node.type.name === name), null,
+      `只读组件 ${name} 不应出现在详细设置`)
+  }
 })
 
 /**
@@ -593,7 +605,7 @@ function findBoundary(root) {
   return findElement(root, node => typeof node.type === 'function' && typeof node.type.getDerivedStateFromError === 'function')
 }
 
-test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下诊断', () => {
+test('D: 详细设置内容被 SectionBoundary 包住，渲染错误不越界并留下诊断', () => {
   const { mod, stub } = loadClientModule()
   const { ctx, store } = makePermissiveCtx()
   const warned = []
@@ -609,10 +621,9 @@ test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下�
   let el = full.el
 
   const boundary = findBoundary(el)
-  assert.ok(boundary, 'Tab 内容区没有被 SectionBoundary 包住（宿主仍会一次性摘除整个 section）')
-  assert.equal(boundary.props.where, 'tab:overview', `边界未标注当前 Tab: ${boundary.props.where}`)
-  // 组件重构后边界只接一个「当前面板」子元素；旧实现是三选一的三元链
-  // （两个 null + 一个面板）。两者都合法：这里只要求确实包住了内容。
+  assert.ok(boundary, '详细设置内容没有被 SectionBoundary 包住（宿主仍会一次性摘除整个 section）')
+  assert.equal(boundary.props.where, 'detail', `边界未标注详细设置: ${boundary.props.where}`)
+  // 边界只接一列配置组，这里只要求确实包住了内容。
   const kids = boundary.props.children
   assert.ok(kids !== null && kids !== undefined && typeof kids === 'object', '边界没有包住 Tab 内容')
 
@@ -634,21 +645,11 @@ test('D: Tab 内容被 SectionBoundary 包住，渲染错误不越界并留下�
   // 「at ...」帧标记断言，避免把用例绑死在本测试自身的文件路径上。
   assert.match(text, /at [^\\"]+/, '失败卡片未显示堆栈（无法定位崩溃点）')
 
-  // 3) 上报内容必须带 Tab 与组件栈——这是宿主日志里唯一能查到的线索。
-  const hit = warned.find(line => line.includes('crash where=tab:overview'))
+  // 3) 上报内容必须带位置与组件栈——这是宿主日志里唯一能查到的线索。
+  const hit = warned.find(line => line.includes('crash where=detail'))
   assert.ok(hit, `componentDidCatch 未上报诊断: ${JSON.stringify(warned)}`)
   assert.match(hit, /boom-from-tab-body/)
   assert.match(hit, /BrokenChild/)
-
-  // 4) 切 Tab 后边界跟着换（key=tab 使坏掉的一块不连累其它 Tab），并留下轨迹。
-  const routingButton = findElement(el, node => node.type === 'button' && node.props && node.props.children === 'tab.routing')
-  assert.ok(routingButton, '未找到 routing 的 Tab 按钮')
-  routingButton.props.onClick()
-  stub.nextRender()
-  el = full.renderFull()
-  const nextBoundary = findBoundary(el)
-  assert.equal(nextBoundary.props.where, 'tab:routing', `切 Tab 后边界未重建: ${nextBoundary.props.where}`)
-  assert.ok(warned.some(line => line.includes('tab=routing')), `切 Tab 未留下轨迹: ${JSON.stringify(warned)}`)
 })
 
 /**
@@ -796,37 +797,26 @@ test('E: style 里不得出现未调用的 S 工厂，渲染树里 style 也不�
   const props = spec.inject()
 
   const full = enterFullView(component, props, stub)
-  const render = () => { stub.nextRender(); return full.renderFull() }
-  let el = full.el
+  const el = full.el
 
+  // 五组已在同一棵树里，扫一次就覆盖全部配置域，不再需要切 Tab。
+  const bad = collect(el)
+  assert.deepEqual(bad, [], `详细设置出现函数 style（真机会抛 React #62）：${bad.join(' | ')}`)
   let styled = 0
-  const countStyled = root => {
-    walkTree(root, node => {
-      if (node && node.props && node.props.style && typeof node.props.style === 'object') styled += 1
-    })
-  }
-  for (const id of ['overview', 'routing', 'cost']) {
-    const bad = collect(el)
-    assert.deepEqual(bad, [], `${id} 页出现函数 style（真机会抛 React #62）：${bad.join(' | ')}`)
-    countStyled(el)
-    if (id === 'cost') break
-    const next = id === 'overview' ? 'routing' : 'cost'
-    const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${next}`)
-    assert.ok(button, `未找到切到 ${next} 的 Tab 按钮`)
-    button.props.onClick()
-    el = render()
-  }
+  walkTree(el, node => {
+    if (node && node.props && node.props.style && typeof node.props.style === 'object') styled += 1
+  })
   assert.ok(styled >= 20, `扫描面过小（仅 ${styled} 个对象 style），用例接近空转`)
 })
 
 /**
- * F: 递归执行三个 Tab 的子组件本体，而不是只构造元素树。
+ * F: 递归执行详细设置里五个配置组的子组件本体，而不是只构造元素树。
  *
  * 前面 A-E 都只让 SmartSettingsSection 自己的函数体跑一遍；桩的 createElement
- * 不会调用子组件，因此 ChainsTab / AccountsTab / CostHealthTab / Overview 的
- * 崩溃（历史：choices is not defined、S.badge 未调用、openExternal 未声明）
- * 只会在真机切到对应 Tab 时炸。本用例把真实数据喂进 form 快照，再按组件
- * 类型递归调用函数体/类组件 render，任何一页抛错都会点名 Tab 与组件。
+ * 不会调用子组件，因此 ChainsTab / AccountsTab / AdvancedSettingsCard /
+ * RankingForm / RoutingForm 的崩溃（历史：choices is not defined、S.badge 未调用）
+ * 只会在真机展开对应配置组时炸。本用例把真实数据喂进 form 快照，对一次完整
+ * 渲染递归执行组件函数体/类组件 render，任何一组抛错都会点名组件。
  */
 function makeDataForm(opts = {}) {
   const value = {
@@ -892,7 +882,7 @@ function makeDataCtx(opts = {}) {
  * 深度执行：函数组件调用本体、类组件 new + render，返回执行到的 div 数。
  * 失败不抛，收集成 "tab>组件: 消息" 由用例统一断言（一次跑完所有 Tab）。
  */
-function runDeep(root, failures, tab, stub) {
+function runDeep(root, failures, tab, stub, seen = null) {
   const LIMIT = 40
   const visit = (node, depth, path) => {
     if (node === null || node === undefined) return 0
@@ -907,6 +897,7 @@ function runDeep(root, failures, tab, stub) {
       if (depth > LIMIT) return count
       const name = node.type.name || 'Anon'
       const key = `${path}>${name}`
+      seen?.add(name)
       stub.enter(key)
       try {
         const isClass = node.type.prototype && typeof node.type.prototype.render === 'function'
@@ -924,7 +915,7 @@ function runDeep(root, failures, tab, stub) {
   return visit(root, 0, 'root')
 }
 
-test('F: 三个 Tab 的子组件真实执行均不抛（递归渲染，覆盖数据分支）', () => {
+test('F: 五个配置组的子组件真实执行均不抛（递归渲染，覆盖数据分支）', () => {
   const { mod, stub } = loadClientModule()
   const { ctx, store } = makeDataCtx()
   const { spec, component } = bootWith(ctx, store, mod)
@@ -932,28 +923,16 @@ test('F: 三个 Tab 的子组件真实执行均不抛（递归渲染，覆盖数
   assert.ok(props.form, 'inject() 未透传 form，数据分支无法覆盖')
 
   const full = enterFullView(component, props, stub)
-  let el = full.el
   const failures = []
-  const counts = { overview: runDeep(el, failures, 'overview', stub) }
+  const seen = new Set()
+  const count = runDeep(full.el, failures, 'detail', stub, seen)
 
-  for (const id of ['routing', 'cost']) {
-    const button = findElement(el, node => node.type === 'button' && node.props && node.props.children === `tab.${id}`)
-    assert.ok(button, `未找到 ${id} 的 Tab 按钮`)
-    button.props.onClick()
-    // 切 Tab 会卸载旧面板：子组件的 hooks 必须随卸载丢弃，下次挂载重新初始化。
-    stub.resetChildren()
-    stub.nextRender()
-    el = full.renderFull()
-    counts[id] = runDeep(el, failures, id, stub)
+  assert.deepEqual(failures, [], `配置组子组件渲染抛错：\n${failures.join('\n')}`)
+  // 下限防止用例空转：桩不执行子组件时只有个位数 div；五组全部执行远超此值。
+  assert.ok(count >= 40, `仅执行 ${count} 个 div，疑似未进入子组件`)
+  for (const name of ['RankingForm', 'RoutingForm', 'ChainsTab', 'AccountsTab', 'AdvancedSettingsCard']) {
+    assert.ok(seen.has(name), `未递归执行 ${name}（用例未覆盖该配置组）`)
   }
-
-  assert.deepEqual(failures, [], `Tab 子组件渲染抛错：\n${failures.join('\n')}`)
-  // 下限防止用例空转：桩不执行子组件时三页都只有个位数 div。
-  // 极简默认视图把完整三-Tab 界面下沉，runDeep 从 SmartSettingsSection 内部起算，
-  // 少了一层包装 div；routing 页仍稳定执行 40+ 个 div，远大于个位数空转值。
-  assert.ok(counts.overview >= 20, `overview 仅执行 ${counts.overview} 个 div，疑似未进入子组件`)
-  assert.ok(counts.routing >= 30, `routing 仅执行 ${counts.routing} 个 div，疑似未进入子组件`)
-  assert.ok(counts.cost >= 20, `cost 仅执行 ${counts.cost} 个 div，疑似未进入子组件`)
 })
 
 /**
@@ -978,15 +957,9 @@ test('H: ChainsTab 保存行为——空链写 {}、不完整 hop 阻断、失�
     assert.ok(props.form, 'inject() 未透传 form，ChainsTab 无法覆盖数据分支')
 
     const full = enterFullView(component, props, stub)
-    // ChainsTab 挂在 routing Tab 的 details 层里；点真实 Tab 按钮切过去。
-    const tabBtn = findElement(full.el, node => node.type === 'button' && node.props && node.props.children === 'tab.routing')
-    assert.ok(tabBtn, '未找到 routing Tab 按钮')
-    assert.equal(typeof tabBtn.props.onClick, 'function', 'routing Tab 按钮缺少 onClick')
-    tabBtn.props.onClick()
-    stub.nextRender()
-    const panel = full.renderFull()
-    const chainsEl = findElement(panel, node => typeof node.type === 'function' && node.type.name === 'ChainsTab')
-    assert.ok(chainsEl, 'routing 页未挂载 ChainsTab')
+    // ChainsTab 现在直接挂在详细设置的「链路」组里，无需切 Tab。
+    const chainsEl = findElement(full.el, node => typeof node.type === 'function' && node.type.name === 'ChainsTab')
+    assert.ok(chainsEl, '详细设置未挂载 ChainsTab')
     assert.equal(typeof chainsEl.props.mutate, 'function', 'ChainsTab 缺少 mutate prop')
 
     const renderChains = () => {

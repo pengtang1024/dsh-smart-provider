@@ -85,7 +85,7 @@ test('CE-1: the one-click button exists in both group heads and reads modelPosit
   assert.match(chains, /res\?\.ok === true/, 'only an ok result may be trusted')
   assert.match(chains, /value\.enabled === true && Array\.isArray\(value\.rows\)/,
     'rows must come from the Host snapshot, gated by enabled')
-  assert.match(client, /h\(ChainsTab, \{ t, form, revision, mutate, config, pi, costService: activeCostService,/,
+  assert.match(client, /h\(ChainsTab, \{ t, form, revision, mutate, config, pi, costService: activeCostService/,
     'the chains call site must pass the live cost service')
 
   // Single-chain: one generate button in the only chain head; no group delete control.

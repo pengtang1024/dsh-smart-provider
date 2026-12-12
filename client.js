@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.4.1'
+    const PLUGIN_VERSION = '3.5.0'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -1674,7 +1674,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     }
 
     // Structured chain editor: every hop is a pair of dropdowns, never JSON.
-    function ChainsTab({ t, form, revision, mutate, config, pi, onDirty, costService }) {
+    function ChainsTab({ t, form, revision, mutate, config, pi, costService }) {
       const provOpts = providerOptions(pi)
       // 带 group 归属的模型目录：hop 的 provider 直接收窄这一行的模型候选。
       const modelOpts = modelCatalog(pi, t)
@@ -1746,7 +1746,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // dirty = 当前草稿 vs 打开时快照（顺序无关指纹，键序抖动不算脏）。
       const baseline = stableSig(normalize(displayed))
       const dirty = stableSig(groups) !== baseline
-      useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
       // 删除两步确认：第一次点变成红字「确认删除？」，3 秒后自动还原（不单击即消失）。
       const [confirmKey, setConfirmKey] = useState(null)
       const confirmTimer = useRef(null)
@@ -2292,117 +2291,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
 
     // 置顶只读说明 + 逐台真实定位表。静态说明保持只读（不是可编辑表格）；
     // 逐台数据只认 Host modelPositions()，读不到一律显示「未确认」，绝不造行。
-    function PositionCard({ t, costService }) {
-      const PAGE_SIZE = 20
-      const [state, setState] = useState({ status: 'loading' })
-      const [page, setPage] = useState(0)
-      useEffect(() => {
-        let alive = true
-        const load = async () => {
-          let next = { status: 'unavailable' }
-          try {
-            const res = await costService?.modelPositions?.()
-            if (res?.ok === true) {
-              const value = obj(res.value)
-              next = value.enabled === true && Array.isArray(value.rows)
-                ? { status: 'ok', rows: value.rows }
-                : { status: 'unavailable' }
-            }
-          } catch { next = { status: 'unavailable' } }
-          if (alive) setState(next)
-        }
-        void load()
-        return () => { alive = false }
-      }, [costService])
-      useEffect(() => { setPage(0) }, [state.rows])
-
-      // 字面 key：i18n 守卫可静态扫描；未知 tag / source 一律显示「未确认」。
-      const tagLabels = {
-        reasoning: t('routing.tag.reasoning'),
-        multimodal: t('routing.tag.multimodal'),
-        tool: t('routing.tag.tool'),
-        longctx: t('routing.tag.longctx'),
-        general: t('routing.tag.general'),
-      }
-      const sourceLabels = {
-        auto: t('routing.source.auto'),
-        user: t('routing.source.user'),
-        mixed: t('routing.source.mixed'),
-      }
-      // 只给本表的表头加 nowrap/minWidth：共享 S.th/S.td 会波及成本表与路由表。
-      const head = { ...S.th, whiteSpace: 'nowrap' }
-      const rows = state.status === 'ok' && Array.isArray(state.rows) ? state.rows : []
-      const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
-      const safePage = Math.min(page, pages - 1)
-      const pageRows = rows.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
-      useEffect(() => {
-        if (page !== safePage) setPage(safePage)
-      }, [page, safePage])
-      return h('div', { style: S.card },
-        h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('routing.position')),
-        h('div', { style: { ...S.muted, lineHeight: '18px' } }, t('routing.positionHelp')),
-        h('div', { style: { ...S.muted, lineHeight: '18px' } }, t('routing.positionExplain')),
-        h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontWeight: 500, marginBottom: 4 } }, t('routing.rulesTitle')),
-          ...taskRuleLines(t).map((line, i) => h('div', { key: i, style: { ...S.muted, padding: '2px 0' } }, line)),
-        ),
-        h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l1)', marginTop: 10, paddingTop: 10 } },
-          h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('routing.posTitle')),
-          state.status === 'loading'
-            ? h('div', { style: S.muted }, t('routing.posLoading'))
-            : state.status !== 'ok' || rows.length === 0
-              ? h('div', { style: S.empty }, t('routing.posUnavailable'))
-              : h('div', null,
-                h('div', { style: S.tableScroll },
-                  h('table', { style: { ...S.table, minWidth: 670 } },
-                    h('thead', null, h('tr', null,
-                      h('th', { style: { ...head, minWidth: 200 }, scope: 'col' }, t('routing.posCol.model')),
-                      h('th', { style: { ...head, minWidth: 130 }, scope: 'col' }, t('routing.posCol.group')),
-                      h('th', { style: { ...head, minWidth: 240 }, scope: 'col' }, t('routing.posCol.tags')),
-                      h('th', { style: { ...head, minWidth: 100 }, scope: 'col' }, t('routing.posCol.source')),
-                    )),
-                    h('tbody', null, pageRows.map((row, i) => {
-                      const r = obj(row)
-                      const tags = arr(r.tags).map(tag => str(tag))
-                        .filter(tag => Object.prototype.hasOwnProperty.call(tagLabels, tag))
-                      return h('tr', { key: `${safePage}-${i}-${str(r.id)}` },
-                        h('td', { style: { ...S.td, minWidth: 200 } },
-                          h('div', null, str(r.name) || str(r.id)),
-                          h('div', { style: { ...S.muted, fontFamily: 'var(--ds-font-family-code, monospace)', fontSize: 11 } }, str(r.id)),
-                        ),
-                        h('td', { style: { ...S.td, minWidth: 130 } }, str(r.group)),
-                        h('td', { style: { ...S.td, minWidth: 240 } },
-                          tags.length
-                            ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
-                              ...tags.map(tag => h('span', { key: tag, style: S.pill(true) }, tagLabels[tag])))
-                            : h('span', { style: S.muted }, t('routing.posUnconfirmed')),
-                        ),
-                        h('td', { style: { ...S.td, minWidth: 100, whiteSpace: 'nowrap' } },
-                          sourceLabels[str(r.source)] ?? t('routing.posUnconfirmed'),
-                        ),
-                      )
-                    })),
-                  ),
-                ),
-                pages > 1
-                  ? h('div', { style: { ...S.row, marginTop: 8 } },
-                    h('button', {
-                      type: 'button', style: S.btn, disabled: safePage <= 0,
-                      onClick: () => setPage(p => Math.max(0, p - 1)),
-                    }, t('cost.prevPage')),
-                    h('span', { style: S.muted }, ` ${safePage + 1} / ${pages} `),
-                    h('button', {
-                      type: 'button', style: S.btn, disabled: safePage + 1 >= pages,
-                      onClick: () => setPage(p => Math.min(pages - 1, p + 1)),
-                    }, t('cost.nextPage')),
-                  )
-                  : null,
-              ),
-        ),
-      )
-    }
-
-    function AccountsTab({ t, config, revision, mutate, working, pi, costService, onDirty, rankingDraft, setRankingDraft, availProjection, probeVerdicts }) {
+    function AccountsTab({ t, config, revision, mutate, working, pi, costService, rankingDraft, setRankingDraft, availProjection, probeVerdicts }) {
       // 账号数三态（loading / ok / error）：不能永远停在「正在读取」，也不能
       // 把读失败说成 0 个账号。数据源与成本页健康面板同一个 accountHealth()。
       const [accountState, setAccountState] = useState({ status: 'loading' })
@@ -2503,7 +2392,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // SmartSettingsSection：编辑控件移到路由高级层，保存/重置仍由本卡统一负责。
       const accountsBaseline = stableSig({ rows: rowsFromConfig(config?.accounts), ranking: configuredRanking })
       const dirty = stableSig({ rows, ranking: rankingDraft }) !== accountsBaseline
-      useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
       // 删除两步确认：第一次点变红字「确认删除？」，3 秒后自动还原。
       const [confirmKey, setConfirmKey] = useState(null)
       const confirmTimer = useRef(null)
@@ -3667,45 +3555,9 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     }
 
     // ---- section root -----------------------------------------------------
-    // 三个 Tab（原四 Tab 合并）：普通用户 30 秒内只需要「看状态 / 选怎么选 / 看花费」。
-    // 原「切换链」与「账号池 + 择优」合并进「路由设置」，两张卡各自保留保存按钮与语义。
-    const TABS = [
-      { id: 'overview', labelKey: 'tab.overview' },
-      { id: 'routing', labelKey: 'tab.routing' },
-      { id: 'cost', labelKey: 'tab.cost' },
-    ]
-    const TAB_IDS = TABS.map(item => item.id)
-
-    // Tab 导航与「未保存草稿」守卫从 SmartSettingsSection 的渲染体里抽出来：
-    // 切 Tab 是设置页唯一一组跨面板状态，散在组件里既难测也容易在 TDZ/闭包
-    // 上再出错（历史崩溃全部发生在这条路径的渲染期）。集中成一个 hook 后，
-    // 组件只消费 tab/pendingTab/requestTab 三个结果，渲染体只负责画内容。
-    const useSettingsTabNav = (initialTab = 'overview') => {
-      const [tab, setTab] = useState(TAB_IDS.includes(initialTab) ? initialTab : 'overview')
-      // 路由面板里两张卡各自维护草稿；离开路由页前必须显式确认，绝不静默丢改动。
-      const [dirtyParts, setDirtyParts] = useState({ chains: false, accounts: false })
-      const [pendingTab, setPendingTab] = useState(null)
-      const reportDirty = useCallback((key, value) => {
-        setDirtyParts(prev => (prev[key] === value ? prev : { ...prev, [key]: value }))
-      }, [])
-      const routingDirty = dirtyParts.chains === true || dirtyParts.accounts === true
-      const switchTab = useCallback(id => {
-        // 只有 TABS 里声明过的 id 才切换：未知 id（配置/旧链接）静默忽略，
-        // 避免渲染出空内容且无法再切回。
-        if (!TAB_IDS.includes(id)) return
-        setPendingTab(null)
-        setDirtyParts({ chains: false, accounts: false })
-        setTab(id)
-        uiDiag(`tab=${id}`)
-      }, [])
-      const requestTab = useCallback(id => {
-        if (id === tab) return
-        if (tab === 'routing' && routingDirty) { setPendingTab(id); return }
-        switchTab(id)
-      }, [tab, routingDirty, switchTab])
-      const dismissPending = useCallback(() => setPendingTab(null), [])
-      return { tab, pendingTab, reportDirty, requestTab, switchTab, dismissPending }
-    }
+    // 详细设置按配置域组织：每组只放可改的设置控件，状态/健康/统计等只读内容
+    // 一律不在这里出现（首屏「统计」页已提供等价能力）。不再有 Tab 导航与跨面板
+    // 草稿守卫——每组卡片各自维护草稿与保存流程，切换开合不丢改动。
 
     // ---- CF-3: conversation cost pill ---------------------------------------
     // Contribution into the three conversation slots. The service never enters
@@ -3929,9 +3781,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
     }
 
     function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close, uiState, onUIStateChange }) {
-      // tab / 草稿守卫的状态与切换语义全部收在 useSettingsTabNav 里；
-      // 本组件只负责按当前 tab 选择内容面板。
-      const { tab, pendingTab, reportDirty, requestTab, switchTab, dismissPending } = useSettingsTabNav()
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
@@ -4228,13 +4077,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       // $mount is async; the @Remote namespace may not exist on first render.
       // Re-read ctx.remote.smartProvider on a short delay and on pi settle to
       // trigger a re-render once the mount has installed it. Never fabricate.
-      // R1: 仅在成本相关 UI 展开/可见时重试挂载，避免折叠层无意义轮询。
-      // R1 成本可见性判定要读 overviewPillOpen，故该开合状态必须先于此声明（TDZ 修复）。
-      const [overviewPillOpen, setOverviewPillOpen] = useState(false)
-      const costUiVisible = tab === 'cost' || (tab === 'overview' && overviewPillOpen)
+      // $mount 是异步的：成本服务可能在首次渲染后才挂上。ChainsTab/AccountsTab
+      // 仍需要它读模型定位与健康，所以保留短次数的挂载重试，无 Tab 可见性门槛。
       const [costReady, setCostReady] = useState(!!costService)
       useEffect(() => {
-        if (!costUiVisible || costReady) return
+        if (costReady) return
         let alive = true
         // 直读 remote.smartProvider 会撞 Cordis inject 守卫并抛错（可选链挡不住
         // 属性 getter）；崩一次 settings.section 即被 abdicate → 设置页空白。
@@ -4251,7 +4098,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           if (check()) timers.forEach(clearTimeout)
         }, ms))
         return () => { alive = false; timers.forEach(clearTimeout) }
-      }, [costUiVisible, costReady, smartProvider])
+      }, [costReady, smartProvider])
       let activeCostService = costService
       if (!activeCostService && costReady) {
         activeCostService = smartProvider
@@ -4313,137 +4160,32 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         setPresetNotice({ ok, msg: ok ? fmt(t, 'preset.applied', { name: t(preset.labelKey) }) : `${t('error.saveFailed')}${r?.detail ? '（' + r.detail + '）' : ''}` })
       }, [config, revision, mutate, t])
 
-      // R1: layer open state drives collapsed-timer correctness (no mount / pause timers while closed).
-      const [overviewModelsOpen, setOverviewModelsOpen] = useState(false)
-      // overviewPillOpen 的声明已上移到 costUiVisible 之前（见上）。
-      const [routingChainsOpen, setRoutingChainsOpen] = useState(false)
-      const [routingAccountsOpen, setRoutingAccountsOpen] = useState(false)
-      const [routingAdvancedOpen, setRoutingAdvancedOpen] = useState(false)
-      const routingChainsTitleRef = useRef(null)
+      // 五个配置组的开合状态：默认全收起，点开才挂载/激活组内控件。
+      const [rankingOpen, setRankingOpen] = useState(false)
+      const [routingOpen, setRoutingOpen] = useState(false)
+      const [chainsOpen, setChainsOpen] = useState(false)
+      const [accountsOpen, setAccountsOpen] = useState(false)
+      const [advancedOpen, setAdvancedOpen] = useState(false)
       const onLayerToggle = setter => e => setter(e.currentTarget.open === true)
-      // Summary card entry is read-only: it only opens/focuses the chains layer.
-      const editRoutingChains = useCallback(() => {
-        setRoutingChainsOpen(true)
-        onUIStateChange?.({ ...uiState, routingChainsOpen: true, routingAccountsOpen: false, routingAdvancedOpen: false })
-        requestAnimationFrame(() => {
-          const title = routingChainsTitleRef.current
-          title?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-          title?.querySelector('summary')?.focus()
-        })
-      }, [onUIStateChange, uiState])
 
-      // 每个 Tab 的内容各自收敛成一个渲染函数：外层只负责「选中哪个面板」，
-      // 不再把三段 JSX 叠在同一个三元链里。新增/调整 Tab 时只改这里一处。
-      const renderOverviewPanel = () => h('div', { style: S.layerStack },
-        // Layer 0: main info/status/preset/default tier (always visible).
-        h(Overview, {
-          t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
-          onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
-          onOpenCost: () => requestTab('cost'), showDetails: false,
-          onOpenDefaultEffort: () => setOverviewPillOpen(true),
-        }),
-        // Layer 1: identified models & probing, cost pill controls, default tier explanation (default closed).
-        h('details', { style: S.layer, open: overviewModelsOpen, onToggle: onLayerToggle(setOverviewModelsOpen) },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-            h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerModels')),
-          ),
-          h('div', { style: S.layerBody },
-            h(Overview, {
-              t, localConfig: config, pi, availProjection, probeVerdicts, probeEnabled, probeDiag,
-              onProbe: runProbe, applyPreset, working, presetNotice, costService: activeCostService,
-              onOpenCost: () => requestTab('cost'), detailsOnly: true,
-            }),
-          ),
-        ),
-        h('details', { style: S.layer, open: overviewPillOpen, onToggle: onLayerToggle(setOverviewPillOpen) },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-            h('span', { style: { flex: 1, minWidth: 0 } }, t('overview.layerPill')),
-          ),
-          h('div', { style: S.layerBody },
-            h(CostPillSettingsCard, { t, config, revision, mutate, bare: true, active: tab === 'overview' && overviewPillOpen }),
-            h(DefaultEffortSettingsCard, { t, config, revision, mutate }),
-            h(ModelPickerSettingsCard, { t, config, revision, mutate }),
-          ),
-        ),
+      // 遗留顶层 probeEnabled 只在 ranking 未设置该键时作展示兜底，
+      // 保存仍由 withOnDefaults 统一物化，绝不复制进 ranking。
+      const rankingFormCfg = rankingDraft.probeEnabled === undefined && config?.probeEnabled !== undefined ? { ...rankingDraft, probeEnabled: config.probeEnabled } : rankingDraft
+      const presetButtons = () => h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
+        h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost-first') }, t('preset.cost')),
+        h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed-first') }, t('preset.speed')),
+        h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('legacy') }, t('preset.legacy')),
       )
-
-      // Routing: Layer 0 read-only summary + entry; Layer 1 chains/accounts; Layer 2 advanced.
-      const renderRoutingPanel = () => h('div', { style: S.layerStack },
-        h('div', { style: S.card },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
-            h('span', { style: S.sectionTitle }, t('tab.routing')),
-            h('button', { type: 'button', style: S.btn, onClick: editRoutingChains }, t('routing.editChains')),
-          ),
-          h('div', { style: S.muted },
-            str(snap.status) === 'failed'
-              ? t('routing.summaryReadFailed')
-              : ['loading', 'pending', 'initializing'].includes(str(snap.status))
-                ? t('routing.summaryDiscovering')
-                : Object.keys(normalizeChainKeys(config?.chains)).length === 0
-                  ? t('routing.summaryAuto')
-                  : t('routing.summaryCustom')),
+      const group = (id, titleKey, open, setOpen, ...body) => h('details', {
+        style: S.layer, open, onToggle: onLayerToggle(setOpen),
+        'data-detail-group': id,
+      },
+        h('summary', { style: S.layerSummary },
+          h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+          h('span', { style: { flex: 1, minWidth: 0 } }, t(titleKey)),
         ),
-        h('details', { ref: routingChainsTitleRef, style: S.layer, open: routingChainsOpen, onToggle: onLayerToggle(setRoutingChainsOpen) },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-            h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerChains')),
-          ),
-          h('div', { style: S.layerBody },
-            h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService, onDirty: v => reportDirty('chains', v) }),
-          ),
-        ),
-        h('details', { style: S.layer, open: routingAccountsOpen, onToggle: onLayerToggle(setRoutingAccountsOpen) },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-            h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAccounts')),
-          ),
-          h('div', { style: S.layerBody },
-            h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, onDirty: v => reportDirty('accounts', v), rankingDraft, setRankingDraft, availProjection, probeVerdicts }),
-          ),
-        ),
-        h('details', { style: S.layer, open: routingAdvancedOpen, onToggle: onLayerToggle(setRoutingAdvancedOpen), 'data-advanced': 'true' },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
-            h('span', { style: { flex: 1, minWidth: 0 } }, t('routing.layerAdvanced')),
-          ),
-          h('div', { style: S.layerBody },
-            h(AdvancedSettingsCard, { t, config, revision, mutate }),
-            h(RankingForm, {
-              t,
-              // 遗留顶层 probeEnabled 只在 ranking 未设置该键时作展示兜底，
-              // 保存仍由 withOnDefaults 统一物化，绝不复制进 ranking。
-              cfg: rankingDraft.probeEnabled === undefined && config?.probeEnabled !== undefined ? { ...rankingDraft, probeEnabled: config.probeEnabled } : rankingDraft,
-              onChange: setRankingDraft,
-            }),
-            h(RoutingForm, {
-              t,
-              cfg: obj(rankingDraft?.routing),
-              onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
-            }),
-            h(PositionCard, { t, costService: activeCostService }),
-            h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
-              h('button', { type: 'button', style: S.primary, disabled: working, onClick: () => applyPreset('balanced') }, t('preset.balanced')),
-              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('cost-first') }, t('preset.cost')),
-              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => applyPreset('speed-first') }, t('preset.speed')),
-              h('button', { type: 'button', style: S.btn, disabled: working, onClick: () => {} }, t('account.generateAll')),
-            ),
-          ),
-        ),
-      )
-
-      const renderCostPanel = () => h(CostHealthTab, {
-        t, localConfig: config, remote, costService: activeCostService,
-        costDiag: `mountRetries=${costReady ? 'ready' : 'pending'} mount=${mountDiag ?? '?'}`,
-        availProjection,
-        active: tab === 'cost',
-      })
-
-      const renderActivePanel = () => (
-        tab === 'routing' ? renderRoutingPanel()
-          : tab === 'cost' ? renderCostPanel()
-            : renderOverviewPanel()
+        h('div', { style: S.layerBody }, body),
       )
 
       return h('div', { className: 'dsh-smart-wrap', style: S.wrap },
@@ -4461,24 +4203,51 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           .dsh-smart-wrap details > summary::-webkit-details-marker { display: none; }
           .dsh-smart-wrap details[open] > summary [data-layer-chevron] { transform: rotate(90deg); }
         `),
-        h('div', { style: S.tabs },
-          TABS.map(item => h('button', {
-            key: item.id, type: 'button', style: S.tab(tab === item.id),
-            onClick: () => requestTab(item.id),
-          }, t(item.labelKey))),
-        ),
-        // 未保存确认条：只有点「切换」才真走，点「留在本页」草稿原样保留。
-        pendingTab ? h('div', { style: { ...S.card, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
-          h('span', null, t('tab.unsavedGuard')),
-          h('button', { type: 'button', style: S.btn, onClick: () => switchTab(pendingTab) }, t('tab.switchAnyway')),
-          h('button', { type: 'button', style: S.primary, onClick: dismissPending }, t('tab.stayHere')),
-        ) : null,
-        // 总览把预设反馈画在按钮下方（首屏就近可见），其它 Tab 仍走顶部提示行。
-        presetNotice && tab !== 'overview' ? h('div', { style: presetNotice.ok ? S.ok : S.err }, presetNotice.msg) : null,
+        presetNotice ? h('div', { style: presetNotice.ok ? S.ok : S.err }, presetNotice.msg) : null,
 
-        // TEMP-DIAG(section-boundary)：只包住 Tab 内容区，Tab 条留在边界外——
-        // 某一块崩了仍能切到别的 Tab；key=tab 使切 Tab 自动重置边界状态。
-        h(SectionBoundary, { key: tab, where: `tab:${tab}` }, renderActivePanel()),
+        // TEMP-DIAG(section-boundary)：整块内容由自带边界包住，某一组崩了也不会
+        // 越出条目边界让宿主一次性摘除整个 settings.section。
+        h(SectionBoundary, { where: 'detail' },
+          h('div', { style: S.layerStack },
+            // 1) 排序策略：四个预设 + 排序权重/探测开关。
+            group('ranking', 'detail.group.ranking', rankingOpen, setRankingOpen,
+              presetButtons(),
+              h(RankingForm, { t, cfg: rankingFormCfg, onChange: setRankingDraft }),
+            ),
+            // 2) 两层路由：位置标签纠正说明（只读说明内联为帮助文字）+ 路由表单。
+            group('routing', 'detail.group.routing', routingOpen, setRoutingOpen,
+              h('div', { style: { ...S.muted, lineHeight: '18px' } }, t('routing.positionHelp')),
+              h('div', { style: { ...S.muted, lineHeight: '18px' } }, t('routing.positionExplain')),
+              h('div', { style: { marginTop: 6 } },
+                h('div', { style: { fontWeight: 500, marginBottom: 4 } }, t('routing.rulesTitle')),
+                ...taskRuleLines(t).map((line, i) => h('div', { key: i, style: { ...S.muted, padding: '2px 0' } }, line)),
+              ),
+              h(RoutingForm, {
+                t,
+                cfg: obj(rankingDraft?.routing),
+                onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
+              }),
+            ),
+            // 3) 链路：自动发现 / 自定义链路编辑器。
+            group('chains', 'detail.group.chains', chainsOpen, setChainsOpen,
+              h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService }),
+            ),
+            // 4) 账号池：账号增删与每账号的上报声明。
+            group('accounts', 'detail.group.accounts', accountsOpen, setAccountsOpen,
+              h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, rankingDraft, setRankingDraft, availProjection, probeVerdicts }),
+            ),
+            // 5) 高级参数：超时/兜底/账本/统计开关。
+            h('details', { style: S.layer, open: advancedOpen, onToggle: onLayerToggle(setAdvancedOpen), 'data-detail-group': 'advanced', 'data-advanced': 'true' },
+              h('summary', { style: S.layerSummary },
+                h('span', { style: S.layerChevron, 'data-layer-chevron': 'true', 'aria-hidden': true }, '▸'),
+                h('span', { style: { flex: 1, minWidth: 0 } }, t('detail.group.advanced')),
+              ),
+              h('div', { style: S.layerBody },
+                h(AdvancedSettingsCard, { t, config, revision, mutate }),
+              ),
+            ),
+          ),
+        ),
       )
     }
 
@@ -5161,6 +4930,11 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'tab.overview': '概览',
       'tab.routing': '路由',
       'tab.cost': '花费',
+      'detail.group.ranking': '排序策略',
+      'detail.group.routing': '两层路由',
+      'detail.group.chains': '链路',
+      'detail.group.accounts': '账号池',
+      'detail.group.advanced': '高级参数',
       'overview.layerModels': '已识别模型与探测',
       'overview.layerPill': '对话页消耗显示',
       'routing.layerChains': '回退链路编辑',
@@ -5461,6 +5235,11 @@ const en = {
       'tab.overview': 'Overview',
       'tab.routing': 'Routing',
       'tab.cost': 'Cost',
+      'detail.group.ranking': 'Ranking strategy',
+      'detail.group.routing': 'Two-layer routing',
+      'detail.group.chains': 'Fallback chains',
+      'detail.group.accounts': 'Accounts + ranking',
+      'detail.group.advanced': 'Advanced parameters',
       'overview.layerModels': 'Detected models & probing',
       'overview.layerPill': 'Chat cost display',
       'routing.layerChains': 'Fallback chain editor',
@@ -5846,6 +5625,11 @@ const de = {
       'tab.overview': 'Übersicht',
       'tab.routing': 'Routing',
       'tab.cost': 'Kosten',
+      'detail.group.ranking': 'Sortierstrategie',
+      'detail.group.routing': 'Zwei-Ebenen-Routing',
+      'detail.group.chains': 'Fallback-Ketten',
+      'detail.group.accounts': 'Kontopool + Rangfolge',
+      'detail.group.advanced': 'Erweiterte Parameter',
       'overview.layerModels': 'Erkannte Modelle & Prüfung',
       'overview.layerPill': 'Kostenanzeige im Chat',
       'routing.layerChains': 'Fallback-Ketten bearbeiten',
@@ -6231,6 +6015,11 @@ const es = {
       'tab.overview': 'Resumen',
       'tab.routing': 'Enrutamiento',
       'tab.cost': 'Costo',
+      'detail.group.ranking': 'Estrategia de clasificación',
+      'detail.group.routing': 'Enrutamiento de dos capas',
+      'detail.group.chains': 'Cadenas de respaldo',
+      'detail.group.accounts': 'Grupo de cuentas + orden',
+      'detail.group.advanced': 'Parámetros avanzados',
       'overview.layerModels': 'Modelos detectados y sondeo',
       'overview.layerPill': 'Mostrar coste en el chat',
       'routing.layerChains': 'Editor de cadena de respaldo',
@@ -6531,6 +6320,11 @@ const es = {
       'tab.overview': 'Aperçu',
       'tab.routing': 'Routage',
       'tab.cost': 'Coût',
+      'detail.group.ranking': 'Stratégie de classement',
+      'detail.group.routing': 'Routage à deux niveaux',
+      'detail.group.chains': 'Chaînes de repli',
+      'detail.group.accounts': 'Comptes et classement',
+      'detail.group.advanced': 'Paramètres avancés',
       'overview.layerModels': 'Modèles détectés et sondage',
       'overview.layerPill': 'Affichage du coût dans le chat',
       'routing.layerChains': 'Éditeur de chaîne de repli',
@@ -6832,6 +6626,11 @@ const es = {
       'tab.overview': 'Visão geral',
       'tab.routing': 'Roteamento',
       'tab.cost': 'Custo',
+      'detail.group.ranking': 'Estratégia de classificação',
+      'detail.group.routing': 'Roteamento em duas camadas',
+      'detail.group.chains': 'Cadeias de fallback',
+      'detail.group.accounts': 'Contas e classificação',
+      'detail.group.advanced': 'Parâmetros avançados',
       'overview.layerModels': 'Modelos detectados e sondagem',
       'overview.layerPill': 'Exibição de custo no chat',
       'routing.layerChains': 'Editor da cadeia de fallback',
@@ -7217,6 +7016,11 @@ const ru = {
       'tab.overview': 'Обзор',
       'tab.routing': 'Маршрутизация',
       'tab.cost': 'Расходы',
+      'detail.group.ranking': 'Стратегия сортировки',
+      'detail.group.routing': 'Двухуровневая маршрутизация',
+      'detail.group.chains': 'Резервные цепочки',
+      'detail.group.accounts': 'Аккаунты и ранжирование',
+      'detail.group.advanced': 'Дополнительные параметры',
       'overview.layerModels': 'Обнаруженные модели и проверка',
       'overview.layerPill': 'Отображение расходов в чате',
       'routing.layerChains': 'Редактор резервной цепочки',

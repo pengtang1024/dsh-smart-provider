@@ -150,10 +150,13 @@ test('installModelPickerVisibility filters the shared catalog store and restores
   assert.equal(state.value, afterDispose, 'a disposed patch must stop filtering')
 })
 
-test('the settings card is the only writer and is rendered on the overview', () => {
+test('the settings card is the only writer; detail settings no longer duplicate it', () => {
   assert.match(client, /function ModelPickerSettingsCard\(\{ t, config, revision, mutate \}\)/)
   assert.match(client, /mutate\(\[\{ op: 'set', path: \[HIDE_OTHER_PROVIDERS_KEY\], value: next \}\], revision\)/)
-  assert.match(client, /h\(ModelPickerSettingsCard, \{ t, config, revision, mutate \}\)/)
+  // 3.4.1 起该开关由极简首屏承载；3.5.0 的详细设置是纯配置清单，不再复刻首屏卡片。
+  const secStart = client.indexOf('function SmartSettingsSection(')
+  const secEnd = client.indexOf('function SmartSectionIcon(', secStart)
+  assert.doesNotMatch(client.slice(secStart, secEnd), /h\(ModelPickerSettingsCard,/)
 })
 
 test('the client mounts the filter over modelDirectories', () => {

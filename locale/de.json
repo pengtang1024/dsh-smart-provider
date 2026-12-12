@@ -55,5 +55,14 @@
   },
   "chains": {
     "biasHint": "Kosten-/Geschwindigkeits-Präferenz wird über die Ranking-Strategie in „Kontopool + Auswahl“ oben gesteuert; hier wird nur die Fallback-Reihenfolge festgelegt."
+  },
+  "detail": {
+    "group": {
+      "ranking": "Sortierstrategie",
+      "routing": "Zwei-Ebenen-Routing",
+      "chains": "Fallback-Ketten",
+      "accounts": "Kontopool + Rangfolge",
+      "advanced": "Erweiterte Parameter"
+    }
   }
 }

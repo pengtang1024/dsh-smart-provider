@@ -55,5 +55,14 @@
   },
   "chains": {
     "biasHint": "Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order."
+  },
+  "detail": {
+    "group": {
+      "ranking": "Ranking strategy",
+      "routing": "Two-layer routing",
+      "chains": "Fallback chains",
+      "accounts": "Accounts + ranking",
+      "advanced": "Advanced parameters"
+    }
   }
 }

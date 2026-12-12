@@ -55,5 +55,14 @@
   },
   "chains": {
     "biasHint": "Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli."
+  },
+  "detail": {
+    "group": {
+      "ranking": "Stratégie de classement",
+      "routing": "Routage à deux niveaux",
+      "chains": "Chaînes de repli",
+      "accounts": "Comptes et classement",
+      "advanced": "Paramètres avancés"
+    }
   }
 }

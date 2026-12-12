@@ -136,11 +136,10 @@ test('BX2-1: overview first screen exposes all three cost-pill controls with mut
   assert.match(card, /type: 'checkbox'/, 'an on/off checkbox must be visible')
   assert.match(card, /select\(COST_PILL_SLOTS/, 'a position dropdown must be visible')
   assert.match(card, /type: 'number', min: 1000/, 'a refresh interval input must be visible')
-  // Placement: the card is rendered on the overview tab, not inside Advanced.
-  // R1: card lives in the overview layer stack (layer 1), still on overview first screen.
-  assert.match(root, /tab === 'overview'/, 'overview tab must exist')
-  assert.match(root, /h\(CostPillSettingsCard, \{[\s\S]*?bare: true[\s\S]*?active: tab === 'overview' && overviewPillOpen/,
-    'the card must mount on the overview first screen in the pill layer')
+  // Placement: 3.4.1 起该开关由极简首屏承载；3.5.0 起详细设置只保留配置清单，
+  // 不再复刻首屏三张卡。这里只要求卡片定义仍在（写入路径的回归门禁有效），
+  // 且它不再出现在详细设置里。
+  assert.doesNotMatch(root, /h\(CostPillSettingsCard,/, 'the card must not be duplicated into detail settings')
 })
 
 test('BX2-2: pill position default and enum match the real conversation slot names', () => {
@@ -680,15 +679,18 @@ test('ADV-2: a blur during an in-flight save is replayed, not dropped', () => {
   assert.match(card, /revisionRef\.current = revision/)
 })
 
-test('R1: settings section uses three-layer progressive disclosure skeleton', () => {
+test('R1: detail settings uses five config groups with the layer primitive', () => {
   const secStart = client.indexOf('function SmartSettingsSection(')
   const secEnd = client.indexOf('function SmartSectionIcon(', secStart)
   const sec = client.slice(secStart, secEnd)
 
-  // Tab ids unchanged.
-  assert.match(client, /const TABS = \[\s*\{ id: 'overview'/)
-  assert.match(client, /\{ id: 'routing'/)
-  assert.match(client, /\{ id: 'cost'/)
+  // 3.5.0: Tab 导航与跨面板草稿守卫已删除，详细设置是一列配置组。
+  assert.doesNotMatch(client, /const TABS = \[/)
+  assert.doesNotMatch(client, /useSettingsTabNav/)
+  assert.match(sec, /where: 'detail'/)
+  for (const id of ['ranking', 'routing', 'chains', 'accounts', 'advanced']) {
+    assert.match(sec, new RegExp("'detail\\.group\\." + id + "'"), 'missing group title key ' + id)
+  }
 
   // Layer primitive and style tokens.
   assert.match(client, /function Layer\(\{ title, hint, defaultOpen, children, advanced \}\)/)
@@ -697,12 +699,11 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   assert.match(client, /layerChevron:/)
   assert.match(client, /data-layer-chevron/)
 
-  // Default closed layer states in settings section.
-  assert.match(sec, /const \[overviewModelsOpen, setOverviewModelsOpen\] = useState\(false\)/)
-  assert.match(sec, /const \[overviewPillOpen, setOverviewPillOpen\] = useState\(false\)/)
-  assert.match(sec, /const \[routingChainsOpen, setRoutingChainsOpen\] = useState\(false\)/)
-  assert.match(sec, /const \[routingAccountsOpen, setRoutingAccountsOpen\] = useState\(false\)/)
-  assert.match(sec, /const \[routingAdvancedOpen, setRoutingAdvancedOpen\] = useState\(false\)/)
+  // Default closed group states in settings section.
+  for (const name of ['rankingOpen', 'routingOpen', 'chainsOpen', 'accountsOpen', 'advancedOpen']) {
+    assert.match(sec, new RegExp('const \\[' + name + ', set' + name[0].toUpperCase() + name.slice(1) + '\\] = useState\\(false\\)'),
+      'missing collapsed group state ' + name)
+  }
 
   // R2: Overview first screen has honest status, four presets, default-effort one-line.
   const ov = client.slice(client.indexOf('function Overview('), client.indexOf('function CostPillSettingsCard('))
@@ -722,10 +723,10 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   // First screen returns heroCard, presetCard, defaultEffortLine.
   assert.match(ov, /heroCard,[\s\S]*?presetCard,[\s\S]*?defaultEffortLine/)
 
-  // R3: only the routing advanced <details> is marked with the data-advanced prop.
+  // R3: only the advanced group <details> is marked with the data-advanced prop.
   const advCount = (sec.match(/'data-advanced': 'true'/g) || []).length
-  assert.equal(advCount, 1, 'only routing advanced layer should carry data-advanced="true"')
-  assert.match(sec, /routingAdvancedOpen[\s\S]*?'data-advanced': 'true'|'data-advanced': 'true'[\s\S]*?routingAdvancedOpen/)
+  assert.equal(advCount, 1, 'only the advanced group should carry data-advanced="true"')
+  assert.match(sec, /advancedOpen[\s\S]*?'data-advanced': 'true'|'data-advanced': 'true'[\s\S]*?advancedOpen/)
 
   // Collapsed timer gating: CostPill/AccountHealthPanel accept active and gate timers.
   const pill = client.slice(client.indexOf('function CostPill('), client.indexOf('function SmartSettingsSection('))
@@ -736,10 +737,9 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   assert.match(ahp, /active = true/)
   assert.match(ahp, /if \(!active\) return/)
 
-  // Cost tab passes active.
-  assert.match(sec, /active: tab === 'cost'/)
-  // Layer1 pill keeps active gating tied to overviewPillOpen.
-  assert.match(sec, /active: tab === 'overview' && overviewPillOpen/)
+  // 详细设置不再有成本 Tab：成本/健康能力由首屏统计页承载。
+  assert.doesNotMatch(sec, /h\(CostHealthTab,/)
+  assert.doesNotMatch(sec, /h\(Overview,/)
 
   // R1+R2 i18n keys exist in all seven inline locales.
   const r1Keys = [
@@ -756,7 +756,7 @@ test('R1: settings section uses three-layer progressive disclosure skeleton', ()
   }
 })
 
-test('R3: routing page is a read-only summary plus two collapsed professional layers', () => {
+test('R3: detail settings are config groups without read-only summaries', () => {
   const secStart = client.indexOf('function SmartSettingsSection(')
   const secEnd = client.indexOf('function SmartSectionIcon(', secStart)
   const sec = client.slice(secStart, secEnd)
@@ -764,35 +764,37 @@ test('R3: routing page is a read-only summary plus two collapsed professional la
   const accountsEnd = client.indexOf('function RankingForm(', accountsStart)
   const accountsTab = client.slice(accountsStart, accountsEnd > -1 ? accountsEnd : accountsStart + 18000)
 
-  // R3-1: the invalid `chains.default` criterion is gone. Health comes from the
-  // snapshot and the effective chains from normalizeChainKeys, never a write.
-  assert.doesNotMatch(sec, /config\?\.chains\?\.default/, 'summary must not use the invalid chains.default key')
-  assert.match(sec, /normalizeChainKeys\(config\?\.chains\)/, 'summary must read effective chains')
-  assert.match(sec, /str\(snap\.status\) === 'failed'/, 'read failure must be its own health state')
-  assert.match(sec, /t\('routing\.summaryReadFailed'\)/)
-  assert.match(sec, /t\('routing\.summaryDiscovering'\)/)
-  assert.match(sec, /t\('routing\.summaryAuto'\)/)
-  assert.match(sec, /t\('routing\.summaryCustom'\)/)
-  assert.match(sec, /onClick: editRoutingChains/, 'summary has a read-only entry into chains')
-  assert.match(sec, /setRoutingChainsOpen\(true\)/)
-  assert.ok(sec.includes("onUIStateChange?.({ ...uiState, routingChainsOpen: true, routingAccountsOpen: false, routingAdvancedOpen: false })"))
-  assert.match(sec, /requestAnimationFrame/)
-  assert.match(sec, /routingChainsTitleRef/)
-  assert.match(sec, /scrollIntoView/)
-  assert.match(sec, /\.querySelector\('summary'\)/)
-  assert.match(sec, /\.focus\(\)/)
+  // R3-1: 只读摘要卡与模型定位表已移出详细设置，链序由配置本身表达。
+  assert.doesNotMatch(sec, /config\?\.chains\?\.default/, 'must not use the invalid chains.default key')
+  for (const key of ['routing.summaryReadFailed', 'routing.summaryDiscovering', 'routing.summaryAuto', 'routing.summaryCustom', 'routing.editChains']) {
+    assert.ok(!sec.includes("t('" + key + "')"), 'read-only text ' + key + ' must not render in detail settings')
+  }
+  assert.doesNotMatch(sec, /editRoutingChains/, 'read-only summary entry must be gone')
+  assert.doesNotMatch(sec, /h\(PositionCard,/, 'model position read-only table must be gone')
+  // 说明文字内联为路由组帮助文字（不是表格）。
+  assert.match(sec, /t\('routing\.positionHelp'\)/)
+  assert.match(sec, /t\('routing\.positionExplain'\)/)
+  assert.match(sec, /taskRuleLines\(t\)/)
 
-  // R3-2: ranking and routing forms were moved into the advanced layer.
+  // R3-2: 每个表单各归其配置域；高级组只保留高级参数卡与预设。
   assert.doesNotMatch(accountsTab, /h\(RankingForm,/, 'RankingForm must leave AccountsTab')
   assert.doesNotMatch(accountsTab, /h\(RoutingForm,/, 'RoutingForm must leave AccountsTab')
-  const advAt = sec.indexOf("h('details', { style: S.layer, open: routingAdvancedOpen")
-  assert.notEqual(advAt, -1, 'advanced layer anchor is missing')
+  const rankingAt = sec.indexOf("group('ranking', 'detail.group.ranking'")
+  const routingAt = sec.indexOf("group('routing', 'detail.group.routing'")
+  const advAt = sec.indexOf("h('details', { style: S.layer, open: advancedOpen")
+  assert.ok(rankingAt > -1 && routingAt > rankingAt && advAt > routingAt, 'five config groups must be in order')
+  const rankingGroup = sec.slice(rankingAt, routingAt)
+  const routingGroup = sec.slice(routingAt, advAt)
   const advanced = sec.slice(advAt)
-  for (const name of ['AdvancedSettingsCard', 'RankingForm', 'RoutingForm', 'PositionCard']) {
-    assert.match(advanced, new RegExp('h\\(' + name + ','), 'advanced layer must render ' + name)
+  assert.match(rankingGroup, /h\(RankingForm,/, 'ranking group must render RankingForm')
+  assert.match(rankingGroup, /presetButtons\(\)/, 'ranking group must render the preset row')
+  assert.match(routingGroup, /h\(RoutingForm,/, 'routing group must render RoutingForm')
+  assert.match(advanced, /h\(AdvancedSettingsCard,/, 'advanced group must render AdvancedSettingsCard')
+  assert.doesNotMatch(advanced, /h\(RankingForm,|h\(RoutingForm,/, 'forms must not sit in the advanced group')
+  assert.doesNotMatch(sec, /t\('account\.generateAll'\)/, 'no-op generate-all button must be gone')
+  for (const id of ['balanced', 'cost-first', 'speed-first', 'legacy']) {
+    assert.match(sec, new RegExp("applyPreset\\('" + id + "'\\)"), 'preset row must offer ' + id)
   }
-  assert.match(advanced, /t\('account\.generateAll'\)/, 'generate all remains available in advanced layer')
-  assert.match(advanced, /t\('preset\.balanced'\)/, 'batch presets remain available in advanced layer')
 
   // R3-3: ranking dirty/save/reset semantics survive the lift out of AccountsTab.
   assert.match(sec, /const configuredRanking = obj\(config\?\.ranking\)/)
