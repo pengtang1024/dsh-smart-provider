@@ -3818,7 +3818,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       )
     }
 
-    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close, uiState, onUIStateChange }) {
+    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close, uiState, onUIStateChange }) {
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
@@ -3901,6 +3901,16 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const autoProbedRef = useRef({})
       const llm = injectedLlm ?? remote?.llm
       const session = injectedSession ?? remote?.session
+      // 0.2.3-alpha.3 起模型目录从 session namespace 迁到 models namespace。
+      // 新宿主读 models.catalog()，老宿主回退 session.modelCatalog()。
+      const models = injectedModels ?? remote?.models
+      const readCatalog = async () => {
+        if (typeof models?.catalog === 'function') {
+          const res = await models.catalog()
+          if (res) return res
+        }
+        return session?.modelCatalog?.()
+      }
 
       useEffect(() => {
         let alive = true
@@ -4069,7 +4079,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           // 清掉官方 models 页会排除的虚拟账户路由（不是用户配的 provider）。
           const real = providers.filter(p => p.id !== 'deepseek-account')
           try {
-            const cat = await session?.modelCatalog?.()
+            const cat = await readCatalog()
             const gtype = Array.isArray(cat?.value?.groups) ? `groups(${cat.value.groups.length})` : 'none'
             diag.push(`modelCatalog:ok=${cat?.ok === true} ${gtype}`)
             if (cat && cat.ok && Array.isArray(cat.value?.groups)) {
@@ -7191,13 +7201,19 @@ const ru = {
           try { uiState = smartProvider?.uiState ?? ctx.get?.('uiState') } catch { uiState = undefined }
           let onUIStateChange
           try { onUIStateChange = smartProvider?.onUIStateChange ?? ctx.get?.('onUIStateChange') } catch { onUIStateChange = undefined }
+          // 模型目录 namespace 只在新宿主存在：软探测，不进 inject 白名单，
+          // 避免老宿主加载期因缺失服务被拒。
+          let models
+          try { models = ctx.get?.('remote.models') } catch { models = undefined }
+          if (models === undefined) { try { models = ctx.remote?.models } catch { models = undefined } }
           // 显式透传子服务：即便 slot 框架只把 inject() 返回值交给组件，
-          // llm/session 也一定在手（真机上一版只靠 ctx.remote 传递拿不到）。
+          // llm/session/models 也一定在手（真机上一版只靠 ctx.remote 传递拿不到）。
           return {
             form,
             remote: ctx.remote,
             llm: ctx.remote?.llm,
             session: ctx.remote?.session,
+            models,
             settings: ctx.remote?.settings,
             smartProvider,
             costService: smartProvider,

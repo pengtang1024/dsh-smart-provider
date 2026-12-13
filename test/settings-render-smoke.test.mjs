@@ -935,6 +935,49 @@ test('F: 五个配置组的子组件真实执行均不抛（递归渲染，覆�
   }
 })
 
+test('F2: inject() 透传 models namespace，设置页优先读 remote.models.catalog（0.2.3-alpha.3 迁移）', () => {
+  const { mod } = loadClientModule()
+  const { ctx, store } = makeDataCtx()
+  const models = { catalog: async () => ({ ok: true, value: { groups: [] } }) }
+  ctx.remote.models = models
+  const { spec } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+  assert.equal(props.models, models, 'inject() 未透传 models namespace，新宿主模型目录读不到')
+  assert.ok(props.session, '旧宿主 session namespace 仍需透传以保证回退可用')
+})
+
+test('F3: 模型目录双兼容——新宿主优先 models.catalog()，老宿主回退 session.modelCatalog()', async () => {
+  const setup = async withModels => {
+    const { mod, stub } = loadClientModule({ runEffects: true })
+    const { ctx, store } = makeDataCtx()
+    const calls = { models: 0, session: 0 }
+    ctx.remote.session.modelCatalog = async () => {
+      calls.session++
+      return { ok: true, value: { groups: [{ id: 'route-a', models: [{ id: 'session-model', name: 'S' }] }] } }
+    }
+    if (withModels) {
+      ctx.remote.models = {
+        catalog: async () => {
+          calls.models++
+          return { ok: true, value: { groups: [{ id: 'route-a', models: [{ id: 'models-model', name: 'M' }] }] } }
+        },
+      }
+    }
+    const { spec, component } = bootWith(ctx, store, mod)
+    const props = spec.inject()
+    enterFullView(component, props, stub)
+    await stub.flushEffects()
+    return calls
+  }
+
+  const newer = await setup(true)
+  assert.equal(newer.models, 1, '新宿主应调用 models.catalog()')
+  assert.equal(newer.session, 0, '已有 models.catalog() 时不应再调旧接口')
+
+  const older = await setup(false)
+  assert.equal(older.session, 1, '老宿主应回退 session.modelCatalog()')
+})
+
 /**
  * H: ChainsTab 保存行为回归（行为级，非源码正则）。
  *
