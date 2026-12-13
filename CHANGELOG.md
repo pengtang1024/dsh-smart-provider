@@ -2,6 +2,21 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.5.1
+
+补丁版本（3.5.0 → 3.5.1，2026-12-13）：适配 DSH 0.3.0-rc.1 的模型目录 namespace 迁移，并补齐会话存储包的依赖声明。
+
+### 修复
+
+- **设置页模型发现在新宿主不再静默失效**：宿主自 0.2.3-alpha.3 起把模型目录从 `remote.session.modelCatalog()` 迁到 `remote.models.catalog()`；插件改为优先读新 namespace，0.2.x 老宿主回退旧调用。namespace 经软探测获取、不进 inject 白名单，避免老宿主加载期因缺失服务被拒。
+- **补齐 `dsh-session-store` peer 声明**：代码已实际加载 `@deepseek-ai/dsh-session-store`，但 `peerDependencies` 未声明；按升级指南第 4 步补为 optional peer，同时保留 `dsh-session` 旧兜底给声明范围内的老宿主。
+
+### 验证
+
+- `test/settings-render-smoke.test.mjs`：新增 F2（inject 透传 models namespace）与 F3（真执行 effect，断言新接口优先 / 旧接口回退）两个行为级用例。
+- `npm test` 全量门禁：829/829 通过，退出码 0。
+- 逐版本核对 0.2.0-rc.2 → 0.3.0-rc.1 的 DSH 升级指南：其余变更项与本插件无关；`engines.dsh` 区间已覆盖 0.3.0-rc.1，无需放宽。
+
 ## 3.5.0
 
 功能版本（3.4.1 → 3.5.0，2026-12-12）：「详细设置」重构为**纯配置清单**。用户的口径是「详细设置顾名思义就是详细设置，不是详细描述」——它现在按配置域组织，每一项都是可改动的配置控件，不再是老版本的三 Tab 描述页。另含三项稳定性与判据修复：发现刷新、thinking 回传、免费判据收紧。
