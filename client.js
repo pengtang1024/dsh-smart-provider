@@ -2608,12 +2608,15 @@ const CUSTOM_MODELS = [];
           h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('cost.timelineTitle')),
           timeline.length === 0
             ? h('div', { style: S.muted }, t('cost.detailNone'))
-            : h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 10, minHeight: 48 } },
-              timeline.map(b => h('div', { key: str(b?.day), style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, flex: 1 } },
-                h('div', { style: { ...S.muted, fontSize: 11 } }, String(Number(b?.calls) || 0)),
-                h('div', { style: { width: '100%', height: `${Math.max(4, Math.round((Number(b?.calls) || 0) / maxCalls * 36))}px`, background: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)', borderRadius: 'var(--dsw-radius-sm)' } }),
-                h('div', { style: { ...S.muted, fontSize: 11 } }, str(b?.day).slice(5)),
-              )),
+            // 天数多时按列固定最小宽度并允许横向滚动：此前 flex:1 会把柱子压扁、撑破卡片。
+            : h('div', { style: { overflowX: 'auto', minHeight: 48 } },
+              h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 10, minHeight: 48, minWidth: `${timeline.length * 56}px`, paddingBottom: 2 } },
+                timeline.map(b => h('div', { key: str(b?.day), style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, flex: '1 0 46px', minWidth: 46 } },
+                  h('div', { style: { ...S.muted, fontSize: 11 } }, String(Number(b?.calls) || 0)),
+                  h('div', { style: { width: '100%', height: `${Math.max(4, Math.round((Number(b?.calls) || 0) / maxCalls * 36))}px`, background: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)', borderRadius: 'var(--dsw-radius-sm)' } }),
+                  h('div', { style: { ...S.muted, fontSize: 11 } }, str(b?.day).slice(5)),
+                )),
+              ),
             ),
         ),
         // ③ 按模型/提供商分组
