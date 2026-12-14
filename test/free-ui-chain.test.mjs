@@ -363,34 +363,20 @@ test('P1-1: account ranking knobs are written nested and match the Host field na
   assert.match(accounts, /str\(pick\('tier'\)\) \|\| 'standard'/)
 })
 
-test('P1-2: chain outer keys are Host-valid virtual tiers, never real model ids', () => {
+test('P1-2: automatic discovery uses model exclusions instead of manual smart hops', () => {
   const chainsSrc = readFileSync(join(PKG, 'lib', 'chains.js'), 'utf8')
   const hostMatch = chainsSrc.match(/CHAIN_MODEL_KEYS = new Set\(\[([^\]]+)\]\)/)
   assert.ok(hostMatch, 'Host chain-key whitelist must exist')
   const hostKeys = [...hostMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1])
   assert.deepEqual(hostKeys.slice().sort(), ['balanced', 'cost', 'smart', 'speed'])
-
   const chainsSrcTab = region('function ChainsTab(')
-  const staticChains = region('const STATIC_DEFAULT_CHAINS = {')
-  const staticKeys = [...staticChains.matchAll(/^\s{6}'?([A-Za-z*-]+)'?:\s*\[/gm)].map(m => m[1])
-  assert.deepEqual(staticKeys, ['smart'],
-    'the default chain set must contain only the smart chain')
-
-  // Single-chain editor: no tier dropdown, no add-group control, smart fixed.
-  assert.doesNotMatch(chainsSrcTab, /chainKeyOpts/, 'tier dropdown must be gone')
-  assert.doesNotMatch(chainsSrcTab, /select\([^\n]*g\.model/, 'chain key must not be editable')
-  assert.doesNotMatch(chainsSrcTab, /t\('action\.addChain'\)/, 'group add button must be gone')
-  assert.match(chainsSrcTab, /h\('span', \{ style: S\.badge\(.+?\) \}, t\('virtualModel\.smart'\)\)/,
-    'the only chain head must be the fixed smart tier')
-  assert.match(chainsSrcTab, /const out = \{ smart: chain\.hops\.map/,
-    'save must write exactly { chains: { smart: hops } }')
-  assert.match(client, /const LEGACY_CHAIN_KEYS = \['balanced', 'cost', 'speed', 'auto'\]/)
-  assert.match(client, /addHops\('smart'\)[\s\S]*for \(const key of LEGACY_CHAIN_KEYS\) addHops\(key\)/,
-    'legacy tiers merge smart-first')
-  assert.match(client, /hops\.some\(existing => sameHop\(existing, normalized\)\)/,
-    'duplicate legacy hops are skipped')
-  assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/,
-    'an unconfigured Overview must say auto-discovery, not a bogus chain count')
+  assert.match(chainsSrcTab, /modelPositions/)
+  assert.match(chainsSrcTab, /excludedModels/)
+  assert.match(chainsSrcTab, /checked: !isExcluded/)
+  assert.match(chainsSrcTab, /path: \[\'excludedModels\'\]/)
+  assert.doesNotMatch(chainsSrcTab, /chainKeyOpts|generateHops|batchAdd|dropHop/)
+  assert.doesNotMatch(chainsSrcTab, /const out = \{ smart: chain\.hops\.map/)
+  assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/)
 })
 
 test('P2-1: flat ranking residue, health-off empty state and the real dock slot', () => {

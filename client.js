@@ -1717,13 +1717,20 @@ const CUSTOM_MODELS = [];
       return list
     }
 
-    // Structured chain editor: every hop is a pair of dropdowns, never JSON.
-    function ChainsTab({ t, form, revision, mutate, config, pi, costService }) {
-      const provOpts = providerOptions(pi)
-      // 带 group 归属的模型目录：hop 的 provider 直接收窄这一行的模型候选。
-      const modelOpts = modelCatalog(pi, t)
-      // 一键生成的数据源：只认 Host modelPositions()，读不到就禁用按钮。
+    // Automatic model discovery editor: the Host owns the catalog and ordering.
+    // The user only excludes models; an empty exclusion list means "use everything".
+    // Normalized to the SAME key shape as the draft, otherwise the dirty check
+    // compares `{provider,model}` objects against plain `provider/model` strings
+    // and a freshly loaded config always looks modified.
+    const excludedKeys = value => arr(value)
+      .map(x => typeof x === 'string' ? x : (str(x?.provider) && str(x?.model) ? str(x.provider) + '/' + str(x.model) : ''))
+      .filter(Boolean)
+      .sort()
+    function ChainsTab({ t, revision, mutate, config, costService }) {
       const [posRows, setPosRows] = useState({ status: 'loading', rows: [] })
+      const [excluded, setExcluded] = useState(() => new Set(excludedKeys(config?.excludedModels)))
+      const [savedSig, setSavedSig] = useState(() => stableSig(excludedKeys(config?.excludedModels)))
+      const [msg, setMsg] = useState(null)
       useEffect(() => {
         let alive = true
         const load = async () => {
@@ -1733,7 +1740,7 @@ const CUSTOM_MODELS = [];
             if (res?.ok === true) {
               const value = obj(res.value)
               next = value.enabled === true && Array.isArray(value.rows)
-                ? { status: 'ok', rows: value.rows }
+                ? { status: 'ok', rows: buildAllModelHops(value.rows) }
                 : { status: 'unavailable', rows: [] }
             }
           } catch { next = { status: 'unavailable', rows: [] } }
@@ -1742,329 +1749,72 @@ const CUSTOM_MODELS = [];
         void load()
         return () => { alive = false }
       }, [costService])
-      const allModelHops = buildAllModelHops(posRows.rows)
-      const canGenerate = posRows.status === 'ok' && allModelHops.length > 0
-      // 每行的模型搜索词（key = gi:hi）。刻意不进 groups：否则草稿态指纹
-      // stableSig(groups) 会被纯搜索词弄脏，用户没改任何顺序也提示未保存。
-      const [hopQuery, setHopQuery] = useState({})
-      // hop 勾选（key = gi:hi）；任何结构变更后清空，避免序号漂移删错行。
-      const [selected, setSelected] = useState({})
-      // 拖拽源 {gi,hi}；掉落在同组内才重排，跨组直接忽略。
-      const [drag, setDrag] = useState(null)
-      const selKey = hi => `${hi}`
-      // 批量添加区：折叠 + 搜索词 + 勾选集合（同样不进 groups/dirty）。
-      const [batchOpen, setBatchOpen] = useState({})
-      const [batchQuery, setBatchQuery] = useState({})
-      const [batchPick, setBatchPick] = useState({})
-      // 批量候选 = 全部模型按该组搜索词过滤；provider 归属随行写入 hop。
-      const batchCandidates = gi => filterModelOptions(modelOpts, batchQuery[gi])
-      const pickedOf = gi => {
-        const pick = obj(batchPick[gi])
-        return batchCandidates(gi).filter(o => pick[o.v] === true)
-      }
-      const configured = normalizeChainKeys(config?.chains)
-      // A persisted chains object (even {}) is an explicit setting: empty means
-      // "auto discovery" (0 hops), NOT the built-in example chain. Only a truly
-      // absent config falls back to STATIC_DEFAULT_CHAINS for display. Reusing
-      // that example after a clear would show hops the user never chose and let
-      // a second save silently persist them.
-      const chainsSet = config?.chains !== undefined && config?.chains !== null
-        && typeof config.chains === 'object' && !Array.isArray(config.chains)
-      const displayed = chainsSet ? configured : STATIC_DEFAULT_CHAINS
-      const usingDefault = Object.keys(configured).length === 0
-      const initial = displayed
-      // 一处归一化：初值、config 同步与 dirty 基线必须同形状，否则"没动过"
-      // 会被判成脏（或改动被判成没动）。
-      const normalize = src => Object.entries(obj(src)).map(([model, hops]) => ({
-        model, hops: arr(hops).map(x => ({ provider: str(x?.provider), model: str(x?.model) })),
-      }))
-      const [groups, setGroups] = useState(() => normalize(initial))
-      const configuredChainsSig = stableSig(config?.chains)
-      useEffect(() => { setGroups(normalize(displayed)) }, [configuredChainsSig])
-      const chain = groups[0] || { model: 'smart', hops: [] }
-      const chainIndex = 0
-      // 提示状态是显式 {ok,msg}：早先用正则 /error|失败/i 猜颜色，英文失败
-      // 文案（Save failed）匹配不到就显示成绿色"成功"。
-      const [msg, setMsg] = useState(null)
-      const [rowErrors, setRowErrors] = useState({})
-      // dirty = 当前草稿 vs 打开时快照（顺序无关指纹，键序抖动不算脏）。
-      const baseline = stableSig(normalize(displayed))
-      const dirty = stableSig(groups) !== baseline
-      // 删除两步确认：第一次点变成红字「确认删除？」，3 秒后自动还原（不单击即消失）。
-      const [confirmKey, setConfirmKey] = useState(null)
-      const confirmTimer = useRef(null)
-      const arm = useCallback(key => {
-        setConfirmKey(key)
-        if (confirmTimer.current) clearTimeout(confirmTimer.current)
-        confirmTimer.current = setTimeout(() => setConfirmKey(null), 3000)
-      }, [])
-      useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current) }, [])
-      const update = (gi, fn) => setGroups(prev => prev.map((g, i) => i === gi ? fn(g) : g))
-      // 结构变更（增/删/重排/生成）后清空勾选：序号会漂移，留着会删错行。
-      const clearSelection = () => setSelected({})
-      const moveHop = (gi, hi, dir) => {
-        clearSelection()
-        update(gi, g => {
-          const j = hi + dir
-          if (j < 0 || j >= g.hops.length) return g
-          return { ...g, hops: reorderHops(g.hops, hi, j) }
+      useEffect(() => {
+        setExcluded(new Set(excludedKeys(config?.excludedModels)))
+        setSavedSig(stableSig(excludedKeys(config?.excludedModels)))
+      }, [stableSig(config?.excludedModels ?? [])])
+      const discovered = posRows.rows
+      const current = [...excluded].filter(Boolean).sort()
+      const dirty = stableSig(current) !== savedSig
+      const legacyChains = config?.chains && typeof config.chains === 'object' && Object.keys(config.chains).some(k => arr(config.chains[k]).length)
+      const toggle = hop => {
+        const key = hop.provider + '/' + hop.model
+        setExcluded(prev => {
+          const next = new Set(prev)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
         })
       }
-      const dropHop = (gi, to) => {
-        const from = drag && drag.gi === gi ? drag.hi : -1
-        setDrag(null)
-        if (from < 0) return
-        clearSelection()
-        update(gi, g => ({ ...g, hops: reorderHops(g.hops, from, to) }))
-      }
-      const deleteHop = (gi, hi) => {
-        clearSelection()
-        update(gi, g => ({ ...g, hops: g.hops.filter((_, i) => i !== hi) }))
-      }
-      // 批量删除：只删勾选且真的存在的行；走两步确认（confirmKey = `b${gi}`）。
-      const deleteSelected = gi => {
-        update(gi, g => ({ ...g, hops: g.hops.filter((_, i) => !selected[selKey(gi, i)]) }))
-        clearSelection()
-      }
-      // 一键生成：用 modelPositions 的全部模型替换该组 hops（草稿态，需点保存）。
-      const generateHops = gi => {
-        clearSelection()
-        update(gi, g => ({ ...g, hops: allModelHops.map(x => ({ provider: x.provider, model: x.model })) }))
-      }
-      // 批量添加：把勾选的候选模型（按当前搜索词过滤）追加成 hop。
-      const addPicked = gi => {
-        const picked = pickedOf(gi)
-        if (!picked.length) return
-        clearSelection()
-        update(gi, g => ({ ...g, hops: [...g.hops, ...picked.map(o => ({ provider: str(o.g) || provOpts[0]?.v, model: o.v }))] }))
-        setBatchPick(prev => ({ ...prev, [gi]: {} }))
-      }
-      // 保存前校验：过去空 hop / 空模型的行被 filter 掉还提示"已保存"，
-      // 用户的输入静默消失。现在逐行报出原因并阻止保存。
-      // 注意：整链为空（0 个 hop）不是错误——它等于「未配置」，走自动发现；
-      // 由 save() 直接写 {} 恢复自动，不经这里。
-      const validate = () => {
-        const problems = {}
-        if (!str(chain.model)) problems[0] = t('chains.errNoModel')
-        else {
-          const badHop = chain.hops.findIndex(h => !str(h.provider) || !str(h.model))
-          if (badHop >= 0) problems[0] = fmt(t, 'chains.errEmptyHop', { step: badHop + 1 })
+      const save = async (reset = false) => {
+        const value = reset ? [] : current.map(key => {
+          const slash = key.indexOf('/')
+          return { provider: key.slice(0, slash), model: key.slice(slash + 1) }
+        })
+        const ops = [{ op: 'set', path: ['excludedModels'], value }]
+        if (reset || legacyChains) ops.push({ op: 'set', path: ['chains'], value: {} })
+        const result = await mutate(ops, revision)
+        const ok = result === true || result?.ok === true
+        setMsg({ ok, msg: ok ? (reset ? t('chains.resetDone') : t('action.saved')) : t('error.saveFailed') })
+        if (ok) {
+          setExcluded(new Set(value.map(x => x.provider + '/' + x.model)))
+          setSavedSig(stableSig(value))
         }
-        return problems
-      }
-      const save = async () => {
-        setRowErrors({})
-        // 空链 = 自动发现：写入 {}（Host 视为未配置并立即重跑发现，无需重启），
-        // 与「恢复默认」按钮同一语义，不再报红。
-        if (!chain.hops.length) {
-          const r = await mutate([{ op: 'set', path: ['chains'], value: {} }], revision)
-          const ok = r?.ok === true
-          setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
-          if (ok) { setGroups([]); clearSelection() }
-          return
-        }
-        const problems = validate()
-        setRowErrors(problems)
-        const bad = Object.keys(problems).length
-        if (bad > 0) {
-          setMsg({ ok: false, msg: fmt(t, 'chains.errBlocked', { n: bad }) })
-          return
-        }
-        const out = { smart: chain.hops.map(h => ({ provider: h.provider, model: h.model })) }
-        const r = await mutate([{ op: 'set', path: ['chains'], value: out }], revision)
-        const ok = r?.ok === true
-        // 用户文案短而明确；form/state 这类内部串进折叠诊断（item 5）。
-        setMsg({ ok, msg: ok ? t('action.saved') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
-      }
-      // 恢复默认：Host 契约（lib/chains.js normalizeChains:366-386）—— chains 传
-      // undefined / null / {} 都会归一到 DEFAULT_CHAINS（{smart: []}）并走自动发现。
-      // 所以这里写 {} （不需要、也不去赌 set undefined 的语义），成功才提示已清空。
-      const clearCustom = async () => {
-        setConfirmKey(null)
-        const r = await mutate([{ op: 'set', path: ['chains'], value: {} }], revision)
-        const ok = r?.ok === true
-        setMsg({ ok, msg: ok ? t('chains.cleared') : t('error.saveFailed'), detail: ok ? '' : str(r?.detail) })
-        if (ok) { setGroups([]); clearSelection() }
-      }
-      // 链头：固定 smart 键 + 一键生成 + 恢复默认；偏差偏置复用现有排名策略控件。
-      // 一键按「模型定位」全部模型生成备用顺序：两段确认后仍只是草稿态。
-      const renderGenerateBtn = gi => h('button', {
-        type: 'button',
-        style: { ...S.btn, opacity: canGenerate ? 1 : 0.6, cursor: canGenerate ? 'pointer' : 'default' },
-        disabled: !canGenerate,
-        title: canGenerate ? fmt(t, 'chains.generateCount', { n: allModelHops.length }) : t('chains.generateDisabled'),
-        onClick: () => { if (canGenerate) arm(`gen${gi}`) },
-      }, t('chains.generateAll'))
-      const renderGenerateConfirm = gi => h('button', {
-        type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-        onClick: () => { setConfirmKey(null); generateHops(gi) },
-      }, t('chains.generateConfirm'))
-      // 批量添加区：可折叠，候选按搜索词过滤；勾选的模型一次加入多个 hop。
-      const renderBatch = gi => {
-        const picked = pickedOf(gi)
-        const candidates = batchCandidates(gi)
-        const open = batchOpen[gi] === true
-        return h('div', { style: S.batchBox },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
-            h('button', {
-              type: 'button', style: S.btn,
-              onClick: () => setBatchOpen(p => ({ ...p, [gi]: !open })),
-              'aria-expanded': open,
-            }, (open ? '▾ ' : '▸ ') + fmt(t, 'chains.batchAdd', { n: candidates.length })),
-            open
-              ? h('input', {
-                type: 'search', value: str(batchQuery[gi]), style: { ...S.input, minWidth: 140 },
-                'aria-label': t('chains.searchPlaceholder'),
-                placeholder: t('chains.searchPlaceholder'),
-                onChange: e => setBatchQuery(p => ({ ...p, [gi]: e.target.value })),
-              })
-              : null,
-            open ? h('button', {
-              type: 'button', style: S.btn,
-              onClick: () => setBatchPick(p => ({
-                ...p,
-                [gi]: Object.fromEntries(candidates.map(o => [o.v, true])),
-              })),
-            }, t('chains.batchSelectAll')) : null,
-            open ? h('button', {
-              type: 'button', style: S.btn,
-              onClick: () => setBatchPick(p => ({ ...p, [gi]: {} })),
-            }, t('chains.batchClear')) : null,
-            open ? h('button', {
-              type: 'button', style: S.primary, disabled: picked.length === 0,
-              onClick: () => addPicked(gi),
-            }, fmt(t, 'chains.batchAddConfirm', { n: picked.length })) : null,
-          ),
-          open
-            ? h('div', { style: S.batchList },
-              candidates.length
-                ? candidates.map(o => h('label', { key: o.v, style: S.checkLabel },
-                  h('input', {
-                    type: 'checkbox', checked: obj(batchPick[gi])[o.v] === true,
-                    onChange: e => setBatchPick(p => ({
-                      ...p, [gi]: { ...obj(p[gi]), [o.v]: e.target.checked },
-                    })),
-                  }),
-                  h('span', null, o.v),
-                ))
-                : h('div', { style: S.muted }, t('chains.batchEmpty')))
-            : null,
-        )
-      }
-      // hop 编辑行：搜索框 + provider 收窄 + 勾选 + 拖动 + ↑↓ 回退 + 两步删除。
-      const renderHop = (gi, hop, hi, bordered) => {
-        const query = str(hopQuery[selKey(gi, hi)])
-        const rowOpts = withSelected(
-          filterModelOptions(narrowByProvider(modelOpts, hop.provider), query),
-          hop.model,
-          hop.model,
-        )
-        const checked = selected[selKey(gi, hi)] === true
-        return h('div', {
-          key: hi,
-          style: { ...S.step, ...(bordered ? { borderBottom: '1px solid var(--dsw-alias-border-l1)' } : {}) },
-          draggable: true,
-          onDragStart: () => setDrag({ gi, hi }),
-          onDragOver: e => { if (e && e.preventDefault) e.preventDefault() },
-          onDrop: e => { if (e && e.preventDefault) e.preventDefault(); dropHop(gi, hi) },
-          onDragEnd: () => setDrag(null),
-        },
-          h('span', { style: S.dragHandle, title: t('chains.dragHint'), 'aria-hidden': 'true' }, '⠿'),
-          h('input', {
-            type: 'checkbox', checked,
-            'aria-label': fmt(t, 'chains.selectHop', { n: hi + 1 }),
-            onChange: e => setSelected(p => ({ ...p, [selKey(gi, hi)]: e.target.checked })),
-          }),
-          h('span', { style: S.stepNum }, String(hi + 1)),
-          select(provOpts, hop.provider, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, provider: v } : h) })), t('field.provider')),
-          // 搜索只裁剪这一行的模型下拉，不写 groups（不影响 dirty）。
-          h('input', {
-            type: 'search', value: query, style: { ...S.input, ...S.stepSearch },
-            placeholder: t('chains.searchPlaceholder'),
-            'aria-label': t('chains.searchPlaceholder'),
-            onChange: e => setHopQuery(p => ({ ...p, [selKey(gi, hi)]: e.target.value })),
-          }),
-          select(rowOpts, hop.model, v => update(gi, x => ({ ...x, hops: x.hops.map((h, i) => i === hi ? { ...h, model: v } : h) })), t('field.model')),
-          h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, -1), title: t('chains.moveUp') }, '↑'),
-          h('button', { type: 'button', style: S.btn, onClick: () => moveHop(gi, hi, 1), title: t('chains.moveDown') }, '↓'),
-          confirmKey === `h${gi}-${hi}`
-            ? h('button', {
-              type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-              onClick: () => { setConfirmKey(null); deleteHop(gi, hi) },
-            }, t('action.confirmDelete'))
-            : h('button', { type: 'button', style: S.btn, onClick: () => arm(`h${gi}-${hi}`) }, '×'),
-        )
-      }
-      const renderHops = (gi, g) => {
-        const selectedCount = g.hops.filter((_, hi) => selected[selKey(gi, hi)] === true).length
-        return h('div', null,
-          ...g.hops.map((hop, hi) => renderHop(gi, hop, hi, gi === 0)),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-            h('button', {
-              type: 'button', style: S.btn,
-              onClick: () => update(gi, x => ({ ...x, hops: [...x.hops, { provider: provOpts[0]?.v, model: modelOpts[0]?.v }] })),
-            }, t('action.addHop')),
-            h('button', {
-              type: 'button', style: S.btn, disabled: selectedCount === 0,
-              onClick: () => setSelected({}),
-            }, t('chains.selectClear')),
-            confirmKey === `b${gi}`
-              ? h('button', {
-                type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                onClick: () => { setConfirmKey(null); deleteSelected(gi) },
-              }, fmt(t, 'chains.confirmDeleteSelected', { n: selectedCount }))
-              : h('button', {
-                type: 'button', style: S.btn, disabled: selectedCount === 0,
-                onClick: () => { if (selectedCount > 0) arm(`b${gi}`) },
-              }, fmt(t, 'chains.deleteSelected', { n: selectedCount })),
-          ),
-          renderBatch(gi),
-        )
       }
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
         h('div', { style: S.hero },
-          h('div', { style: S.heroTitle }, t('chains.plainTitle')),
-          h('div', { style: S.heroText }, t('chains.plainExplain')),
+          h('div', { style: S.heroTitle }, t('chains.discoveryTitle')),
+          h('div', { style: S.heroText }, t('chains.discoveryExplain')),
         ),
-        // 卡片头：保存入口 + 未保存标记。不展开任何 <details> 也能看到。
+        legacyChains ? h('div', { style: { ...S.muted, padding: 8, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 6 } }, t('chains.legacyNotice')) : null,
         h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--dsw-alias-border-l1)', paddingBottom: 10 } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
             h('span', { style: S.sectionTitle }, t('chains.cardTitle')),
+            h('span', { style: S.badge('var(--dsw-alias-label-secondary)') }, t('virtualModel.smart')),
             dirty ? h('span', { style: S.unsaved }, t('card.unsaved')) : null,
           ),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
             msg ? h('span', { style: msg.ok ? S.ok : S.err }, msg.msg) : null,
-            // 恢复自动发现：二次确认，只有确认后才真写（写 {} 而不是 undefined）。
-            confirmKey === 'chains-clear'
-              ? h('button', {
-                type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                onClick: clearCustom,
-              }, t('chains.clearConfirm'))
-              : h('button', { type: 'button', style: S.btn, onClick: () => arm('chains-clear') }, t('chains.clearCustom')),
-            h('button', { type: 'button', style: S.primary, onClick: save }, t('action.save')),
+            h('button', { type: 'button', style: S.btn, onClick: () => { void save(true) } }, t('chains.resetAll')),
+            h('button', { type: 'button', style: S.primary, disabled: !dirty, onClick: () => { void save(false) } }, t('action.save')),
           ),
         ),
-        // 清空提示与空态合并成一行短句；折叠只改 DOM，不碰 groups/dirty/stableSig。
-        h('div', { style: { ...S.muted, fontSize: 11 } }, usingDefault ? t('chains.hintShort') : t('chains.clearHint')),
-        h('div', { style: { ...S.muted, fontSize: 11 } }, t('chains.biasHint')),
-        // 一键生成的数据源说明：读不到 modelPositions 时明说并禁用，绝不造顺序。
-        canGenerate
-          ? h('div', { style: { ...S.muted, fontSize: 11 } }, fmt(t, 'chains.generateHint', { n: allModelHops.length }))
-          : h('div', { style: { ...S.muted, fontSize: 11 } },
-            posRows.status === 'loading' ? t('chains.generateLoading') : t('chains.generateDisabled')),
-        msg && msg.detail ? h(DiagDetails, { t, lines: [`save: ${msg.detail}`], failed: true }) : null,
-        h('div', { style: S.card },
-          h('div', { style: S.row },
-            h('span', { style: S.label }, t('chains.modelLabel')),
-            h('span', { style: S.badge('var(--dsw-alias-label-secondary)') }, t('virtualModel.smart')),
-            confirmKey === `gen${chainIndex}` ? renderGenerateConfirm(chainIndex) : renderGenerateBtn(chainIndex),
+        posRows.status === 'loading' ? h('div', { style: S.muted }, t('chains.discoveryLoading'))
+          : posRows.status !== 'ok' ? h('div', { style: S.muted }, t('chains.discoveryUnavailable'))
+          : h('div', { style: S.card },
+            h('div', { style: { ...S.muted, marginBottom: 8 } }, fmt(t, 'chains.discoveryCount', { n: discovered.length })),
+            discovered.length ? discovered.map(hop => {
+              const key = hop.provider + '/' + hop.model
+              const isExcluded = excluded.has(key)
+              return h('label', { key, style: { ...S.row, opacity: isExcluded ? 0.55 : 1, cursor: 'pointer' } },
+                h('input', { type: 'checkbox', checked: !isExcluded, onChange: () => toggle(hop), 'aria-label': fmt(t, 'chains.modelToggle', { model: hop.model }) }),
+                h('span', { style: { flex: 1 } }, hop.model),
+                h('span', { style: S.muted }, hop.provider),
+              )
+            }) : h('div', { style: S.muted }, t('chains.discoveryEmpty')),
           ),
-          renderHops(chainIndex, chain),
-          rowErrors[chainIndex] ? h('div', { style: S.err }, rowErrors[chainIndex]) : null,
-        ),
       )
     }
-
 
     // Volatile advanced parameters (schema.js): timeout / fallback cap+budget /
     // cost ledger dir+enabled. They live at the config ROOT, not under
@@ -2366,7 +2116,7 @@ const CUSTOM_MODELS = [];
       const modelOpts = modelOptions(pi, t)
       const configuredAccounts = arr(config?.accounts)
       const blankAccount = () => ({
-        id: '', provider: provOpts[0]?.v, credentialRef: '', models: [modelOpts[0]?.v],
+        id: '', provider: provOpts[0]?.v, credentialRef: '', models: [modelOpts[0]?.v], enabled: true,
         tier: 'standard', speedTier: 'normal', priceTier: 'mid', costModel: 'metered', quotaCost: '', priority: 0,
         poolStrategy: '', priceMultiplier: undefined,
       })
@@ -2401,6 +2151,7 @@ const CUSTOM_MODELS = [];
           provider: str(raw.provider) || provOpts[0]?.v,
           credentialRef: str(raw.credentialRef),
           models: arr(raw.models).length ? arr(raw.models) : [modelOpts[0]?.v],
+          enabled: raw.enabled !== false,
           tier: str(pick('tier')) || 'standard',
           speedTier: str(pick('speedTier')) || 'normal',
           priceTier: str(pick('priceTier')) || 'mid',
@@ -2515,6 +2266,7 @@ const CUSTOM_MODELS = [];
           if (!id) return
           // 只在用户真的填了引用名时才写 credentialRef（留空 = 用 DSH 已登录账号）。
           const row = { ...obj(r), id, provider, models: r.models }
+          row.enabled = r.enabled !== false
           if (r.credentialRef) row.credentialRef = r.credentialRef
           else delete row.credentialRef
           // The Host only reads account.ranking.* (lib/account-pool.js). Write
@@ -2637,6 +2389,16 @@ const CUSTOM_MODELS = [];
                 }),
                 h('datalist', { id: `cred-refs-${i}` },
                   credentialChoices.filter(Boolean).map(c => h('option', { key: c, value: c }))),
+              ),
+            ),
+            h('div', { style: S.row },
+              h('span', { style: S.label }, t('account.enabled')),
+              h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                h('input', {
+                  type: 'checkbox', checked: r.enabled !== false,
+                  onChange: e => update(i, x => ({ ...x, enabled: e.target.checked })),
+                }),
+                t('account.enabledHelp'),
               ),
             ),
             h('div', { style: { ...S.row, alignItems: 'flex-start' } },
@@ -4311,7 +4073,7 @@ const CUSTOM_MODELS = [];
             ),
             // 3) 链路：自动发现 / 自定义链路编辑器。
             group('chains', 'detail.group.chains', chainsOpen, setChainsOpen,
-              h(ChainsTab, { t, form, revision, mutate, config, pi, costService: activeCostService }),
+              h(ChainsTab, { t, revision, mutate, config, costService: activeCostService }),
             ),
             // 4) 账号池：账号增删与每账号的上报声明。
             group('accounts', 'detail.group.accounts', accountsOpen, setAccountsOpen,
@@ -4814,6 +4576,7 @@ const CUSTOM_MODELS = [];
       'account.costMetered': '按量付费', 'account.costSubscription': '订阅制（额度）', 'account.costFree': '免费',
       'account.quotaCost': '额度消耗代价', 'account.quotaCostHelp': '0~1：一次订阅额度消耗相当于多少份按量成本，越小越优先。',
       'account.priceMultiplier': '价格倍率（0 = 免费）',
+      'account.enabled': '账号启用', 'account.enabledHelp': '关闭后不参与路由，但仍保留在账号池中。',
       'account.priceMultiplierHelp': '留空 = 默认 1；0 表示这个账号免费；0.8 表示八折。只接受 ≥0 的数字，填错会自动按 1 并提示。',
       'account.priceMultiplierPh': '默认 1',
       'account.priceMultiplierInvalid': '价格倍率「{value}」无效，已按 1 保存（只接受 ≥0 的数字）。',
@@ -4904,7 +4667,8 @@ const CUSTOM_MODELS = [];
       'defaultEffort.title': '虚拟模型思考强度', 'defaultEffort.label': '默认强度',
       'defaultEffort.autoOption': '自动（推荐）', 'defaultEffort.help': '推荐保持自动，由系统按所选虚拟模型与任务内容动态决定；手动档（关闭/低/中/高/极高）仍可选，但会覆盖自动判断。',
       'chains.cardTitle': '链路（模型的备用顺序）',
-      'chains.biasHint': '省钱/速度等偏置由上方「账号池 + 择优」里的排名策略控制，这里只排备用顺序。',
+      'chains.discoveryTitle': '自动发现模型', 'chains.discoveryExplain': '系统默认发现并自动排序；取消勾选表示排除这个模型。', 'chains.discoveryLoading': '正在读取模型目录…', 'chains.discoveryUnavailable': '模型目录暂时不可用，未写入任何猜测结果。', 'chains.discoveryEmpty': '暂时没有发现可用模型。', 'chains.discoveryCount': '已发现 {n} 个模型', 'chains.modelToggle': '启用模型 {model}', 'chains.resetAll': '重置为全部启用', 'chains.resetDone': '已重置：恢复全部自动发现模型', 'chains.legacyNotice': '检测到旧的手工链路；保存或重置后将切换为自动发现。',
+            'chains.biasHint': '省钱/速度等偏置由上方「账号池 + 择优」里的排名策略控制，这里只排备用顺序。',
       'chains.plainTitle': '模型的备用顺序',
       'chains.plainExplain': '智能路由会按下面的顺序尝试：从上到下，不行就自动换下一个。这些都是你已经在 DSH 里配置好的模型，不用另外设置。',
       'accounts.cardTitle': '账号池 + 择优',
@@ -5119,6 +4883,7 @@ const en = {
       'account.costMetered': 'Metered', 'account.costSubscription': 'Subscription (quota)', 'account.costFree': 'Free',
       'account.quotaCost': 'Quota cost', 'account.quotaCostHelp': '0–1: how much one quota unit costs relative to metered pricing. Lower ranks first.',
       'account.priceMultiplier': 'Price multiplier (0 = free)',
+      'account.enabled': 'Account enabled', 'account.enabledHelp': 'Disabled accounts stay visible but are excluded from routing.',
       'account.priceMultiplierHelp': 'Blank = default 1; 0 = free account; 0.8 = 20% off. Only numbers ≥0 are accepted; invalid values fall back to 1.',
       'account.priceMultiplierPh': 'default 1',
       'account.priceMultiplierInvalid': 'Price multiplier "{value}" is invalid — saved as 1 (numbers ≥0 only).',
@@ -5209,7 +4974,8 @@ const en = {
       'defaultEffort.title': 'Virtual model reasoning effort', 'defaultEffort.label': 'Default effort',
       'defaultEffort.autoOption': 'Auto (Recommended)', 'defaultEffort.help': 'Recommended: keep Auto so the system decides dynamically from the selected virtual model and task content. Manual levels (Off/Low/Medium/High/Max) remain selectable but override automatic judgment.',
       'chains.cardTitle': 'Chains (model fallback order)',
-      'chains.biasHint': 'Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order.',
+      'chains.discoveryTitle': 'Discovered models', 'chains.discoveryExplain': 'Models are discovered and ordered automatically. Uncheck a model to exclude it.', 'chains.discoveryLoading': 'Reading the model catalog…', 'chains.discoveryUnavailable': 'The model catalog is unavailable right now; nothing was guessed.', 'chains.discoveryEmpty': 'No usable model discovered yet.', 'chains.discoveryCount': '{n} model(s) discovered', 'chains.modelToggle': 'Enable model {model}', 'chains.resetAll': 'Reset to all enabled', 'chains.resetDone': 'Reset: every discovered model is enabled again', 'chains.legacyNotice': 'A legacy manual chain is configured; saving or resetting switches to automatic discovery.',
+            'chains.biasHint': 'Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order.',
       'chains.plainTitle': 'Model fallback order',
       'chains.plainExplain': 'Smart routing tries these in order: top to bottom, switching automatically if one fails. These are models you already configured in DSH — nothing extra to set.',
       'accounts.cardTitle': 'Accounts + ranking',
@@ -5450,6 +5216,7 @@ const de = {
       'account.quotaCost': 'Kontingentkosten',
       'account.quotaCostHelp': '0–1: Kosten einer Kontingenteinheit im Vergleich zum Verbrauchspreis. Niedrigere Werte werden zuerst gewählt.',
       'account.priceMultiplier': 'Preisfaktor (0 = kostenlos)',
+      'account.enabled': 'Konto aktiviert', 'account.enabledHelp': 'Deaktivierte Konten bleiben sichtbar, werden aber nicht geroutet.',
       'account.priceMultiplierHelp': 'Leer = Standard 1; 0 = kostenloses Konto; 0,8 = 20 % Rabatt. Nur Zahlen ≥ 0 sind zulässig; ungültige Werte fallen auf 1 zurück.',
       'account.priceMultiplierPh': 'Standard 1',
       'account.priceMultiplierInvalid': 'Preisfaktor „{value}“ ist ungültig – als 1 gespeichert (nur Zahlen ≥ 0).',
@@ -5552,7 +5319,8 @@ const de = {
       'defaultEffort.title': 'Denkaufwand des virtuellen Modells', 'defaultEffort.label': 'Standardaufwand',
       'defaultEffort.autoOption': 'Automatisch (Empfohlen)', 'defaultEffort.help': 'Empfohlen: Automatisch belassen, damit das System dynamisch anhand des gewaehlten virtuellen Modells und des Aufgabeninhalts entscheidet. Manuelle Stufen (Aus/Niedrig/Mittel/Hoch/Maximal) bleiben waehlbar, ueberschreiben aber die automatische Entscheidung.',
       'chains.cardTitle': 'Ketten (Reihenfolge der Modell-Fallbacks)',
-      'chains.biasHint': 'Kosten-/Geschwindigkeits-Präferenz wird über die Ranking-Strategie in „Kontopool + Auswahl“ oben gesteuert; hier wird nur die Fallback-Reihenfolge festgelegt.',
+      'chains.discoveryTitle': 'Erkannte Modelle', 'chains.discoveryExplain': 'Modelle werden automatisch erkannt und sortiert. Häkchen entfernen, um ein Modell auszuschließen.', 'chains.discoveryLoading': 'Modellkatalog wird gelesen…', 'chains.discoveryUnavailable': 'Der Modellkatalog ist derzeit nicht verfügbar; es wurde nichts erfunden.', 'chains.discoveryEmpty': 'Noch kein nutzbares Modell erkannt.', 'chains.discoveryCount': '{n} Modell(e) erkannt', 'chains.modelToggle': 'Modell {model} aktivieren', 'chains.resetAll': 'Alle wieder aktivieren', 'chains.resetDone': 'Zurückgesetzt: alle erkannten Modelle sind wieder aktiv', 'chains.legacyNotice': 'Eine alte manuelle Kette ist konfiguriert; Speichern oder Zurücksetzen schaltet auf automatische Erkennung um.',
+            'chains.biasHint': 'Kosten-/Geschwindigkeits-Präferenz wird über die Ranking-Strategie in „Kontopool + Auswahl“ oben gesteuert; hier wird nur die Fallback-Reihenfolge festgelegt.',
       'chains.plainTitle': 'Reihenfolge der Modell-Fallbacks',
       'chains.plainExplain': 'Smart-Routing probt diese Modelle in der Reihenfolge von oben nach unten und wechselt bei Ausfall automatisch. Es handelt sich um Modelle, die Sie bereits in DSH konfiguriert haben – nichts weiter einzustellen.',
       'accounts.cardTitle': 'Kontopool + Rangfolge',
@@ -5840,6 +5608,7 @@ const es = {
       'account.quotaCost': 'Coste de cuota',
       'account.quotaCostHelp': '0–1: cuánto cuesta una unidad de cuota frente al precio por consumo. Los más bajos van primero.',
       'account.priceMultiplier': 'Multiplicador de precio (0 = gratis)',
+      'account.enabled': 'Cuenta habilitada', 'account.enabledHelp': 'Las cuentas deshabilitadas siguen visibles, pero no participan en el enrutamiento.',
       'account.priceMultiplierHelp': 'Vacío = 1 por defecto; 0 = cuenta gratuita; 0,8 = 20 % de descuento. Solo se aceptan números ≥ 0; los valores no válidos vuelven a 1.',
       'account.priceMultiplierPh': '1 por defecto',
       'account.priceMultiplierInvalid': 'El multiplicador «{value}» no es válido: se guardó como 1 (solo números ≥ 0).',
@@ -5942,7 +5711,8 @@ const es = {
       'defaultEffort.title': 'Nivel de razonamiento del modelo virtual', 'defaultEffort.label': 'Nivel predeterminado',
       'defaultEffort.autoOption': 'Automático (Recomendado)', 'defaultEffort.help': 'Recomendado: mantener Automático para que el sistema decida dinámicamente según el modelo virtual elegido y el contenido de la tarea. Los niveles manuales (Desactivado/Bajo/Medio/Alto/Máximo) siguen disponibles, pero sustituyen la decisión automática.',
       'chains.cardTitle': 'Cadenas (orden de respaldo de modelos)',
-      'chains.biasHint': 'El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo.',
+      'chains.discoveryTitle': 'Modelos detectados', 'chains.discoveryExplain': 'Los modelos se detectan y ordenan automáticamente. Desmarca un modelo para excluirlo.', 'chains.discoveryLoading': 'Leyendo el catálogo de modelos…', 'chains.discoveryUnavailable': 'El catálogo de modelos no está disponible ahora; no se inventó nada.', 'chains.discoveryEmpty': 'Aún no se ha detectado ningún modelo utilizable.', 'chains.discoveryCount': '{n} modelo(s) detectado(s)', 'chains.modelToggle': 'Activar el modelo {model}', 'chains.resetAll': 'Restablecer todo activado', 'chains.resetDone': 'Restablecido: todos los modelos detectados vuelven a estar activos', 'chains.legacyNotice': 'Hay una cadena manual antigua configurada; guardar o restablecer cambia a la detección automática.',
+            'chains.biasHint': 'El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo.',
       'chains.plainTitle': 'Orden de respaldo de modelos',
       'chains.plainExplain': 'El enrutamiento inteligente prueba estos modelos de arriba abajo y cambia automáticamente si uno falla. Son modelos que ya configuraste en DSH: no hay nada más que ajustar.',
       'accounts.cardTitle': 'Grupo de cuentas + orden',
@@ -6204,6 +5974,7 @@ const es = {
       'account.costMetered': 'À l’usage', 'account.costSubscription': 'Abonnement (quota)', 'account.costFree': 'Gratuit',
       'account.quotaCost': 'Coût du quota', 'account.quotaCostHelp': '0–1 : coût d’une unité de quota par rapport à la facturation à l’usage. Les valeurs les plus basses sont privilégiées.',
       'account.priceMultiplier': 'Multiplicateur de prix (0 = gratuit)',
+      'account.enabled': 'Compte activé', 'account.enabledHelp': 'Les comptes désactivés restent visibles mais sont exclus du routage.',
       'account.priceMultiplierHelp': 'Vide = 1 par défaut ; 0 = compte gratuit ; 0,8 = 20 % de réduction. Seuls les nombres ≥ 0 sont acceptés ; une valeur invalide est remplacée par 1.',
       'account.priceMultiplierPh': '1 par défaut',
       'account.priceMultiplierInvalid': 'Le multiplicateur de prix « {value} » est invalide — enregistré comme 1 (nombres ≥ 0 uniquement).',
@@ -6294,7 +6065,8 @@ const es = {
       'defaultEffort.title': 'Niveau de raisonnement du modèle virtuel', 'defaultEffort.label': 'Niveau par défaut',
       'defaultEffort.autoOption': 'Automatique (Recommandé)', 'defaultEffort.help': 'Recommandé : garder Automatique pour que le système décide dynamiquement selon le modèle virtuel choisi et le contenu de la tâche. Les niveaux manuels (Désactivé/Faible/Moyen/Élevé/Maximal) restent disponibles, mais remplacent la décision automatique.',
       'chains.cardTitle': 'Chaînes (ordre de repli des modèles)',
-      'chains.biasHint': 'Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli.',
+      'chains.discoveryTitle': 'Modèles détectés', 'chains.discoveryExplain': 'Les modèles sont détectés et triés automatiquement. Décochez un modèle pour l’exclure.', 'chains.discoveryLoading': 'Lecture du catalogue de modèles…', 'chains.discoveryUnavailable': 'Le catalogue de modèles est indisponible pour le moment ; rien n’a été inventé.', 'chains.discoveryEmpty': 'Aucun modèle utilisable détecté pour l’instant.', 'chains.discoveryCount': '{n} modèle(s) détecté(s)', 'chains.modelToggle': 'Activer le modèle {model}', 'chains.resetAll': 'Tout réactiver', 'chains.resetDone': 'Réinitialisé : tous les modèles détectés sont de nouveau actifs', 'chains.legacyNotice': 'Une ancienne chaîne manuelle est configurée ; enregistrer ou réinitialiser bascule sur la détection automatique.',
+            'chains.biasHint': 'Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli.',
       'chains.plainTitle': 'Ordre de repli des modèles',
       'chains.plainExplain': 'Le routage intelligent essaie ces modèles de haut en bas et bascule automatiquement en cas d’échec. Ce sont des modèles déjà configurés dans DSH — rien de plus à régler.',
       'accounts.cardTitle': 'Comptes et classement',
@@ -6510,6 +6282,7 @@ const es = {
       'account.costMetered': 'Por uso', 'account.costSubscription': 'Assinatura (cota)', 'account.costFree': 'Gratuito',
       'account.quotaCost': 'Custo da cota', 'account.quotaCostHelp': '0–1: quanto uma unidade de cota custa em relação à cobrança por uso. Valores menores são preferidos.',
       'account.priceMultiplier': 'Multiplicador de preço (0 = gratuito)',
+      'account.enabled': 'Conta ativada', 'account.enabledHelp': 'Contas desativadas continuam visíveis, mas ficam fora do roteamento.',
       'account.priceMultiplierHelp': 'Em branco = 1 por padrão; 0 = conta gratuita; 0,8 = 20% de desconto. Somente números ≥ 0 são aceitos; valores inválidos voltam a 1.',
       'account.priceMultiplierPh': 'padrão 1',
       'account.priceMultiplierInvalid': 'Multiplicador de preço "{value}" é inválido — salvo como 1 (apenas números ≥ 0).',
@@ -6600,7 +6373,8 @@ const es = {
       'defaultEffort.title': 'Nível de raciocínio do modelo virtual', 'defaultEffort.label': 'Nível padrão',
       'defaultEffort.autoOption': 'Automático (Recomendado)', 'defaultEffort.help': 'Recomendado: manter Automático para que o sistema decida dinamicamente pelo modelo virtual escolhido e pelo conteúdo da tarefa. Os níveis manuais (Desativado/Baixo/Médio/Alto/Máximo) continuam disponíveis, mas substituem a decisão automática.',
       'chains.cardTitle': 'Cadeias (ordem de alternância dos modelos)',
-      'chains.biasHint': 'A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância.',
+      'chains.discoveryTitle': 'Modelos descobertos', 'chains.discoveryExplain': 'Os modelos são descobertos e ordenados automaticamente. Desmarque um modelo para excluí-lo.', 'chains.discoveryLoading': 'Lendo o catálogo de modelos…', 'chains.discoveryUnavailable': 'O catálogo de modelos está indisponível agora; nada foi inventado.', 'chains.discoveryEmpty': 'Nenhum modelo utilizável descoberto ainda.', 'chains.discoveryCount': '{n} modelo(s) descoberto(s)', 'chains.modelToggle': 'Ativar o modelo {model}', 'chains.resetAll': 'Restaurar tudo ativado', 'chains.resetDone': 'Restaurado: todos os modelos descobertos voltaram a estar ativos', 'chains.legacyNotice': 'Há uma cadeia manual antiga configurada; salvar ou restaurar muda para a descoberta automática.',
+            'chains.biasHint': 'A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância.',
       'chains.plainTitle': 'Ordem de alternância dos modelos',
       'chains.plainExplain': 'O roteamento inteligente tenta estes modelos de cima para baixo e troca automaticamente se um falhar. São modelos que você já configurou no DSH — nada mais a ajustar.',
       'accounts.cardTitle': 'Contas e classificação',
@@ -6841,6 +6615,7 @@ const ru = {
       'account.quotaCost': 'Стоимость квоты',
       'account.quotaCostHelp': '0–1: насколько одна единица квоты дороже цены по токенам. Меньшие значения идут первыми.',
       'account.priceMultiplier': 'Множитель цены (0 = бесплатно)',
+      'account.enabled': 'Аккаунт включён', 'account.enabledHelp': 'Отключённые аккаунты остаются видимыми, но исключаются из маршрутизации.',
       'account.priceMultiplierHelp': 'Пусто = 1 по умолчанию; 0 = бесплатный аккаунт; 0,8 = скидка 20 %. Принимаются только числа ≥ 0; некорректные значения заменяются на 1.',
       'account.priceMultiplierPh': 'по умолчанию 1',
       'account.priceMultiplierInvalid': 'Множитель цены «{value}» некорректен — сохранено как 1 (только числа ≥ 0).',
@@ -6943,7 +6718,8 @@ const ru = {
       'defaultEffort.title': 'Уровень рассуждений виртуальной модели', 'defaultEffort.label': 'Уровень по умолчанию',
       'defaultEffort.autoOption': 'Авто (Рекомендуется)', 'defaultEffort.help': 'Рекомендуется: оставить Авто, чтобы система динамически выбирала уровень по виртуальной модели и содержимому задачи. Ручные уровни (Выключено/Низкий/Средний/Высокий/Максимальный) остаются доступными, но переопределяют автоматический выбор.',
       'chains.cardTitle': 'Цепочки (порядок резервирования моделей)',
-      'chains.biasHint': 'Смещение по стоимости/скорости задаётся стратегией ранжирования в разделе «Пул аккаунтов + выбор» выше; здесь указывается только порядок резервирования.',
+      'chains.discoveryTitle': 'Найденные модели', 'chains.discoveryExplain': 'Модели находятся и сортируются автоматически. Снимите флажок, чтобы исключить модель.', 'chains.discoveryLoading': 'Чтение каталога моделей…', 'chains.discoveryUnavailable': 'Каталог моделей сейчас недоступен; ничего не выдумано.', 'chains.discoveryEmpty': 'Пока не найдено ни одной пригодной модели.', 'chains.discoveryCount': 'Найдено моделей: {n}', 'chains.modelToggle': 'Включить модель {model}', 'chains.resetAll': 'Включить всё заново', 'chains.resetDone': 'Сброшено: все найденные модели снова включены', 'chains.legacyNotice': 'Настроена старая ручная цепочка; сохранение или сброс переключит на автообнаружение.',
+            'chains.biasHint': 'Смещение по стоимости/скорости задаётся стратегией ранжирования в разделе «Пул аккаунтов + выбор» выше; здесь указывается только порядок резервирования.',
       'chains.plainTitle': 'Порядок резервирования моделей',
       'chains.plainExplain': 'Умная маршрутизация пробует их по порядку: сверху вниз, автоматически переключаясь при отказе. Это модели, уже настроенные вами в DSH — ничего дополнительно настраивать не нужно.',
       'accounts.cardTitle': 'Аккаунты и ранжирование',

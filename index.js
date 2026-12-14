@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { Config } from './schema.js'
 import { yaml } from './registry/registry-lib.mjs'
 import { SmartAdapter, isFreeRoute, declaredFreeEvidence } from './lib/adapter.js'
-import { buildAutoChain, migrateChainKeys } from './lib/chains.js'
+import { buildAutoChain, migrateChainKeys, normalizeExcludedModels } from './lib/chains.js'
 import { buildHopEvidence } from './lib/hop-evidence.js'
 import { countTaskSamples } from './lib/task-weights.js'
 import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
@@ -217,6 +217,7 @@ export function apply(ctx, config = Config({})) {
     ? migratedChains : undefined
   const rawAccounts = unwrap(config.accounts)
   const accounts = Array.isArray(rawAccounts) ? rawAccounts : undefined
+  const excludedModels = normalizeExcludedModels(unwrap(config.excludedModels))
 
   // Expose the REAL cost ledger to the settings client over a typed @Remote
   // service (`smartProvider/cost`). Same read path/口径 as the smart-cost host
@@ -420,6 +421,7 @@ export function apply(ctx, config = Config({})) {
     meter,
     logger: ctx.logger,
     health,
+    excludedModels,
   })
 
   // task-107: Host-side minimal probe. Shares the SAME availabilityRegistry
@@ -471,11 +473,12 @@ export function apply(ctx, config = Config({})) {
   // keep suppressing auto-discovery for the rest of the session.
   let userChains = chains
   let lateAccounts = accounts
+  let lateExcludedModels = excludedModels
   let lateRanking = ranking
   const commitLateState = (extra = {}) => {
     // `extra` lets the volatile-update path carry its own defaultEffort/
     // timeoutMs while still inheriting the merged chains + accounts + ranking.
-    adapter.reconfigure({ chains: lateChains, accounts: lateAccounts, ranking: lateRanking, ...extra })
+    adapter.reconfigure({ chains: lateChains, accounts: lateAccounts, ranking: lateRanking, excludedModels: lateExcludedModels, ...extra })
   }
   // Volatile edits re-derive values from raw config; reconcile them with the
   // late state so a settings-page edit cannot silently erase the discovered
@@ -815,6 +818,7 @@ export function apply(ctx, config = Config({})) {
       const strategy = RANKING_STRATEGIES.some(s => s.id === rawStrategy) ? rawStrategy : DEFAULT_RANKING_CONFIG.strategy
       const ordered = buildAutoChain(routes, {
         outcomeEvidence: adapter.ranking?.outcomeEvidence,
+        excludedModels: lateExcludedModels,
         strategy,
         isFree,
         ttftFor,
@@ -891,7 +895,7 @@ export function apply(ctx, config = Config({})) {
   // until a restart (task-6).
   const VOLATILE_KEYS = new Set([
     'chains', 'accounts', 'ranking', 'health', 'routing', 'defaultEffort',
-    'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs', 'timeoutMs',
+    'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs', 'excludedModels', 'timeoutMs',
     'fallbackMaxAttempts', 'fallbackBudgetMs', 'statsReset',
   ])
   const COST_KEYS = ['costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs']
@@ -935,7 +939,7 @@ export function apply(ctx, config = Config({})) {
         try { void previous.close()?.catch?.(() => {}) } catch { /* already closed */ }
       }
       // health/routing/ranking/chains/accounts -> in-place reconfigure.
-      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'defaultEffort', 'timeoutMs', 'fallbackMaxAttempts', 'fallbackBudgetMs'].some(k => changed.has(k))) {
+      if (['health', 'routing', 'ranking', 'chains', 'accounts', 'excludedModels', 'defaultEffort', 'timeoutMs', 'fallbackMaxAttempts', 'fallbackBudgetMs'].some(k => changed.has(k))) {
         const nextRawChains = unwrap(config.chains)
         const nextMigratedChains = nextRawChains && typeof nextRawChains === 'object' && !Array.isArray(nextRawChains)
           && !Object.hasOwn(nextRawChains, 'meta') ? migrateChainKeys(nextRawChains) : undefined
@@ -943,6 +947,7 @@ export function apply(ctx, config = Config({})) {
           ? nextMigratedChains : undefined
         const nextRawAccounts = unwrap(config.accounts)
         const nextAccounts = Array.isArray(nextRawAccounts) ? nextRawAccounts : undefined
+        lateExcludedModels = normalizeExcludedModels(unwrap(config.excludedModels))
         // health/routing can flip the pool's health wiring and the ranking
         // rewrite must not resurrect a registry the user just opted out of.
         applyHealthUpdate()
@@ -962,9 +967,13 @@ export function apply(ctx, config = Config({})) {
             fallbackBudgetMs: unwrap(config.fallbackBudgetMs),
           },
         })
-        // The user just cleared chains: rebuild the auto chain in THIS session
-        // instead of waiting for a restart or the next registry event.
-        if (chainsEdited && nextChains === undefined) void refreshDiscoveredChains()
+        // The user just cleared chains, or changed which models are excluded:
+        // rebuild the auto chain in THIS session instead of waiting for a
+        // restart or the next registry event. An explicit chain stays
+        // authoritative (refreshDiscoveredChains returns early for it).
+        if (changed.has('excludedModels') || (chainsEdited && nextChains === undefined)) {
+          void refreshDiscoveredChains()
+        }
       }
       if (changed.has('statsReset')) queueMicrotask(() => maybeAutoReset('config-update'))
       ctx.logger?.info?.('dsh-smart-provider: applied volatile config update (%s)', [...changed].join(', '))

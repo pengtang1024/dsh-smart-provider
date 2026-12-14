@@ -31,6 +31,8 @@ const z = await loadSchemastery()
 export const Config = z.object({
   /** Switch chains; each key is an outer model id, each hop {provider, model}. */
   chains: z.any().default(undefined).volatile(),
+  /** Models omitted from automatic discovery; legacy chains remain authoritative. */
+  excludedModels: z.any().default(undefined).volatile(),
   /**
    * Account pool: an array of {id, provider(route), credentialRef, models[]}.
    * Multiple accounts of one model enable account-level failover + cooldown.

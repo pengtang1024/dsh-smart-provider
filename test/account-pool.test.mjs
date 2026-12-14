@@ -98,6 +98,53 @@ test('normalizeAccounts keeps valid accounts and drops invalid ones', () => {
   assert.deepEqual(accounts[0].models, ['m1', 'm2'])
 })
 
+test('accounts default to enabled and preserve explicit enabled flag', () => {
+  const accounts = normalizeAccounts([
+    { id: 'default', provider: 'p', models: ['m'] },
+    { id: 'disabled', provider: 'p', models: ['m'], enabled: false },
+    { id: 'enabled', provider: 'p', models: ['m'], enabled: true },
+  ])
+  assert.equal(accounts.find(a => a.id === 'default').enabled, true)
+  assert.equal(accounts.find(a => a.id === 'disabled').enabled, false)
+  assert.equal(accounts.find(a => a.id === 'enabled').enabled, true)
+})
+
+test('explicitly disabled accounts are skipped while enabled accounts remain dispatchable', () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const accounts = [
+    { id: 'disabled', provider: 'p', models: ['m'], enabled: false },
+    { id: 'other', provider: 'p2', models: ['m'] },
+  ]
+  const pool = new AccountPool({ chains, accounts })
+  assert.deepEqual(pool.plan(chains.auto).map(a => a.account.id), ['other'])
+  assert.equal(pool.get('disabled').enabled, false, 'disabled config remains observable')
+})
+
+test('restoring an account to enabled makes it participate again', () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const pool = new AccountPool({ chains, accounts: [
+    { id: 'restored', provider: 'p', models: ['m'], enabled: true },
+  ] })
+  assert.deepEqual(pool.plan(chains.auto).map(a => a.account.id), ['restored'])
+})
+
+test('a disabled account never counts as live topology evidence', () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  // An aggregator (declared internal pool) whose only local entry is disabled:
+  // a disabled entry is not a live account, so it must not be reported as an
+  // ignored local account and the whole route stays a single implicit account.
+  const pool = new AccountPool({
+    chains,
+    accounts: [{ id: 'off', provider: 'p', models: ['m'], enabled: false }],
+    topologyOpts: { declaration: { accounts: ['internal-a'] } },
+  })
+  assert.deepEqual(pool.plan(chains.auto).map(a => a.account.id), [implicitAccountId('p', 'm')])
+  assert.equal(pool.topologyByProvider.get('p').transparent, true)
+  assert.equal(pool.topologyByProvider.get('p').ignoredAccounts, 0,
+    'the disabled entry is not a live account, so nothing is "ignored"')
+  assert.deepEqual(pool.topologyByProvider.get('p').warnings, [])
+})
+
 test('implicit pool is 1:1 with chain hops (backward compatible shape)', () => {
   const chains = { auto: [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'm2' }] }
   const pool = new AccountPool({ chains })

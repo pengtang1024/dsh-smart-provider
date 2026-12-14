@@ -129,6 +129,9 @@ const UNIT_TESTS = [
   'test/review-fix-billing.test.mjs',
   'test/review-fix-client.test.mjs',
   'test/review-fix-packaging.test.mjs',
+  'test/price-evidence.test.mjs',
+  'test/ledger-archive.test.mjs',
+  'test/model-discovery-exclusions.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */
