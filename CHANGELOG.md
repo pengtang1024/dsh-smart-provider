@@ -1,5 +1,31 @@
 # 变更记录
 
+## 3.7.0
+
+功能版本（3.6.0 → 3.7.0，2026-12-14）：统计数据回收从只做缓存清理扩展到安全归档，并提供用户可确认的手动入口。
+
+### 新增
+
+- **统计数据回收**：设置页统计详情新增回收入口，先预览可归档分片、字节数与保留期下限，确认后才执行；自动回收在激活与配置更新时评估，默认开启但最高只到 L1 缓存回收。
+- **L2 安全归档**：只归档决策证据窗口之外的按日分片，永不处理 legacy `cost.jsonl`、当天分片、近 10 分钟写入文件与尚未被快照消费的文件；归档前做 gzip 往返校验，原子写 `archive-manifest.json` 后再删除源文件。
+- **归档不降低统计口径**：manifest 记录每个分片的行数与 token 聚合，`ledger-store` 在重建快照时回放这些聚合，归档后 `tokenTotals` / `totalRows` 单调不减。
+- **独立审计**：每次重置写 `reset-events.jsonl`，记录策略版本、触发维度、请求级别与实际生效级别、保留期下限、结果与失败原因；审计与成本账本物理分离。
+
+### 修复
+
+- **归档 manifest 完整性**：`archive-manifest.json` 中被篡改或伪造的条目不再被信任——只有 gzip 可解压且 bytes / records / tokens 与 manifest 完全一致的归档才计入统计，也才把缺失分片视为「预期归档」。
+- **成本趋势图溢出**：天数增多时时间趋势改为横向滚动，不再挤压其他列。
+
+### 变更
+
+- **L3 删除明确拒绝**：`resetStats` 对 `L3` 返回 `L3_NOT_SUPPORTED`，不做静默降级，避免界面承诺一个不会执行的删除。
+
+### 验证
+
+- `node --check` 覆盖 `client.js` / `index.js` / `lib/remote.js` / `lib/reset-remote.js` / `lib/ledger-archive.js` / `lib/stats-reset.js` 全部通过。
+- 单元门禁 `node scripts/run-tests.mjs --unit`：717 tests，655 pass，0 fail，62 环境性 skip。
+- 全量门禁 `node scripts/run-tests.mjs`：911 tests，911 pass，0 fail。
+
 ## 3.6.0
 
 功能版本（3.5.2 → 3.6.0，2026-12-14）：模型发现与统计归档链路增强。
