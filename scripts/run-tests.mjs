@@ -132,6 +132,7 @@ const UNIT_TESTS = [
   'test/price-evidence.test.mjs',
   'test/ledger-archive.test.mjs',
   'test/model-discovery-exclusions.test.mjs',
+  'test/cost-timeline-layout.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */
