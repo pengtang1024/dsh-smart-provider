@@ -4,9 +4,9 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> DSH 元提供商：在已配置的供应商路由之间按序故障转移，并提供离线成本统计。它是**通用智能路由**，不是某个账号的「省钱脚本」。
+> DSH 智能元提供商：在已配置模型与账号间动态路由，支持故障转移、账号池、成本统计与三层健康管理；仅暴露 smart 虚拟模型。
 
-虚拟目录只暴露一个智能模型 `smart`。`balanced` / `cost` / `speed` 是 `ranking.strategy` 偏向而非独立模型。
+虚拟目录仅暴露 `smart` 一个虚拟模型；`balanced` / `cost` / `speed` 是 `ranking.strategy` 偏向而非独立模型。
 
 ## 安装
 

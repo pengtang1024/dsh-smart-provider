@@ -4,7 +4,7 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> Méta-fournisseur DSH : bascule séquentielle par erreur entre les routes de fournisseurs configurées, avec des statistiques de coût hors ligne. C'est un **routage intelligent à usage général**, et non un « script d'économie » destiné à un seul compte.
+> Méta-fournisseur DSH : routage dynamique entre les modèles et comptes configurés, avec bascule en cas d'erreur, mutualisation des comptes, statistiques de coût et gestion de l'état en trois couches ; il n'expose qu'un seul modèle virtuel `smart`. C'est un **routage intelligent à usage général**, et non un « script d'économie » destiné à un seul compte.
 
 Le répertoire virtuel n'expose qu'un seul modèle intelligent, `smart`. `balanced` / `cost` / `speed` sont des biais de `ranking.strategy`, et non des modèles distincts.
 

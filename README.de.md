@@ -4,7 +4,7 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> DSH-Meta-Provider: sequenzielles Failover zwischen konfigurierten Provider-Routen, zuzüglich Offline-Kostenstatistiken. Es ist ein **allgemeines intelligentes Routing**, kein „Geldsparskript" für ein einzelnes Konto.
+> DSH-Meta-Provider: dynamisches Routing zwischen den konfigurierten Modellen und Konten, mit Failover, Konten-Pooling, Kostenstatistiken und dreistufiger Zustandsverwaltung; er stellt nur ein einziges virtuelles Modell `smart` bereit. Es ist ein **allgemeines intelligentes Routing**, kein „Geldsparskript" für ein einzelnes Konto.
 
 Das virtuelle Verzeichnis stellt nur ein einziges intelligentes Modell bereit: `smart`. `balanced` / `cost` / `speed` sind `ranking.strategy`-Präferenzen, keine eigenständigen Modelle.
 

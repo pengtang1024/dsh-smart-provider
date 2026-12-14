@@ -5,8 +5,8 @@
     "zh": "智能模型路由"
   },
   "description": {
-    "en": "A DSH meta-provider that routes requests across configured models and accounts with smart routing, account pooling, cost statistics, and layered health management.",
-    "zh": "在已配置模型与账号间智能路由的 DSH 元提供商，提供账号池、成本统计与三层健康管理。"
+    "en": "DSH meta-provider routing the `smart` virtual model across configured models and accounts with failover, account pooling, cost statistics, and layered health management.",
+    "zh": "DSH 智能元提供商：在已配置模型与账号间动态路由，支持故障转移、账号池、成本统计与三层健康管理；仅暴露 smart 虚拟模型。"
   },
   "metadata": {
     "categories": {
@@ -28,8 +28,8 @@
         "zh": "智能模型路由"
       },
       "description": {
-        "en": "One smart virtual model over every configured model and account: ranking-based routing, account pooling, cost statistics and layered health management. Balanced / Economy / Efficient are ranking.strategy biases, not separate models; 6 thinking efforts are chosen via defaultEffort.",
-        "zh": "一个 smart 虚拟模型统管全部已配置模型与账号：按排序智能选路、账号池、成本统计与三层健康管理。均衡/省钱/效率是 ranking.strategy 偏向而非独立模型，6 档思考强度由 defaultEffort 独立选择。"
+        "en": "DSH meta-provider routing the `smart` virtual model across configured models and accounts with failover, account pooling, cost statistics, and layered health management. Balanced / Economy / Efficient are ranking.strategy biases, not separate models; 6 thinking efforts are chosen via defaultEffort.",
+        "zh": "DSH 智能元提供商：在已配置模型与账号间动态路由，支持故障转移、账号池、成本统计与三层健康管理；仅暴露 smart 虚拟模型。均衡/省钱/效率是 ranking.strategy 偏向而非独立模型，6 档思考强度由 defaultEffort 独立选择。"
       },
       "icon": "https://raw.githubusercontent.com/pengtang1024/dsh-smart-provider/master/assets/icon-180.png",
       "author": "pengtang1024",

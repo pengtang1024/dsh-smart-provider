@@ -4,7 +4,7 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> Meta-provedor DSH: failover sequencial entre as rotas de provedores configuradas, além de estatísticas de custo offline. É um **roteamento inteligente de uso geral**, não um "script de economia" para uma única conta.
+> Meta-provedor DSH: roteamento dinâmico entre os modelos e contas configurados, com failover, pool de contas, estatísticas de custo e gestão de estado em três camadas; expõe apenas um modelo virtual `smart`. É um **roteamento inteligente de uso geral**, não um "script de economia" para uma única conta.
 
 O diretório virtual expõe apenas um modelo inteligente, `smart`. `balanced` / `cost` / `speed` são vieses de `ranking.strategy`, não modelos independentes.
 

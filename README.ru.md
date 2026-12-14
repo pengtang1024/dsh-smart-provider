@@ -4,7 +4,7 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> DSH-мета-провайдер: последовательный переход на резерв между настроенными маршрутами провайдеров плюс автономная статистика затрат. Это **универсальный интеллектуальный маршрутизатор**, а не «скрипт экономии» для одного аккаунта.
+> DSH-мета-провайдер: динамическая маршрутизация между настроенными моделями и аккаунтами с переходом на резерв, пулом аккаунтов, статистикой затрат и трёхуровневым управлением состоянием; наружу выставлена только одна виртуальная модель `smart`. Это **универсальный интеллектуальный маршрутизатор**, а не «скрипт экономии» для одного аккаунта.
 
 Виртуальный каталог предоставляет только одну интеллектуальную модель — `smart`. `balanced` / `cost` / `speed` — это смещения `ranking.strategy`, а не отдельные модели.
 

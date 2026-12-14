@@ -4,9 +4,9 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> DSH meta-provider: sequential failover across configured provider routes, with offline cost statistics. It is **general-purpose intelligent routing**, not a "money-saving script" for any single account.
+> DSH meta-provider routing the `smart` virtual model across configured models and accounts with failover, account pooling, cost statistics, and layered health management.
 
-The virtual directory exposes only one intelligent model, `smart`. `balanced` / `cost` / `speed` are `ranking.strategy` biases, not standalone models.
+The virtual directory exposes only `smart`; `balanced` / `cost` / `speed` are `ranking.strategy` biases, not standalone models.
 
 ## Installation
 

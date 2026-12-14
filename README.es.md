@@ -4,7 +4,7 @@
 
 [![zh](https://img.shields.io/badge/lang-zh-red?style=flat-square&logo=google-translate&logoColor=white)](README.md) [![en](https://img.shields.io/badge/lang-en-blue?style=flat-square&logo=google-translate&logoColor=white)](README.en.md) [![es](https://img.shields.io/badge/lang-es-yellow?style=flat-square&logo=google-translate&logoColor=white)](README.es.md) [![fr](https://img.shields.io/badge/lang-fr-blue?style=flat-square&logo=google-translate&logoColor=white)](README.fr.md) [![de](https://img.shields.io/badge/lang-de-green?style=flat-square&logo=google-translate&logoColor=white)](README.de.md) [![ru](https://img.shields.io/badge/lang-ru-purple?style=flat-square&logo=google-translate&logoColor=white)](README.ru.md) [![pt](https://img.shields.io/badge/lang-pt-orange?style=flat-square&logo=google-translate&logoColor=white)](README.pt.md)
 
-> Meta-proveedor de DSH: conmutación por error secuencial entre las rutas de proveedores configuradas, además de estadísticas de coste sin conexión. Es un **enrutamiento inteligente de uso general**, no un «script para ahorrar dinero» de una sola cuenta.
+> Meta-proveedor DSH: enrutamiento dinámico entre los modelos y cuentas configurados, con conmutación por error, agrupación de cuentas, estadísticas de coste y gestión de estado en tres capas; solo expone un modelo virtual `smart`. Es un **enrutamiento inteligente de uso general**, no un «script para ahorrar dinero» de una sola cuenta.
 
 El directorio virtual expone únicamente un modelo inteligente, `smart`. `balanced` / `cost` / `speed` son sesgos de `ranking.strategy`, no modelos independientes.
 
