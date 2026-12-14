@@ -2,6 +2,27 @@
 
 本文档记录 `dsh-smart-provider` 的发布变更。版本号采用语义化版本（SemVer）。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 3.5.2
+
+补丁版本（3.5.1 → 3.5.2，2026-12-14）：修复功能审查确认的 18 项问题（P1 7 项、P2 11 项），并清除随包分发的用户资源数据。
+
+### 修复
+
+- **任务择优不再空操作**：运行期构建模型定位前先做 `projectModelForPosition()` 投影，真实 Host 记录的 reasoning / longctx / vision 标签可被 `derivePosition()` 识别，`rankRoutesForTask()` 真正改变尝试顺序。
+- **请求期派生链补 TTFT 证据**：`speed-first` 在该路径也能读取已测 TTFT；健康从关闭切回开启时 probe 重新绑定新注册表，探测证据不再丢。
+- **半开许可与兜底早停**：归还许可改为在当前值上 +1 且封顶用户配置；request 层失败（含跨适配器 thinking 契约）按 `repeatStop` 早停，`EMPTY_RESPONSE` 因无可用证据显式排除。
+- **免费排序判据统一**：adapter 与自动发现链的免费判断统一走 `freeSignal`，纳入探测结论与账号倍率，精确零价行仍只作价格证据。
+- **统计与计费口径**：Host `costDetail()` 透传 `since`，清空统计后明细不再显示全历史；客户端采信 Host 的付费否决标签，不再把已证付费模型重判免费；账本写入改用精确价格行，跨 provider 的同名零价不再写成已知免费；节省账本按 `(provider, model)` 分组。
+- **客户端可见功能恢复**：成本 pill 在配置初始即开启时也注册（金额与清统计入口不再刷新后消失）；排序策略与两层路由组各自提供可见保存按钮，改动不再静默丢失；模型目录新接口抛错或 `ok:false` 时回退老接口；详细设置补显式「重新探测」入口；七语帮助文案与元数据同步现行界面。
+- **发布包不再夹带用户数据**：默认价格表清空，生成器只读随包的空模板、只输出 id；用户的 `registry/*.user.yaml` 不再入库也不进 npm 包（本机文件保留）；七语产品文档去掉把特定用户路由说成默认行为的描述。
+
+### 文档与验证
+
+- 新增五份功能审查报告（汇总、路由、计费、客户端、文档一致性），见 `docs/功能审查-*.md`。
+- 新增四个回归套件并登记进 unit 白名单，覆盖路由接线、计费口径、客户端保存/注册与发布包卫生。
+- `node scripts/run-tests.mjs --unit`：667 tests / 605 pass / 0 fail / 62 skipped，退出码 0。
+- `npm test`（含 Electron）：857 / 857 pass / 0 fail，退出码 0；`git diff --check` 干净；`npm pack --dry-run` 确认包内无 `*.user.yaml`、`lib/pricing.json` 为空表。
+
 ## 3.5.1
 
 补丁版本（3.5.0 → 3.5.1，2026-12-13）：适配 DSH 0.3.0-rc.1 的模型目录 namespace 迁移，并补齐会话存储包的依赖声明。

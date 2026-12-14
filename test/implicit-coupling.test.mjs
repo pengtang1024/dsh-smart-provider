@@ -33,6 +33,7 @@ const remoteSrc = read('lib/remote.js')
 const adapterSrc = read('lib/adapter.js')
 const accountHealthSrc = read('lib/account-health.js')
 const genSrc = read('scripts/gen-custom-routes.mjs')
+const registryLibSrc = read('registry/registry-lib.mjs')
 const patchSrc = read('cordis.patch.yml')
 const pkg = JSON.parse(read('package.json'))
 
@@ -113,8 +114,20 @@ test('client @Remote method set equals the Host SmartProviderRemote method set',
 })
 
 test('generated marker blocks stay paired and single', () => {
-  const begin = '// >>> custom-routes:candidates >>>'
-  const end = '// <<< custom-routes:candidates <<<'
+  // 候选块 marker 的单一来源是 registry-lib.mjs 导出的 CLIENT_CANDIDATES；
+  // 生成器 import 它，client.js 的成对块必须与它一致。仍按源码校验，避免给
+  // 这个纯 Node 守卫引入对 DSH profile / yaml 的运行时依赖。
+  const exported = /export const CLIENT_CANDIDATES\s*=\s*\{[\s\S]*?\bbegin:\s*['"]([^'"]+)['"][\s\S]*?\bend:\s*['"]([^'"]+)['"]/.exec(registryLibSrc)
+  assert.ok(exported, 'registry-lib.mjs must export CLIENT_CANDIDATES {begin,end}')
+  const [, begin, end] = exported
+  assert.equal(begin, '// >>> custom-routes:candidates >>>', 'candidates BEGIN marker drifted')
+  assert.equal(end, '// <<< custom-routes:candidates <<<', 'candidates END marker drifted')
+  assert.match(genSrc, /from\s+['"]\.\.\/registry\/registry-lib\.mjs['"]/,
+    'generator must import the shared registry library')
+  assert.match(genSrc, /\bCLIENT_CANDIDATES\.begin\b/, 'generator must use CLIENT_CANDIDATES.begin')
+  assert.match(genSrc, /\bCLIENT_CANDIDATES\.end\b/, 'generator must use CLIENT_CANDIDATES.end')
+  assert.doesNotMatch(genSrc, /custom-routes:candidates/,
+    'generator must not restate candidate markers; they come from CLIENT_CANDIDATES')
   assert.equal(clientSrc.split(begin).length - 1, 1, 'client candidates BEGIN must appear once')
   assert.equal(clientSrc.split(end).length - 1, 1, 'client candidates END must appear once')
   assert.ok(clientSrc.indexOf(begin) < clientSrc.indexOf(end), 'client candidate markers must be ordered')
@@ -125,8 +138,6 @@ test('generated marker blocks stay paired and single', () => {
     assert.equal(b, e, `cordis.patch.yml marker ${name} is unbalanced (${b} begin / ${e} end)`)
   }
   for (const literal of [
-    "'// >>> custom-routes:candidates >>>'",
-    "'// <<< custom-routes:candidates <<<'",
     "'      # >>> custom-routes:providers >>>'",
     "'    # >>> custom-routes:chains >>>'",
   ]) {

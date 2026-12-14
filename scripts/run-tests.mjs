@@ -122,6 +122,12 @@ const UNIT_TESTS = [
   // Discovery fallback timer: imports index.js (DSH app.asar), self-skips under
   // plain Node and runs under Electron in the full gate.
   'test/discovery-refresh.test.mjs',
+  // v3.5.2 review fixes: pure-logic regressions for routing wiring, billing
+  // exact-price/since contracts, client slot/save paths and package hygiene.
+  'test/review-fix-routing.test.mjs',
+  'test/review-fix-billing.test.mjs',
+  'test/review-fix-client.test.mjs',
+  'test/review-fix-packaging.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

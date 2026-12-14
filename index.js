@@ -14,11 +14,10 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Config } from './schema.js'
 import { yaml } from './registry/registry-lib.mjs'
-import { SmartAdapter } from './lib/adapter.js'
+import { SmartAdapter, isFreeRoute, declaredFreeEvidence } from './lib/adapter.js'
 import { buildAutoChain, migrateChainKeys } from './lib/chains.js'
 import { buildHopEvidence } from './lib/hop-evidence.js'
 import { countTaskSamples } from './lib/task-weights.js'
-import { priceForExact } from './lib/pricing.js' // P1: exact-row price evidence for the cost tier chain
 import { implicitAccountId } from './lib/account-pool.js' // P1: same hop key as the speed-evidence table
 import { CostMeter } from './lib/cost-meter.js'
 import { createDecisionLog } from './lib/decision-log.js'
@@ -769,12 +768,18 @@ export function apply(ctx, config = Config({})) {
       // a good route can no longer be cut off by an alphabetical pre-truncation.
       // ranking.strategy only biases the order; cost-first (default/missing)
       // promotes real free routes, while the other presets keep the evidence
-      // order. `isFree` must be real price
-      // evidence: priceForExact's exact-row result with estimated !== true (a
-      // name-only "free" hop resolves to an estimated tier hint — SPEC C4).
+      // order. Use the SAME freeSignal classifier as the UI and the adapter's
+      // derived-chain/fallback sorters: probe verdict + declared multiplier /
+      // costModel + an exact price row (priceForExact is price evidence only).
+      // requireReal keeps a name-only "free" tier hint from leading the chain
+      // (SPEC C4); measured/declared free evidence promotes as it does in the UI.
       const isFree = hop => {
-        const price = priceForExact(hop.provider, hop.model)
-        return price?.estimated !== true && price?.priceTier === 'free'
+        let probeVerdict
+        try { probeVerdict = adapter.probe?.peek?.(hop.provider, hop.model)?.verdict } catch { probeVerdict = undefined }
+        return isFreeRoute(hop.provider, hop.model, adapter.availabilityRegistry, {
+          ...declaredFreeEvidence(adapter.ranking, adapter.configuredAccounts, hop.provider, probeVerdict),
+          requireReal: true,
+        })
       }
       // Speed evidence is in-process and cold-start-empty; snapshot once per
       // refresh and use the same implicit hop key as the account pool. Without

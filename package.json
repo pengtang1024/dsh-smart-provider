@@ -1,7 +1,7 @@
 {
   "name": "@pengtang1024/dsh-smart-provider",
   "displayName": "DSH 智能模型路由（Smart Provider）",
-  "version": "3.5.1",
+  "version": "3.5.2",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pengtang1024/dsh-smart-provider.git"
@@ -64,7 +64,9 @@
     "schema.js",
     "lib",
     "locale/*.json",
-    "registry",
+    "registry/custom-routes.yaml",
+    "registry/position-overrides.yaml",
+    "registry/registry-lib.mjs",
     "cordis.patch.yml",
     "README*.md",
     "docs",

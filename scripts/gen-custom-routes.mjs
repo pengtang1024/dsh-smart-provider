@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 /**
- * Generate downstream artifacts from registry/custom-routes.yaml.
+ * Generate downstream artifacts from registry/custom-routes.yaml — the EMPTY
+ * product template ONLY. A user's custom-routes.user.yaml (or
+ * DSH_SMART_ROUTES_FILE) is never read here: its routes, gateway headers,
+ * prices and probe verdicts are user data and must not enter a shipped
+ * artifact (client.js / lib/pricing.json / cordis.patch.yml).
  *
  * Default = DRY RUN (print what would change, touch nothing):
  *   node scripts/gen-custom-routes.mjs --write     # actually write
@@ -23,7 +27,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   readRegistry, readExistingAuto, buildChains, buildProviders, buildPricing,
-  flattenModels, yaml, describeChange, REGISTRY_FILE, PKG_DIR, RESERVED_IDS,
+  yaml, describeChange, buildClientArtifact, CLIENT_CANDIDATES, PKG_DIR, RESERVED_IDS,
 } from '../registry/registry-lib.mjs'
 
 const WRITE = process.argv.includes('--write')
@@ -31,14 +35,15 @@ const WRITE = process.argv.includes('--write')
 // 'desktop'), so this script also works for users on a non-desktop profile.
 const PROFILE = process.env.DSH_PROFILE || 'desktop'
 const CORDIS = join(homedir(), '.dsh', 'profiles', PROFILE, 'cordis.patch.yml')
+// Product defaults only: hard-code the shipped empty template, deliberately
+// ignoring DSH_SMART_ROUTES_FILE / the present user's declaration.
+const TEMPLATE_FILE = join(PKG_DIR, 'registry', 'custom-routes.yaml')
 
 // Distinct marker texts — no one is a substring of another.
 const PM_B = '      # >>> custom-routes:providers >>>'
 const PM_E = '      # <<< custom-routes:providers <<<'
 const CM_B = '    # >>> custom-routes:chains >>>'
 const CM_E = '    # <<< custom-routes:chains <<<'
-const JS_B = '// >>> custom-routes:candidates >>>'
-const JS_E = '// <<< custom-routes:candidates <<<'
 // Fallback registration for app-managed profiles that have no llm-pi-ai
 // "providers:" anchor. P0 2026-11-25: a SECOND dsh-llm-pi-ai instance cannot
 // coexist with the app-managed one — apply() unconditionally registers every
@@ -173,7 +178,7 @@ function topLevelIds(text, label = 'cordis.patch.yml') {
   return parsePatch(text, label).map(x => x?.id).filter(id => typeof id === 'string')
 }
 
-const doc = readRegistry(REGISTRY_FILE)
+const doc = readRegistry(TEMPLATE_FILE)
 const providers = buildProviders(doc)
 const originalCordis = readFileSync(CORDIS, 'utf8')
 const idsBefore = topLevelIds(originalCordis)
@@ -217,15 +222,25 @@ const fallbackEndAt = fallbackAnchorAt === -1 ? -1 : cordis.indexOf(FB_E, fallba
 // the canonical anchor. On re-run, do not insert a NEW providers block into
 // the file; let the marker upsert replace the whole block in place.
 const providersAnchorInFallback = fallbackAnchorAt !== -1 && fallbackEndAt > fallbackAnchorAt
+// Anchor presence is a property of the live patch, independent of whether the
+// (empty) registry has anything to register. Guard/degrade semantics must stay
+// the same when the generator reads only the shipped empty template.
+const hasProvidersAnchor = cordis.includes(providersAnchor) || providersAnchorInFallback
 const upserted = providersBlock === null || providersAnchorInFallback
   ? null
   : upsertBlock(cordis, PM_B, PM_E, providersBlock, providersAnchor)
 let providersAnchorMissing = false
 let chainsAnchorMissing = false
 if (providersBlock === null) {
-  // Nothing left to insert: every declared route already has a registration in
-  // the live patch. Leave the document byte-untouched (this is what makes the
-  // second --write run a no-op on such a profile).
+  // Empty product template: no route to register, so inject nothing. But an
+  // anchor-less patch still degrades visibly and waives the same requirement
+  // as before — reading an empty registry must not alter guard semantics.
+  if (!hasProvidersAnchor) {
+    providersAnchorMissing = true
+    console.warn('WARN providers: live cordis.patch.yml has no llm-pi-ai "providers:" anchor (app-managed shape) — empty product template registers no routes, nothing injected; llm-pi-ai requirement waived for this run.')
+  }
+  // With an anchor present, nothing left to insert: leave the document
+  // byte-untouched (what makes a second --write a no-op on such a profile).
 } else if (upserted === null) {
   providersAnchorMissing = true
   // App-managed profiles have no llm-pi-ai providers anchor: that means the
@@ -312,28 +327,10 @@ if (cordis.includes(CM_B) && cordis.includes(CM_E)) {
 // ---- 3. client.js candidates ---------------------------------------------
 const clientPath = join(PKG_DIR, 'client.js')
 const clientBefore = readFileSync(clientPath, 'utf8')
-const provIds = [...new Set((doc.routes ?? []).map(r => r.id))]
-// task-77: list ALL declared free models (custom route + catalog-backed) so
-// the first screen can show availability markers instead of hiding them.
-const modelIds = [
-  ...flattenModels(doc).map(x => x.model),
-  ...(doc.catalog_models ?? []).map(m => m.id),
-]
-// task-77 availability manifest: every declared free model, with status and
-// evidence, emitted as a comment block so operators can see "接入但不可用" at
-// a glance. Availability never deletes a model — unavailable ones are only
-// excluded from the auto chain (see registry-lib buildChains).
-const statusRows = [
-  ...(doc.routes ?? []).flatMap(r => (r.models ?? []).map(m => ({ id: m.id, status: m.status ?? 'unverified', reason: m.status_reason ?? '' }))),
-  ...(doc.catalog_models ?? []).map(m => ({ id: m.id, status: m.status ?? 'unverified', reason: m.status_reason ?? '' })),
-]
-const statusManifest = [
-  '// BEGIN free-model availability (generated — task-77)',
-  ...statusRows.map(x => `// ${x.id}: ${x.status}${x.reason ? ' — ' + x.reason : ''}`),
-  '// END free-model availability',
-].join('\n')
-const clientBody = `${JS_B}\nconst CUSTOM_PROVIDERS = ${JSON.stringify(provIds)};\nconst CUSTOM_MODELS = ${JSON.stringify(modelIds)};\n${statusManifest}\n${JS_E}`
-const clientAfter = upsertBlock(clientBefore, JS_B, JS_E, clientBody, undefined)
+// buildClientArtifact emits ids only — never a user's headers, prices or
+// availability conclusions. The doc above is the empty product template.
+const clientBody = buildClientArtifact(doc)
+const clientAfter = upsertBlock(clientBefore, CLIENT_CANDIDATES.begin, CLIENT_CANDIDATES.end, clientBody, undefined)
 
 // ---- 4. pricing.json (product default: zero-price declarations ONLY) ------
 // C3 ruling: pricing is user data, never a product default. This artifact
@@ -397,7 +394,8 @@ const removed = idsBefore.filter(id => !idsAfter.includes(id) && !(fallbackOwned
 // That entry is the app's own plugin (name asserted below), not a new plugin
 // instance, and is required for the x-* routes to have an adapter. Any OTHER
 // added id is still a hard failure.
-const EXPECTED_FALLBACK_ADD = providersAnchorMissing ? [PI_ID] : []
+// With an empty template no fallback entry is injected, so none is expected.
+const EXPECTED_FALLBACK_ADD = providersBlock !== null && providersAnchorMissing ? [PI_ID] : []
 const added = idsAfter.filter(id => !idsBefore.includes(id) && !EXPECTED_FALLBACK_ADD.includes(id))
 const duplicated = idsAfter.filter((id, i) => idsAfter.indexOf(id) !== i)
 if (removed.length || added.length || duplicated.length) {
@@ -407,14 +405,15 @@ if (removed.length || added.length || duplicated.length) {
   if (duplicated.length) console.error('  duplicated: ' + duplicated.join(', '))
   process.exit(3)
 }
-if (providersAnchorMissing && !idsBefore.includes(PI_ID) && !idsAfter.includes(PI_ID)) {
+if (providersBlock !== null && providersAnchorMissing && !idsBefore.includes(PI_ID) && !idsAfter.includes(PI_ID)) {
   console.error('GUARD FAIL: app-managed fallback must add exactly one "' + PI_ID + '" patch entry')
   process.exit(3)
 }
 console.log(`guard: ${idsAfter.length} top-level entry ids unchanged (incl. agent-default-model=${idsAfter.includes('agent-default-model')})`)
 
 // ---- report ---------------------------------------------------------------
-console.log(`gen-custom-routes: ${WRITE ? '--write' : 'DRY RUN'} (${doc.routes.length} route(s), ${modelIds.length} model(s))`)
+const modelCount = (doc.routes ?? []).reduce((n, r) => n + (r.models?.length ?? 0), 0) + (doc.catalog_models ?? []).length
+console.log(`gen-custom-routes: ${WRITE ? '--write' : 'DRY RUN'} (${doc.routes.length} route(s), ${modelCount} model(s))`)
 console.log(describeChange(CORDIS + ' [providers + smart chains]', readFileSync(CORDIS, 'utf8'), finalCordis))
 console.log(describeChange(clientPath, clientBefore, clientAfter))
 console.log(describeChange(pricingPath, pricingBefore, pricingAfter))

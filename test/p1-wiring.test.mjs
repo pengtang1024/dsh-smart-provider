@@ -158,18 +158,23 @@ test('cost-first smart head needs exact price evidence, not a "free" model name 
 
   const { chains } = reconfigureCalls.at(-1)
   assert.deepEqual(Object.keys(chains ?? {}), ['smart'])
-  assert.equal(chains.smart[0].provider, 'x-opencode-free',
-    'only the exact zero-price row may lead the cost-first smart chain')
-  assert.notEqual(chains.smart[0].model, 'hy4flash-free',
-    'a name-only "free" hop must not be promoted to the head')
+  // The product default ships no exact zero-price row, so no "free" name may be
+  // promoted to the head: cost-first keeps the neutral discovery order.
+  assert.deepEqual(chains.smart, [
+    { provider: 'workbuddy', model: 'alpha-model' },
+    { provider: 'workbuddy', model: 'hy4flash-free' },
+    { provider: 'x-opencode-free', model: 'hy4-flash-free' },
+  ], 'name-only "free" hops must not outrank a neutral first hop without exact evidence')
 
-  // Ground the assertion in the real price evidence the wiring must consult.
+  // Ground the ordering in the real price lookups the wiring consults: with an
+  // empty default table both "free" models resolve to a name-based tier hint.
   const nameOnly = priceForExact('workbuddy', 'hy4flash-free')
   assert.equal(nameOnly.priceTier, 'free', 'the coarse tier hint still says free')
   assert.equal(nameOnly.estimated, true, 'but it is a name-based estimate, not a declaration')
-  const measured = priceForExact('x-opencode-free', 'hy4-flash-free')
-  assert.equal(measured.estimated, false, 'the exact zero-price row is real evidence')
-  assert.equal(measured.priceTier, 'free')
+  const noRow = priceForExact('x-opencode-free', 'hy4-flash-free')
+  assert.equal(noRow.known, false, 'no exact zero-price row ships in the default table')
+  assert.equal(noRow.estimated, true, 'the former measured head is now a name-based hint too')
+  assert.equal(noRow.priceTier, 'free')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

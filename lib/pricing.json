@@ -1,26 +1,9 @@
 {
   "_role": "product-default",
-  "_note": "Default price table shipped with the plugin. Contains ONLY zero-price (free-tier) declarations written by scripts/gen-custom-routes.mjs from the local registry (registry/custom-routes*.yaml); zero rows carry no vendor pricing. Real per-token prices are USER DATA and are never shipped: import yours via registry/pricing.user.json or DSH_SMART_PRICING_FILE. Models without a table row resolve to a coarse tier estimate (estimated:true, priceTier free/low/mid/high, known:false) instead of any account's historical prices. See pricing.example.json for what an imported table looks like.",
-  "_source": "registry/custom-routes.yaml + registry/custom-routes.user.yaml via scripts/gen-custom-routes.mjs (free-tier zero declarations only)",
+  "_note": "Empty product-default price table. No user routes, zero-price declarations or vendor prices ship with the plugin. Import your own prices via registry/pricing.user.json or DSH_SMART_PRICING_FILE. Models without a table row resolve to a coarse tier estimate (estimated:true, priceTier free/low/mid/high, known:false), never to another account's historical prices. See pricing.example.json for an imported table.",
+  "_source": "registry/custom-routes.yaml (shipped empty template) via scripts/gen-custom-routes.mjs",
   "_unit": "USD per token; cacheRead=cache-read input, cacheWrite=cache-creation input",
   "_disclaimer": "Offline published-price estimate, NOT a billing record. Subscription/gateway discounts are not reflected.",
-  "_rows": 2,
-  "entries": [
-    {
-      "provider": "x-opencode-free",
-      "model": "hy4-flash-free",
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    },
-    {
-      "provider": "x-opencode-free",
-      "model": "hy4flash-free",
-      "input": 0,
-      "output": 0,
-      "cacheRead": 0,
-      "cacheWrite": 0
-    }
-  ]
+  "_rows": 0,
+  "entries": []
 }

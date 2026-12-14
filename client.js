@@ -1,8 +1,9 @@
 /**
  * dsh-smart-provider — Web Client settings section.
  *
- * Registers a `settings.section` ("Smart 智能路由") with three tabs:
- * overview / routing (chains + accounts+ranking as two cards) / cost+health.
+ * Registers a `settings.section` ("Smart 智能路由") with a minimal first
+ * screen, a stats detail view and five detail-setting groups: ranking /
+ * routing / chains / accounts / advanced.
  *
  * Hard UI rules (dsh-doc practices.md §UI):
  *   - no iframe, no require('@deepseek-ai/dsh-client-ui-primitives')
@@ -33,7 +34,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.5.1'
+    const PLUGIN_VERSION = '3.5.2'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -41,17 +42,8 @@ window.__ModuleLoader__.load({
     // whole settings/pill namespace down. The marker-delimited block below is
     // the generator's canonical slot (see scripts/gen-custom-routes.mjs).
     // >>> custom-routes:candidates >>>
-const CUSTOM_PROVIDERS = ["x-opencode-free"];
-const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-202611","web-search-free","cat-jam-free","longcat-2.5-preview-free","step-5-preview-free"];
-// BEGIN free-model availability (generated — task-77)
-// hy4-flash-free: available — upstream /models 200 + chat 200 content=2; E2E 3473 cost=0
-// hy4flash-free: available — workbuddy/hy4flash-free: host log request.complete/completed x140 and rising (2026-11-24); ledger does not record workbuddy route; opencode chat 400 was single-context only
-// hy4-flash-free-trial-202611: unavailable — promotion badge id (not a model); opencode chat 400 only; no success in ledger or host logs (no other provider found)
-// web-search-free: unavailable — top-level dsh-free-search plugin, not an LLM; opencode chat 400 only; no success in ledger or host logs
-// cat-jam-free: unavailable — 2026-11-24 opencode chat probe 400 only; no success in ledger or host logs (other providers not observed)
-// longcat-2.5-preview-free: unavailable — 2026-11-24 opencode chat probe 400 only (historical deprecated); no success in ledger or host logs (other providers not observed)
-// step-5-preview-free: unavailable — 2026-11-24 opencode chat probe 400 only; no success in ledger or host logs (other providers not observed)
-// END free-model availability
+const CUSTOM_PROVIDERS = [];
+const CUSTOM_MODELS = [];
 // <<< custom-routes:candidates <<<
 
     // ---- NF3: free-signal weak-signal contract (inline mirror of lib/free-policy.js) --------
@@ -830,6 +822,19 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       }
       return JSON.stringify(v) ?? 'null'
     }
+    // ranking 草稿物化：块一旦存在，Host 读 enabled === true、adapter 读
+    // routing.enabled === true；勾选框的 `!== false` 判据在保存时写回，
+    // 账号保存与排序/路由组保存共用同一实现。
+    const withOnDefaults = draft => {
+      const d = obj(draft)
+      const routing = obj(d.routing)
+      return {
+        ...d,
+        enabled: d.enabled !== false,
+        routing: { ...routing, enabled: routing.enabled !== false },
+        probeEnabled: d.probeEnabled !== false,
+      }
+    }
 
     // ---- conversation model picker visibility -----------------------------
     // DSH's composer and /model popup read ONE shared model catalog
@@ -1245,7 +1250,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         // probe verdict + available weak signals. Unknown never blocks weak.
         // Host tuple tag first; legacy top-level tag is the fallback.
         const tagged = freeTagOf(obj(tupleScope(availProjection, id, provider))[id])
-        if (tagged && tagged.level !== 'none') return tagged.free
+        // Host 的 none 是付费硬证据，同样一票否决；只有标签缺失才本地弱判。
+        if (tagged) return tagged.free
         return freeSignal({
           provider, model: id, name: str(m?.name), group: provider,
           probeVerdict: str(obj(probeVerdicts)[`${provider}/${id}`]),
@@ -2455,7 +2461,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         const group = (arr(pi?.models).find(m => str(m?.id ?? m) === id)?.group) ?? ''
         // Host tuple tag first; legacy top-level tag is the fallback.
         const tagged = freeTagOf(obj(tupleScope(availProjection, id, group))[id])
-        if (tagged && tagged.level !== 'none') return tagged
+        // Host 的 none 是付费硬证据，同样一票否决；只有标签缺失才本地弱判。
+        if (tagged) return tagged
         return freeSignal({
           provider: str(group), model: id, name: str(label), group: str(group),
           probeVerdict: str(obj(probeVerdicts)[`${str(group)}/${id}`]),
@@ -2490,23 +2497,6 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         update(i, r => ({ ...r, models: [...new Set([...r.models, ...matched.map(o => str(o.v))])] }))
       }
       const clearModels = i => update(i, r => ({ ...r, models: [] }))
-      // 写 ranking 时必须把默认值为「开」的开关物化：块一旦存在，
-      // Host 读的是 enabled === true（lib/ranking.js:163）、
-      // adapter 读的是 routing.enabled === true（lib/adapter.js:232）。
-      // task-65 边缘：勾选框的 checked 是 c.probeEnabled !== false，保存时
-      // 把同一个判据物化进 ranking.probeEnabled，读写走同一路径。若 config
-      // 有遗留顶层 probeEnabled（schema 无此键），一律以 ranking 为准，
-      // 不把顶层值复制进 ranking（否则顶层 false 会悄悄把勾选框变成关闭）。
-      const withOnDefaults = draft => {
-        const d = obj(draft)
-        const routing = obj(d.routing)
-        return {
-          ...d,
-          enabled: d.enabled !== false,
-          routing: { ...routing, enabled: routing.enabled !== false },
-          probeEnabled: d.probeEnabled !== false,
-        }
-      }
       // 重置同时清空账号草稿与提升到外层的 ranking 草稿，保持原语义：
       // dirty 归零，保存不会再带上旧的 ranking/routing 改动。
       const resetAccounts = () => {
@@ -3869,10 +3859,20 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const rankingBaseline = stableSig(configuredRanking)
       const [rankingDraft, setRankingDraft] = useState(() => clone(configuredRanking) || {})
       useEffect(() => { setRankingDraft(clone(configuredRanking) || {}) }, [rankingBaseline])
+      // 排序/路由组各自可见的保存入口：草稿原来只由账号池组的 save() 落盘，
+      // 用户调完权重/策略不展开账号池就关闭设置页会静默丢失。
+      const [rankingNotice, setRankingNotice] = useState(null)
+      const saveRanking = async () => {
+        setWorking(true)
+        const r = await mutate([{ op: 'set', path: ['ranking'], value: withOnDefaults(rankingDraft) }], revision)
+        setWorking(false)
+        const ok = r?.ok === true
+        setRankingNotice({ ok, msg: ok ? t('action.saved') : `${t('error.saveFailed')}${r?.detail ? `（${r.detail}）` : ''}` })
+      }
       // task-65 边缘：ranking.probeEnabled 是唯一读写路径。遗留顶层
       // probeEnabled（schema 无此键）只在 ranking 未设置该键时兜底，
       // 与 RankingForm 勾选 / 执行路径的 `!== false` 判定保持一致。
-      // 具体物化发生在 AccountsTab.withOnDefaults（保存时写 ranking）与
+      // 具体物化发生在 withOnDefaults（各组保存时写 ranking）与
       // RankingForm 展示兜底（只读顶层，不复制进 ranking）。
       const probeSetting = obj(config?.ranking).probeEnabled !== undefined
         ? obj(config?.ranking).probeEnabled
@@ -3906,8 +3906,12 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       const models = injectedModels ?? remote?.models
       const readCatalog = async () => {
         if (typeof models?.catalog === 'function') {
-          const res = await models.catalog()
-          if (res) return res
+          try {
+            const res = await models.catalog()
+            // 新接口只有给出有效目录才采信；抛错 / {ok:false} / 无 groups
+            // 都回退老宿主 session.modelCatalog()，不让失败结果清空模型列表。
+            if (res && res.ok === true && Array.isArray(res.value?.groups)) return res
+          } catch { /* new namespace failed -> legacy fallback below */ }
         }
         return session?.modelCatalog?.()
       }
@@ -4012,6 +4016,27 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
         }
       }, [probeEnabled, costService])
 
+      // P2-7: Overview 已不挂载，手动重探此前没有任何入口。详细设置里显式
+      // 提供按钮，用与自动探测同一弱判据挑候选，force 刷新 Host 的探测结论。
+      const reprobe = () => {
+        const possiblyFree = m => {
+          const id = str(m?.id ?? m), provider = str(m?.group)
+          const tagged = freeTagOf(obj(tupleScope(availProjection, id, provider))[id])
+          if (tagged) return tagged.free
+          return freeSignal({
+            provider, model: id, name: str(m?.name), group: provider,
+            probeVerdict: str(obj(probeVerdicts)[`${provider}/${id}`]),
+            priceTier: str(obj(availProjection)[id]?.tier),
+            priceMultiplier: obj(declared[id]).priceMultiplier,
+            costModel: str(obj(declared[id]).costModel),
+          }).free
+        }
+        const candidates = arr(pi?.models)
+          .filter(m => !VIRTUAL_PROVIDERS.has(str(m?.group)))
+          .filter(possiblyFree)
+        void runProbe(candidates, true)
+      }
+
       // 用户拍板：新模型发现时自动探一次（无需点按钮）。只探"零样本 + 未探过
       // + 名字弱信号(含free)"的候选，单次≤3（Host cap），用 ref 去重防重复烧。
       // 探测失败/unknown 不挡——isPossiblyFree 仍按弱信号收录。
@@ -4029,7 +4054,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           // costModel free / tier free. Unknown verdict never blocks a probe.
           // Host tuple tag first; legacy top-level tag is the fallback.
           const tagged = freeTagOf(obj(tupleScope(availProjection, id, provider))[id])
-          const sig = tagged && tagged.level !== 'none' ? tagged : freeSignal({
+          // Host 的 none 是付费硬证据，同样一票否决；只有标签缺失才本地弱判。
+          const sig = tagged ? tagged : freeSignal({
             provider, model: id, name: str(m?.name), group: provider,
             probeVerdict: str(obj(probeVerdicts)[`${provider}/${id}`]),
             priceTier: str(obj(availProjection)[id]?.tier),
@@ -4252,6 +4278,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
           .dsh-smart-wrap details[open] > summary [data-layer-chevron] { transform: rotate(90deg); }
         `),
         presetNotice ? h('div', { style: presetNotice.ok ? S.ok : S.err }, presetNotice.msg) : null,
+        rankingNotice ? h('div', { style: rankingNotice.ok ? S.ok : S.err }, rankingNotice.msg) : null,
 
         // TEMP-DIAG(section-boundary)：整块内容由自带边界包住，某一组崩了也不会
         // 越出条目边界让宿主一次性摘除整个 settings.section。
@@ -4261,6 +4288,8 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
             group('ranking', 'detail.group.ranking', rankingOpen, setRankingOpen,
               presetButtons(),
               h(RankingForm, { t, cfg: rankingFormCfg, onChange: setRankingDraft }),
+              h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: 8 } },
+                h('button', { type: 'button', style: S.primary, disabled: working, 'data-action': 'save-ranking', onClick: () => { void saveRanking() } }, t('action.save'))),
             ),
             // 2) 两层路由：位置标签纠正说明（只读说明内联为帮助文字）+ 路由表单。
             group('routing', 'detail.group.routing', routingOpen, setRoutingOpen,
@@ -4275,6 +4304,10 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
                 cfg: obj(rankingDraft?.routing),
                 onChange: v => setRankingDraft(d => ({ ...d, routing: v })),
               }),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 8 } },
+                h('button', { type: 'button', style: S.btn, 'data-action': 'reprobe', disabled: working || !probeEnabled, onClick: reprobe }, t('pi.probeBtn')),
+                h('button', { type: 'button', style: S.primary, disabled: working, 'data-action': 'save-ranking', onClick: () => { void saveRanking() } }, t('action.save'))),
+              probeDiag ? h('div', { style: { ...S.muted, fontSize: 11, marginTop: 4 } }, probeDiag) : null,
             ),
             // 3) 链路：自动发现 / 自定义链路编辑器。
             group('chains', 'detail.group.chains', chainsOpen, setChainsOpen,
@@ -4925,7 +4958,7 @@ const CUSTOM_MODELS = ["hy4-flash-free","hy4flash-free","hy4-flash-free-trial-20
       'routing.enabled': '启用两层智能路由', 'routing.enabledHelp': '不勾选 = 关闭；从未设置时默认开启（勾选态即 Host 的默认值）。各策略中立等权、不偏向省钱或速度。',
       'routing.strategy': '选哪种路由风格',
       'routing.position': '模型定位', 'routing.positionHelp': '这是只读说明，不是可编辑的表格。',
-      'routing.positionExplain': '每台模型的定位由自身能力自动推导（如是否支持推理、图片、长上下文）；个别模型可另外手填。下方逐台表格为后台真实读取；读不到时显示「未确认」。',
+      'routing.positionExplain': '每台模型的定位由自身能力自动推导（是否支持推理、图片、长上下文），供两层路由择优使用；无需手工填写。',
       'routing.rulesTitle': '任务怎么识别（只读）',
       'routing.rule.image': '带图片', 'routing.rule.multimodal': '多模态档',
       'routing.rule.tool': '要用工具', 'routing.rule.toolKind': '工具型档',
@@ -5230,7 +5263,7 @@ const en = {
       'routing.enabled': 'Enable two-layer routing', 'routing.enabledHelp': 'Unchecked = off; when never set it is ON by default (the checked state mirrors the Host default). Strategies are neutral and equal-weight — no bias toward cost or speed.',
       'routing.strategy': 'Routing style',
       'routing.position': 'Model position', 'routing.positionHelp': 'Read-only explanation, not an editable table.',
-      'routing.positionExplain': 'Each model position is derived from its own capabilities (reasoning, vision, long context); some can be declared manually. The per-model table below is read live from the Host; when unavailable it shows "Unconfirmed".',
+      'routing.positionExplain': 'Each model position is derived automatically from its own capabilities (reasoning, vision, long context) and used by two-layer routing; no manual entry is needed.',
       'routing.rulesTitle': 'How tasks are recognized (read-only)',
       'routing.rule.image': 'Has images', 'routing.rule.multimodal': 'Multimodal tier',
       'routing.rule.tool': 'Needs tools', 'routing.rule.toolKind': 'Tool tier',
@@ -5580,7 +5613,7 @@ const de = {
       'routing.strategy': 'Routing-Stil',
       'routing.position': 'Modellposition',
       'routing.positionHelp': 'Nur Lesetext, keine bearbeitbare Tabelle.',
-      'routing.positionExplain': 'Jede Modellposition ergibt sich aus den eigenen Fähigkeiten (Denken, Bildverarbeitung, langer Kontext); manche können manuell festgelegt werden. Die Tabelle unten liest die echten Daten vom Host; bei Fehlschlag erscheint „Unbestätigt“.',
+      'routing.positionExplain': 'Die Position jedes Modells wird automatisch aus seinen Fähigkeiten abgeleitet (Denken, Bildverarbeitung, langer Kontext) und vom Zwei-Ebenen-Routing genutzt; manuelles Eintragen ist nicht nötig.',
       'routing.rulesTitle': 'Wie Aufgaben erkannt werden (nur lesen)',
       'routing.rule.image': 'Mit Bildern', 'routing.rule.multimodal': 'Multimodal-Stufe',
       'routing.rule.tool': 'Werkzeuge nötig', 'routing.rule.toolKind': 'Werkzeug-Stufe',
@@ -5970,7 +6003,7 @@ const es = {
       'routing.strategy': 'Estilo de enrutamiento',
       'routing.position': 'Posición del modelo',
       'routing.positionHelp': 'Texto informativo, no una tabla editable.',
-      'routing.positionExplain': 'La posición de cada modelo se deriva de sus capacidades (razonamiento, visión, contexto largo); algunas pueden declararse manualmente. La tabla inferior lee los datos reales del Host; si no están disponibles muestra «Sin confirmar».',
+      'routing.positionExplain': 'La posición de cada modelo se deriva automáticamente de sus capacidades (razonamiento, visión, contexto largo) y la usa el enrutamiento de dos capas; no hace falta declararla manualmente.',
       'routing.rulesTitle': 'Cómo se reconocen las tareas (solo lectura)',
       'routing.rule.image': 'Con imágenes', 'routing.rule.multimodal': 'Nivel multimodal',
       'routing.rule.tool': 'Necesita herramientas', 'routing.rule.toolKind': 'Nivel de herramientas',
@@ -6315,7 +6348,7 @@ const es = {
       'routing.enabled': 'Activer le routage à deux niveaux', 'routing.enabledHelp': 'Non coché = désactivé ; jamais défini = activé par défaut (la case reflète la valeur par défaut de l’hôte). Les stratégies sont neutres et de poids égal — aucune préférence pour le coût ou la vitesse.',
       'routing.strategy': 'Style de routage',
       'routing.position': 'Position du modèle', 'routing.positionHelp': 'Explication en lecture seule, tableau non modifiable.',
-      'routing.positionExplain': 'Chaque position d’un modèle découle de ses propres capacités (raisonnement, vision, contexte long) ; certaines peuvent être déclarées manuellement. Le tableau ci-dessous lit les données réelles de l’hôte ; en cas d’indisponibilité il affiche « Non confirmé ».',
+      'routing.positionExplain': 'La position de chaque modèle est déduite automatiquement de ses capacités (raisonnement, vision, contexte long) et utilisée par le routage à deux niveaux ; aucune saisie manuelle n’est nécessaire.',
       'routing.rulesTitle': 'Comment les tâches sont reconnues (lecture seule)',
       'routing.rule.image': 'Avec des images', 'routing.rule.multimodal': 'Niveau multimodal',
       'routing.rule.tool': 'Nécessite des outils', 'routing.rule.toolKind': 'Niveau outil',
@@ -6621,7 +6654,7 @@ const es = {
       'routing.enabled': 'Ativar roteamento em duas camadas', 'routing.enabledHelp': 'Desmarcado = desativado; nunca definido = ativado por padrão (a marcação reflete o padrão do Host). As estratégias são neutras e de peso igual — sem viés para custo ou velocidade.',
       'routing.strategy': 'Estilo de roteamento',
       'routing.position': 'Posição do modelo', 'routing.positionHelp': 'Explicação somente leitura, não é uma tabela editável.',
-      'routing.positionExplain': 'Cada posição do modelo deriva de suas próprias capacidades (raciocínio, visão, contexto longo); algumas podem ser declaradas manualmente. A tabela abaixo lê os dados reais do Host; quando indisponíveis, mostra «Não confirmado».',
+      'routing.positionExplain': 'A posição de cada modelo é derivada automaticamente de suas capacidades (raciocínio, visão, contexto longo) e usada pelo roteamento em duas camadas; não é preciso preenchê-la manualmente.',
       'routing.rulesTitle': 'Como as tarefas são reconhecidas (somente leitura)',
       'routing.rule.image': 'Com imagens', 'routing.rule.multimodal': 'Nível multimodal',
       'routing.rule.tool': 'Precisa de ferramentas', 'routing.rule.toolKind': 'Nível de ferramentas',
@@ -6971,7 +7004,7 @@ const ru = {
       'routing.strategy': 'Стиль маршрутизации',
       'routing.position': 'Позиция модели',
       'routing.positionHelp': 'Описание только для чтения, не редактируемая таблица.',
-      'routing.positionExplain': 'Позиция каждой модели определяется её возможностями (рассуждение, зрение, длинный контекст); часть можно задать вручную. Таблица ниже читает реальные данные от Host; при недоступности показывает «Не подтверждено».',
+      'routing.positionExplain': 'Позиция каждой модели определяется автоматически по её возможностям (рассуждение, зрение, длинный контекст) и используется двухуровневой маршрутизацией; ручной ввод не требуется.',
       'routing.rulesTitle': 'Как распознаются задачи (только для чтения)',
       'routing.rule.image': 'С изображениями', 'routing.rule.multimodal': 'Мультимодальный уровень',
       'routing.rule.tool': 'Нужны инструменты', 'routing.rule.toolKind': 'Уровень инструментов',
@@ -7250,11 +7283,14 @@ const ru = {
             }
             let off = undefined // disposer returned by slots.register()
             let previous = readCfg()
+            // 首次 apply 必须真的注册一次：previous 初始化为当前配置时，
+            // 相等短路会让「配置初始即开启」永不注册。applied 是哨兵。
+            let applied = false
             const apply = () => {
               const next = readCfg()
               const wanted = next.enabled ? next.position : null
               const current = previous.enabled ? previous.position : null
-              if (wanted === current && next.refreshMs === previous.refreshMs) return
+              if (applied && wanted === current && next.refreshMs === previous.refreshMs) return
               try { off?.() } catch {}
               off = undefined
               if (wanted === slotName) {
@@ -7266,6 +7302,7 @@ const ru = {
                 }))
               }
               previous = next
+              applied = true
             }
             apply()
             let unsubscribe

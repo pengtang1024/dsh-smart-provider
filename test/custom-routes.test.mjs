@@ -85,20 +85,27 @@ test('validate FAILS when a declared route has no adapter registration (anti fak
   assert.match(r.stderr, /gen-custom-routes\.mjs --write/)
 })
 
-test('gen registers the custom route in an app-managed profile and validate then PASSES', () => {
+test('gen injects no user provider from the empty template (app-managed profile)', () => {
   const { root, patch } = isolatedProfile(APP_MANAGED_PATCH)
   const g = run('gen-custom-routes.mjs', root, ['--write'])
   assert.equal(g.status, 0, `gen failed: ${g.stdout} ${g.stderr}`)
   const text = readFileSync(patch, 'utf8')
-  assert.match(text, /# >>> custom-routes:providers-insert >>>/)
-  assert.match(text, /- id: llm-pi-ai\n  name: '@deepseek-ai\/dsh-llm-pi-ai'/)
+  assert.ok(!text.includes('custom-routes:providers-insert'), 'empty template must not inject a provider fallback block')
+  assert.ok(!text.includes('x-opencode-free:'), 'no user route may be written into cordis.patch.yml')
+  assert.ok(!text.includes('x-opencode-session'), 'no user session header may be written')
   assert.ok(!text.includes('llm-pi-ai-custom-routes'), 'must NOT create a second llm-pi-ai instance')
-  assert.ok(!text.includes('- insert:'), 'must NOT use a plugin insert for this fallback')
-  assert.match(text, /x-opencode-free:/)
-  assert.match(g.stderr, /registered x-\* routes in the single llm-pi-ai entry config/)
+  assert.match(g.stderr, /empty product template registers no routes, nothing injected/, 'the waiver must be visible, not silent')
+  assert.match(g.stderr, /requirement waived for this run/, 'llm-pi-ai requirement waiver must stay explicit')
+  // The user's own registry still declares a route; with no shipped adapter
+  // registration validate keeps failing honestly (anti fake-green).
   const v = run('validate-custom-routes.mjs', root)
-  assert.equal(v.status, 0, `validate failed: ${v.stdout} ${v.stderr}`)
-  assert.match(v.stdout, /route "x-opencode-free" has an adapter registration \((?:llm-pi-ai\.providers|single llm-pi-ai entry config)\)/)
+  assert.equal(v.status, 1)
+  assert.match(v.stdout + v.stderr, /NO adapter registration in cordis\.patch\.yml/)
+  // The client artifact carries ids only: no user header or price leaks.
+  const client = readFileSync(join(PKG, 'client.js'), 'utf8')
+  const block = client.match(/\/\/ >>> custom-routes:candidates >>>[\s\S]*?\/\/ <<< custom-routes:candidates <<</)?.[0] ?? ''
+  assert.match(block, /const CUSTOM_PROVIDERS = \[\]/)
+  assert.ok(!block.includes('x-opencode-session'), 'no session header in the shipped client artifact')
 })
 
 test('validate FAILS on a stale second llm-pi-ai instance (collision guard)', () => {
@@ -138,16 +145,22 @@ test('anchor-present profile keeps original in-place providers block (no fallbac
   const g = run('gen-custom-routes.mjs', root, ['--write'])
   assert.equal(g.status, 0, `gen failed: ${g.stdout} ${g.stderr}`)
   const text = readFileSync(patch, 'utf8')
-  assert.match(text, /# >>> custom-routes:providers >>>/)
-  assert.match(text, /x-opencode-free:/)
+  assert.match(text, /      opencode-go:\n        displayName: OpenCode Go/, 'the hand-written provider block must be untouched')
+  assert.ok(!text.includes('custom-routes:providers >>>'), 'empty template must not add a generator provider block')
   assert.ok(!text.includes('custom-routes:providers-insert'), 'fallback insert must not be used when anchor exists')
-  const v = run('validate-custom-routes.mjs', root)
-  assert.equal(v.status, 0, `validate failed: ${v.stdout} ${v.stderr}`)
+  assert.ok(!text.includes('x-opencode-free:'), 'no user route may be written into cordis.patch.yml')
+  assert.ok(!text.includes('x-opencode-session'), 'no user session header may be written')
+  // Idempotent: an empty template leaves the anchor profile byte-identical.
+  const first = readFileSync(patch)
+  const g2 = run('gen-custom-routes.mjs', root, ['--write'])
+  assert.equal(g2.status, 0)
+  assert.ok(first.equals(readFileSync(patch)), 'second run must not change the patch')
 })
 
-test('smart is never declared in the fallback insert (DUPLICATE_ADAPTER guard)', () => {
+test('empty template ignores a user registry declaring smart; DUPLICATE_ADAPTER guard stays', () => {
   const { root, patch } = isolatedProfile(APP_MANAGED_PATCH)
-  // Inject a registry that declares smart as a route; gen must hard-fail.
+  // A user's registry is never read by the generator, so declaring smart in
+  // it cannot reach the shipped artifact — and must not break generation.
   const badRegistry = join(root, 'bad-registry.yaml')
   writeFileSync(badRegistry, [
     'version: 1',
@@ -165,9 +178,14 @@ test('smart is never declared in the fallback insert (DUPLICATE_ADAPTER guard)',
   const r = spawnSync(process.execPath, [join(PKG, 'scripts', 'gen-custom-routes.mjs'), '--write'], {
     cwd: PKG, env, encoding: 'utf8',
   })
-  assert.ok(r.status !== 0, 'gen must refuse to declare smart (DUPLICATE_ADAPTER)')
-  assert.match(r.stderr, /DUPLICATE_ADAPTER|reserved provider/)
-  assert.ok(!readFileSync(patch, 'utf8').includes('custom-routes:providers-insert'))
+  assert.equal(r.status, 0, `a user registry must not reach gen: ${r.stdout} ${r.stderr}`)
+  const text = readFileSync(patch, 'utf8')
+  assert.ok(!/^ {6}smart:[ \t]*$/m.test(text), 'smart must never be injected as a provider')
+  assert.ok(!text.includes('custom-routes:providers-insert'))
+  assert.ok(!text.includes('x-opencode-session'), 'no user session header may be written')
+  // The reserved-id guard itself remains on the fallback-insert path.
+  const genSrc = readFileSync(join(PKG, 'scripts', 'gen-custom-routes.mjs'), 'utf8')
+  assert.match(genSrc, /refusing to register a reserved provider/, 'DUPLICATE_ADAPTER guard must stay in the generator')
 })
 
 // ---------------------------------------------------------------------------
@@ -270,16 +288,16 @@ function countProviderKeys(text, id) {
   return text.split('\n').filter(l => l === '      ' + id + ':').length
 }
 
-test('gen SKIPS a provider already declared outside the markers (no DUPLICATE_KEY, exit 0)', () => {
+test('empty template never duplicates a hand-written provider (no DUPLICATE_KEY, exit 0)', () => {
   const { root, patch } = isolatedProfile(HAND_WRITTEN_PROVIDER_PATCH)
   const g = run('gen-custom-routes.mjs', root, ['--write'])
   assert.equal(g.status, 0, 'gen must not crash: ' + g.stdout + g.stderr)
-  assert.match(g.stderr, /already declared in cordis[.]patch[.]yml OUTSIDE the generator markers/)
-  assert.match(g.stderr, /x-opencode-free at cordis[.]patch[.]yml:[0-9]+/)
-  assert.match(g.stderr, /merge by hand/)
+  // No route is registered at all, so there is nothing to skip or insert.
+  assert.ok(!/already declared in cordis[.]patch[.]yml OUTSIDE/.test(g.stderr))
   const text = readFileSync(patch, 'utf8')
   assert.equal(countProviderKeys(text, 'x-opencode-free'), 1, 'provider key must NOT be duplicated')
   assert.ok(!text.includes('custom-routes:providers >>>'), 'no providers block inserted over hand-written data')
+  assert.ok(!text.includes('x-opencode-session'), 'no user session header may be written')
   assert.match(text, /displayName: Hand Written Free/, 'hand-written provider block must be untouched')
   // Other artifacts are still generated, and a second run is a byte no-op.
   assert.match(text, /# >>> custom-routes:chains >>>/)
@@ -289,14 +307,15 @@ test('gen SKIPS a provider already declared outside the markers (no DUPLICATE_KE
   assert.ok(first.equals(readFileSync(patch)), 'second run must not change the patch')
 })
 
-test('gen REPLACES a provider block that already carries generator markers (single key, idempotent)', () => {
+test('empty template leaves a marker-owned provider block untouched (single key, idempotent)', () => {
   const { root, patch } = isolatedProfile(MARKED_PROVIDER_PATCH)
   const g = run('gen-custom-routes.mjs', root, ['--write'])
   assert.equal(g.status, 0, 'gen failed: ' + g.stdout + g.stderr)
   const text = readFileSync(patch, 'utf8')
-  assert.equal(countProviderKeys(text, 'x-opencode-free'), 1, 'marker-owned block must be replaced, not appended')
-  assert.match(text, /displayName: OpenCode Free/, 'marker-owned block must be refreshed from the registry')
-  assert.ok(!text.includes('stale.example.com'), 'stale body must be gone')
+  assert.equal(countProviderKeys(text, 'x-opencode-free'), 1, 'the single marker-owned key must not be duplicated')
+  // An empty template has no user provider data, so it cannot refresh this block.
+  assert.match(text, /displayName: Stale Display Name/)
+  assert.ok(!text.includes('x-opencode-session'), 'no user session header may be written')
   const first = readFileSync(patch)
   const g2 = run('gen-custom-routes.mjs', root, ['--write'])
   assert.equal(g2.status, 0)
@@ -331,13 +350,13 @@ test('hand-written chains keep sibling config keys (e.g. ranking) and gain marke
 })
 
 // ---------------------------------------------------------------------------
-// task-40: the generator must not write zero-price rows for models explicitly
-// marked unavailable. The generator is additive-only, so start from a table
-// with no entries (mirroring a fresh product) and assert the exact result.
-// The live product table (lib/pricing.json) is never touched by this test.
+// P1-7: the generator reads the shipped EMPTY registry template, so the product
+// default price table must stay empty — no user route or zero-price declaration
+// may ship. The generator is additive-only: start from an empty table and assert
+// the exact result. The live product table (lib/pricing.json) is never touched.
 // ---------------------------------------------------------------------------
 
-test('gen emits zero-price rows only for available declared-free models', () => {
+test('gen ships no user routes or zero-price rows from the empty template', () => {
   const { root } = isolatedProfile(APP_MANAGED_PATCH)
   // Copy the package (without .git) into the isolated HOME so the generator
   // writes its copy of client.js / pricing.json — never the real working tree.
@@ -356,15 +375,17 @@ test('gen emits zero-price rows only for available declared-free models', () => 
   })
   assert.equal(g.status, 0, 'gen failed: ' + g.stdout + g.stderr)
   const table = JSON.parse(readFileSync(pricingPath, 'utf8'))
-  const ids = table.entries.map(e => `${e.provider}/${e.model}`)
-  assert.deepEqual(ids, [
-    'x-opencode-free/hy4-flash-free',
-    'x-opencode-free/hy4flash-free',
-  ], 'unavailable registry models must not ship as zero-price declarations')
-  assert.equal(table._rows, table.entries.length)
-  for (const row of table.entries) {
-    assert.equal(row.input, 0)
-    assert.equal(row.output, 0)
-  }
+  assert.deepEqual(table.entries, [],
+    'the shipped template has no routes: no user route or zero-price row may ship')
+  assert.equal(table._rows, 0)
+  // Idempotent: a second run must leave the empty table byte-identical.
+  const first = readFileSync(pricingPath)
+  const g2 = spawnSync(process.execPath, [join(pkg, 'scripts', 'gen-custom-routes.mjs'), '--write'], {
+    cwd: pkg,
+    env: { ...process.env, HOME: root, DSH_PROFILE: 'desktop', DSH_SMART_ROUTES_FILE: '' },
+    encoding: 'utf8',
+  })
+  assert.equal(g2.status, 0)
+  assert.ok(first.equals(readFileSync(pricingPath)), 'second run must not change the table')
 })
 

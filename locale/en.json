@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Smart provider",
-    "description": "Meta-provider that fails over across configured provider routes with establishment-only fallback, hop-level cooldown, per-hop session records, offline cost meter and account ranking. A dedicated settings section offers overview / routing / cost & health.",
+    "description": "Meta-provider that fails over across configured provider routes with establishment-only fallback, hop-level cooldown, per-hop session records, offline cost meter and account ranking. Settings offer a minimal first screen, a stats detail view and five configuration groups (ranking / routing / chains / accounts / advanced).",
     "detail": "docs/DETAIL.en.md"
   },
   "nav": "Smart provider",

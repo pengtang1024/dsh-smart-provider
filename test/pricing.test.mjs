@@ -102,15 +102,22 @@ test('C3-2b: free-suffixed unknown model guesses tier "free" (zero estimate)', a
   assert.equal(est.input + est.output, 0)
 })
 
-test('C3-2c: default table zero rows are honored as real free declarations', async () => {
+test('C3-2c: default table ships no rows; models resolve to tier estimates', async () => {
   const { priceFor } = await freshPricing({ DSH_SMART_PRICING_FILE: undefined })
   const def = JSON.parse(readFileSync(DEFAULT_PATH, 'utf8'))
-  assert.ok(def.entries.length > 0, 'default table must keep the registry zero rows')
-  for (const row of def.entries.slice(0, 3)) {
-    const got = priceFor(row.provider, row.model)
-    assert.equal(got.known, true)
-    assert.equal(got.input, 0)
-    assert.equal(got.output, 0)
+  assert.equal(def._rows, 0, 'default table must not ship any price row')
+  assert.equal(def.entries.length, 0, 'default table must not carry user routes')
+  // The old x-opencode-free zero-price rows no longer ship: every model —
+  // including a formerly "free" one — is a coarse estimate, never a real row.
+  for (const [provider, model] of [
+    ['x-opencode-free', 'hy4flash-free'],
+    ['workbuddy', 'hy4flash-free'],
+    ['acme', 'paid-model'],
+  ]) {
+    const got = priceFor(provider, model)
+    assert.equal(got.known, false)
+    assert.equal(got.estimated, true)
+    assert.ok(['free', 'low', 'mid', 'high'].includes(got.priceTier))
   }
 })
 

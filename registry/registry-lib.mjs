@@ -225,6 +225,12 @@ export function buildChainsBlock(doc, existingAuto) {
   return `export const CUSTOM_CHAINS = ${JSON.stringify(chains, null, 2)}`
 }
 
+/** Marker pair for the client.js candidates block owned by the generator. */
+export const CLIENT_CANDIDATES = {
+  begin: '// >>> custom-routes:candidates >>>',
+  end: '// <<< custom-routes:candidates <<<',
+}
+
 export function buildClientBlock(doc) {
   const providers = [...new Set((doc.routes ?? []).map(r => r.id))]
   // task-77: the first screen lists every declared free model — including the
@@ -237,6 +243,24 @@ export function buildClientBlock(doc) {
   return [
     `const CUSTOM_PROVIDERS = ${JSON.stringify(providers)}`,
     `const CUSTOM_MODELS = ${JSON.stringify(models)}`,
+  ].join('\n')
+}
+
+/** Build the client.js candidates artifact from an ALREADY-SANITIZED doc.
+ *  Only route/model ids are emitted: headers (session ids), prices and
+ *  availability verdicts are user data and never enter a shipped artifact.
+ *  Callers must pass the shipped empty template, never a user's declaration. */
+export function buildClientArtifact(doc) {
+  const providers = [...new Set((doc.routes ?? []).map(r => r.id))]
+  const models = [
+    ...flattenModels(doc).map(x => x.model),
+    ...(doc.catalog_models ?? []).map(m => m.id),
+  ]
+  return [
+    CLIENT_CANDIDATES.begin,
+    `const CUSTOM_PROVIDERS = ${JSON.stringify(providers)};`,
+    `const CUSTOM_MODELS = ${JSON.stringify(models)};`,
+    CLIENT_CANDIDATES.end,
   ].join('\n')
 }
 
