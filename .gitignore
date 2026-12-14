@@ -14,6 +14,3 @@ Thumbs.db
 
 # 用户本机资源声明（含网关会话 header / 探测历史 / 个人定位覆盖）：只忽略、不删除，不入库也不进 npm 包
 registry/*.user.yaml
-
-# 本地隔离测试用的独立 DSH_HOME（含临时 token / 凭据壳），仅本机联调用
-.dsh-test-home/
