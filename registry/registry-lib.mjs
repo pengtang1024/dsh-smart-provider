@@ -56,16 +56,21 @@ function profileAnchors() {
   return unique.map(h => join(h, 'profiles', profile, 'package.json'))
 }
 
-/** Load `yaml` from the desktop profile (the only place it is installed). */
+/** Load `yaml`: prefer the DSH profile, then this package's own node_modules —
+ * CI runners have no DSH profile, so the repo-local copy is the fallback. */
 function loadYaml() {
   const anchors = profileAnchors()
-  for (const anchor of anchors) {
+  const tries = [
+    ...anchors.map(anchor => [anchor, () => createRequire(anchor)('yaml')]),
+    [join(PKG_DIR, 'node_modules'), () => createRequire(import.meta.url)('yaml')],
+  ]
+  for (const [path, load] of tries) {
     try {
-      const y = createRequire(anchor)('yaml')
+      const y = load()
       if (typeof y?.parse === 'function' && typeof y?.stringify === 'function') return y
-    } catch { /* try next anchor */ }
+    } catch { /* try next path */ }
   }
-  throw new Error(`registry-lib: cannot load "yaml"; tried ${anchors.join(', ')} — expected it under <home>/.dsh/profiles/desktop/node_modules`)
+  throw new Error(`registry-lib: cannot load "yaml"; tried ${tries.map(([path]) => path).join(', ')} — expected it under <home>/.dsh/profiles/desktop/node_modules or this package's node_modules`)
 }
 
 export const yaml = loadYaml()

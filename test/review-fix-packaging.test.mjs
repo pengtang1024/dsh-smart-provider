@@ -2,7 +2,7 @@
 // routes, gateway session header, zero-price rows or probe conclusions.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -21,11 +21,14 @@ test('package.json files publishes registry templates only, never *.user.yaml', 
   }
 })
 
-test('user declaration files stay on disk but are git-ignored', () => {
+test('user declaration files are git-ignored and untracked (fresh-checkout safe)', () => {
   const gi = readFileSync(join(ROOT, '.gitignore'), 'utf8')
   assert.match(gi, /registry\/\*\.user\.yaml/)
   for (const f of ['registry/custom-routes.user.yaml', 'registry/position-overrides.user.yaml']) {
-    assert.ok(existsSync(join(ROOT, f)), `${f} must remain on the user's disk`)
+    const ignored = spawnSync('git', ['check-ignore', '-q', f], { cwd: ROOT, encoding: 'utf8' })
+    assert.equal(ignored.status, 0, `${f} must be git-ignored`)
+    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', f], { cwd: ROOT, encoding: 'utf8' })
+    assert.notEqual(tracked.status, 0, `${f} must not be committed`)
   }
 })
 
@@ -55,6 +58,17 @@ test('client artifact builder emits ids only: headers, prices and verdicts never
 test('generator ignores DSH_SMART_ROUTES_FILE and reads only the empty template (dry run)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'sp-packaging-'))
   try {
+    // The generator reads the live profile's cordis.patch.yml even in dry-run
+    // mode; a fresh checkout (CI) has no DSH profile. Seed the one top-level
+    // entry its no-deletion guard always requires.
+    const profileDir = join(tmp, '.dsh', 'profiles', 'desktop')
+    mkdirSync(profileDir, { recursive: true })
+    writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+      '- id: agent-default-model',
+      '  name: "@deepseek-ai/dsh-agent-default-model"',
+      '  config: {}',
+      '',
+    ].join('\n'))
     const poison = join(tmp, 'poison.user.yaml')
     writeFileSync(poison, [
       'version: 1',
@@ -69,7 +83,7 @@ test('generator ignores DSH_SMART_ROUTES_FILE and reads only the empty template 
     ].join('\n'))
     const res = spawnSync(process.execPath, ['scripts/gen-custom-routes.mjs'], {
       cwd: ROOT,
-      env: { ...process.env, DSH_SMART_ROUTES_FILE: poison },
+      env: { ...process.env, HOME: tmp, DSH_SMART_ROUTES_FILE: poison },
       encoding: 'utf8',
     })
     assert.equal(res.status, 0, `generator exited ${res.status}: ${res.stderr}`)
