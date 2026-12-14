@@ -75,6 +75,11 @@ export const Config = z.object({
   costEnabled: z.boolean().default(true).volatile(),
   /** Output directory for cost.jsonl; empty = ~/.dsh/smart-provider. */
   costDir: z.string().default('').volatile(),
+  /**
+   * Statistics reset policy. Volatile so settings can edit it without restart.
+   * Auto defaults to ON but caps at L1 in P0; L2/L3 require explicit opt-in.
+   */
+  statsReset: z.any().default(undefined).volatile(),
   costBatchSize: z.number().default(16),
   costFlushIntervalMs: z.number().default(2000),
   /**

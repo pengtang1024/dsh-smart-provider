@@ -30,6 +30,8 @@ import { buildHealthSnapshot } from './lib/health-snapshot.js' // frozen account
 import { buildPositionSnapshot } from './lib/position-snapshot.js' // frozen modelPositions() wire shape (pure)
 import { SmartProviderRemote, readCostStats } from './lib/remote.js'
 import { readStatsState, clearStatsState } from './lib/stats-state.js' // CF-1: statistics start marker (ledger is never truncated)
+import { normalizeResetPolicy, executeReset, effectiveMaxLevel, shouldAutoReset } from './lib/stats-reset.js' // P0: statistics reclaim policy (decision-neutral)
+import { costStatsCacheSize } from './lib/cost-stats.js'
 import {
   normalizeRankingConfig, DEFAULT_RANKING_CONFIG, RANKING_STRATEGIES, RANKING_CONFIG_SCHEMA,
   ACCOUNT_RANKING_FIELDS, PRICE_FIELD_REGISTRY, PRICE_FALLBACKS, DEFAULT_TOKEN_MIX,
@@ -285,6 +287,29 @@ export function apply(ctx, config = Config({})) {
     ctx, statsReader, dir, registryReader, () => adapter?.probe, healthReader,
     statsStateReader, statsStateWriter, positionReader,
   )
+  // P0 auto reclaim: nonblocking, decision-neutral L1 cache clear only.
+  let lastStatsResetAt = null
+  const maybeAutoReset = reason => {
+    const policy = normalizeResetPolicy(unwrap(config.statsReset))
+    const decision = shouldAutoReset(policy, {
+      cacheEntries: costStatsCacheSize(),
+      lastResetAt: lastStatsResetAt,
+      busy: false,
+      now: Date.now(),
+    })
+    if (!decision.run) return
+    lastStatsResetAt = Date.now()
+    const result = executeReset({
+      level: effectiveMaxLevel(policy, decision.effectiveLevel),
+      dir: meter.dir,
+      reason,
+      triggerTypes: decision.triggerTypes,
+      policy,
+      onWarn: message => ctx.logger?.warn?.('%s', message),
+    })
+    void result.eventPromise
+  }
+  queueMicrotask(() => maybeAutoReset('activation'))
 
   // ranking is volatile: normalize defensively (Config({}) in tests yields
   // schemastery markers for volatile paths, so never trust the raw type).
@@ -867,7 +892,7 @@ export function apply(ctx, config = Config({})) {
   const VOLATILE_KEYS = new Set([
     'chains', 'accounts', 'ranking', 'health', 'routing', 'defaultEffort',
     'costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs', 'timeoutMs',
-    'fallbackMaxAttempts', 'fallbackBudgetMs',
+    'fallbackMaxAttempts', 'fallbackBudgetMs', 'statsReset',
   ])
   const COST_KEYS = ['costEnabled', 'costDir', 'costBatchSize', 'costFlushIntervalMs']
   /** Normalize the loader payload into the set of volatile keys it mentions.
@@ -941,6 +966,7 @@ export function apply(ctx, config = Config({})) {
         // instead of waiting for a restart or the next registry event.
         if (chainsEdited && nextChains === undefined) void refreshDiscoveredChains()
       }
+      if (changed.has('statsReset')) queueMicrotask(() => maybeAutoReset('config-update'))
       ctx.logger?.info?.('dsh-smart-provider: applied volatile config update (%s)', [...changed].join(', '))
     } catch (error) {
       ctx.logger?.warn?.('dsh-smart-provider: volatile config update failed: %o', error)
