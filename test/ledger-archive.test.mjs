@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { localDayOf, shardNameForDay } from '../lib/ledger-shard.js'
-import { archiveExpiredShards, planArchive, readArchiveManifest, archivePathOf } from '../lib/ledger-archive.js'
+import { archiveExpiredShards, planArchive, readArchiveManifest, archivePathOf, archivedAggregates } from '../lib/ledger-archive.js'
 import { loadLedgerWindow } from '../lib/ledger-store.js'
 
 const DAY = 86_400_000
@@ -116,4 +116,28 @@ test('a missing shard the manifest does not list still forces a full rebuild', (
   const second = await loadLedgerWindow(dir, { now: NOW, windowMs: 7 * DAY })
   assert.equal(second.diagnostics.mode, 'rebuild')
   assert.equal(second.diagnostics.reason, 'file-missing')
+}) )
+
+test('phantom manifest entries cannot inject archived totals or hide missing shards', () => withDir(async dir => {
+  const name = shardNameForDay(localDayOf(NOW - 10 * DAY))
+  writeFileSync(join(dir, 'archive-manifest.json'), JSON.stringify({ version: 1, entries: { [name]: { rows: 99, tokens: { input: 9000, output: 8000, cacheRead: 7000, cacheWrite: 6000, samples: 5 } } } }), 'utf8')
+  assert.deepEqual(archivedAggregates(dir), { rows: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, samples: 0 } })
+  const live = writeShard(dir, NOW - HOUR, [row(NOW - HOUR, 'live')])
+  const first = await loadLedgerWindow(dir, { now: NOW, windowMs: 7 * DAY })
+  assert.equal(first.rows.length, 1)
+  rmSync(join(dir, live))
+  const rebuilt = await loadLedgerWindow(dir, { now: NOW, windowMs: 7 * DAY })
+  assert.equal(rebuilt.diagnostics.mode, 'rebuild')
+  assert.equal(rebuilt.diagnostics.reason, 'file-missing')
+  assert.equal(rebuilt.diagnostics.totalRows, 0)
+}) )
+
+test('manifest totals must match the archived gzip contents', () => withDir(async dir => {
+  const name = writeShard(dir, NOW - 10 * DAY, [row(NOW - 10 * DAY, 'archived', 100)])
+  const result = archiveExpiredShards({ dir, now: NOW, floorDays: 7, minAgeMs: 0 })
+  assert.equal(result.ok, true)
+  const manifest = readArchiveManifest(dir)
+  manifest.entries[name].tokens.input = 9999
+  writeFileSync(join(dir, 'archive-manifest.json'), JSON.stringify(manifest), 'utf8')
+  assert.deepEqual(archivedAggregates(dir), { rows: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, samples: 0 } })
 }) )
