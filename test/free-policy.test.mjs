@@ -125,8 +125,10 @@ test('availabilityStatus projection attaches exactly {free,level,source}|null pe
     'probeReader is a lazy closure from index.js; peek must be called on the unwrapped probe')
   assert.match(src, /priceForExact\(provider, modelId\)/)
   const methods = [...src.matchAll(/method:\s*'([^']+)'/g)].map(m => m[1])
+  // The marker set is the full Host @Remote surface; reset methods are part of
+  // it now, so this guard tracks the current surface rather than a frozen 8.
   assert.deepEqual([...new Set(methods)].sort(),
-    ['accountHealth', 'availabilityStatus', 'clearStats', 'cost', 'costDetail', 'modelPositions', 'probeModels', 'statsSince'])
+    ['accountHealth', 'availabilityStatus', 'clearStats', 'cost', 'costDetail', 'modelPositions', 'probeModels', 'resetPreview', 'resetStats', 'resetStatus', 'statsSince'])
 })
 
 test('pricing.js keeps its own price semantics; free-policy consumes a passed price object', () => {

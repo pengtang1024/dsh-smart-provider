@@ -121,7 +121,7 @@ test('AX3: @Remote marker and method name stay frozen', () => {
   const marker = REMOTE_SRC.slice(markerAt)
   assert.match(marker, /method:\s*'availabilityStatus'/, 'availabilityStatus must stay visible on the wire')
   // CF-1 adds statsSince/clearStats; the original five must stay visible.
-  assert.equal((marker.match(/method:\s*'/g) ?? []).length, 8, 'the eight declared @Remote methods must stay visible')
+  assert.equal((marker.match(/method:\s*'/g) ?? []).length, 11, 'the eleven declared @Remote methods must stay visible')
 })
 
 test('AX4: projectStatus display projection still merges by bare modelId', () => {

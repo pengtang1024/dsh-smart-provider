@@ -287,6 +287,7 @@ export function apply(ctx, config = Config({})) {
   const remote = new SmartProviderRemote(
     ctx, statsReader, dir, registryReader, () => adapter?.probe, healthReader,
     statsStateReader, statsStateWriter, positionReader,
+    () => meter.dir, () => unwrap(config.statsReset),
   )
   // P0 auto reclaim: nonblocking, decision-neutral L1 cache clear only.
   let lastStatsResetAt = null

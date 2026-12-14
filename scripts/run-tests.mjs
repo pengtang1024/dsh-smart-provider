@@ -46,6 +46,7 @@ const UNIT_TESTS = [
   'test/query-cost.test.mjs',
   'test/cost-stats-cache.test.mjs',
   'test/stats-reset.test.mjs',
+  'test/reset-remote.test.mjs',
   'test/routing-tier.test.mjs',
   'test/chain-tier.test.mjs',
   'test/tier-ids.test.mjs',

@@ -36,7 +36,7 @@ const INDEX_SRC = readFileSync(join(PKG, 'index.js'), 'utf8')
 const CLIENT_SRC = readFileSync(join(PKG, 'client.js'), 'utf8')
 
 /** The frozen @Remote surface the client contribution declares. */
-const EXPECTED_METHODS = ['cost', 'costDetail', 'availabilityStatus', 'probeModels', 'accountHealth', 'modelPositions', 'statsSince', 'clearStats']
+const EXPECTED_METHODS = ['cost', 'costDetail', 'availabilityStatus', 'probeModels', 'accountHealth', 'modelPositions', 'statsSince', 'clearStats', 'resetPreview', 'resetStats', 'resetStatus']
 
 // ---------------------------------------------------------------------------
 // Minimal JS-aware scanner. Regex counting is the trap this guard must avoid:
@@ -173,6 +173,14 @@ test('every marker entry is a frozen direct-invocation descriptor', () => {
   assert.ok(entries.every(entry => entry[2] === 'direct'), 'accountHealth() is a zero-arg direct call')
 })
 
+test('reset methods have source-level guards and preserve L3 refusal', () => {
+  for (const name of ['resetPreview', 'resetStats', 'resetStatus']) methodBody(REMOTE_SRC, name)
+  const reset = methodBody(REMOTE_SRC, 'resetStats').body
+  assert.match(REMOTE_SRC, /runReset/) // delegated through lib/reset-remote.js
+  assert.match(REMOTE_SRC, /statusOf/) // delegated through lib/reset-remote.js
+  assert.match(readFileSync(join(PKG, 'lib', 'reset-remote.js'), 'utf8'), /requestedLevel === 'L3'/)
+})
+
 // ---------------------------------------------------------------------------
 // accountHealth() — thin forwarder, zero parameters.
 // ---------------------------------------------------------------------------
@@ -203,36 +211,40 @@ test('modelPositions() takes no parameters and forwards this.positionReader', ()
   assert.doesNotMatch(body, /generatedAt/)
 })
 
-test('constructor accepts all nine readers/writers in order', () => {
+test('constructor accepts all reset readers/writers in order', () => {
   const match = /constructor\s*\(([^)]*)\)\s*\{/.exec(REMOTE_SRC)
   assert.ok(match, 'SmartProviderRemote constructor not found')
   // Comments may precede the JSDoc block; strip them before counting params.
   const raw = match[1]
   const params = raw.replace(/\/\*[\s\S]*?\*\//g, '').split(',').map(param => param.trim()).filter(Boolean)
   assert.deepEqual(params,
-    ['ctx', 'statsReader', 'costDir', 'registryReader', 'probeReader', 'healthReader', 'statsStateReader', 'statsStateWriter', 'positionReader'],
-    'constructor must inject the stats-state reader/writer and the position reader, not read the filesystem itself')
+    ['ctx', 'statsReader', 'costDir', 'registryReader', 'probeReader', 'healthReader', 'statsStateReader', 'statsStateWriter', 'positionReader', 'resetDirReader', 'resetPolicyReader'],
+    'constructor must inject readers and writers, not read mutable state eagerly')
   assert.match(REMOTE_SRC, /this\.healthReader\s*=\s*healthReader/, 'the health reader must be stored for the method to read')
   assert.match(REMOTE_SRC, /this\.statsStateReader\s*=\s*statsStateReader/)
   assert.match(REMOTE_SRC, /this\.statsStateWriter\s*=\s*statsStateWriter/)
   assert.match(REMOTE_SRC, /this\.positionReader\s*=\s*positionReader/, 'the position reader must be stored for modelPositions() to read')
+  assert.match(REMOTE_SRC, /this\.resetDirReader\s*=\s*resetDirReader/)
+  assert.match(REMOTE_SRC, /this\.resetPolicyReader\s*=\s*resetPolicyReader/)
 })
 
 // ---------------------------------------------------------------------------
 // The single construction site in index.js must pass all nine arguments.
 // ---------------------------------------------------------------------------
 
-test('index.js constructs SmartProviderRemote exactly once with nine arguments', () => {
+test('index.js constructs SmartProviderRemote exactly once with reset readers', () => {
   const calls = constructionArgs(INDEX_SRC)
   assert.equal(calls.length, 1, `expected exactly one construction site, found ${calls.length}`)
   const args = calls[0]
-  assert.equal(args.length, 9, `expected 9 constructor arguments, got ${args.length}: ${args.join(' | ')}`)
+  assert.equal(args.length, 11, `expected 11 constructor arguments, got ${args.length}: ${args.join(' | ')}`)
   // Position 5 (0-based) is the health reader; it must be an identifier or
   // closure defined in this file, never an eagerly evaluated snapshot.
   assert.equal(args[5], 'healthReader', 'the sixth argument must be the lazy healthReader closure')
   assert.equal(args[6], 'statsStateReader', 'the seventh argument must be the stats-state reader')
   assert.equal(args[7], 'statsStateWriter', 'the eighth argument must be the stats-state writer')
   assert.equal(args[8], 'positionReader', 'the ninth argument must be the lazy positionReader closure')
+  assert.match(args[9], /meter\.dir/, 'the tenth argument must read the live meter directory')
+  assert.match(args[10], /config\.statsReset/, 'the eleventh argument must read the live reset policy')
   assert.match(INDEX_SRC, /const healthReader\s*=\s*\(\)\s*=>/, 'healthReader must be a lazily-invoked closure')
   assert.match(INDEX_SRC, /const statsStateReader\s*=\s*\w+\s*=>/, 'statsStateReader must be a lazy closure')
   assert.match(INDEX_SRC, /const statsStateWriter\s*=\s*\w+\s*=>/, 'statsStateWriter must be a lazy closure')

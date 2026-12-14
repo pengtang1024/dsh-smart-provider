@@ -109,7 +109,8 @@ test('client @Remote method set equals the Host SmartProviderRemote method set',
     'client method names and Host @Remote methods must match')
   assert.deepEqual([...hostMethods].sort(), [
     'accountHealth', 'availabilityStatus', 'clearStats', 'cost', 'costDetail',
-    'modelPositions', 'probeModels', 'statsSince',
+    'modelPositions', 'probeModels', 'resetPreview', 'resetStats', 'resetStatus',
+    'statsSince',
   ])
 })
 

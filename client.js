@@ -637,6 +637,48 @@ const CUSTOM_MODELS = [];
           const receiver = remote.smartProvider
           return receiver.clearStats(signal)
         },
+      }, {
+        id: 'dsh-smart-provider#smartProvider/resetPreview',
+        service: 'smartProvider',
+        namespace: 'smartProvider',
+        method: 'resetPreview',
+        description: 'Preview statistics reclaim plan',
+        invocation: { kind: 'direct' },
+        parameters: [],
+        result: { mode: 'strict', create: () => ({ parse: v => v }), description: 'reset preview' },
+        input() { return { create: () => ({ parse: v => v }) } },
+        invoke(remote, input, signal) {
+          const receiver = remote.smartProvider
+          return receiver.resetPreview(input, signal)
+        },
+      }, {
+        id: 'dsh-smart-provider#smartProvider/resetStats',
+        service: 'smartProvider',
+        namespace: 'smartProvider',
+        method: 'resetStats',
+        description: 'Reclaim statistics',
+        invocation: { kind: 'direct' },
+        parameters: [],
+        result: { mode: 'strict', create: () => ({ parse: v => v }), description: 'reset result' },
+        input() { return { create: () => ({ parse: v => v }) } },
+        invoke(remote, input, signal) {
+          const receiver = remote.smartProvider
+          return receiver.resetStats(input, signal)
+        },
+      }, {
+        id: 'dsh-smart-provider#smartProvider/resetStatus',
+        service: 'smartProvider',
+        namespace: 'smartProvider',
+        method: 'resetStatus',
+        description: 'Statistics reset status',
+        invocation: { kind: 'direct' },
+        parameters: [],
+        result: { mode: 'strict', create: () => ({ parse: v => v }), description: 'reset status' },
+        input() { return { create: () => ({ parse: v => v }) } },
+        invoke(remote, input, signal) {
+          const receiver = remote.smartProvider
+          return receiver.resetStatus(signal)
+        },
       }],
     })
 
@@ -4231,6 +4273,27 @@ const CUSTOM_MODELS = [];
       const [detailRows, setDetailRows] = useState({ status: 'loading' })
       const [detailPage, setDetailPage] = useState(0)
       const [detailReload, setDetailReload] = useState(0)
+      // Statistics reclaim: a PREVIEW first, then an explicit confirm. The
+      // preview is the only place a user can see what would be archived, so the
+      // action never runs straight from a click.
+      const [resetState, setResetState] = useState(null)
+      const [resetBusy, setResetBusy] = useState(false)
+      const runResetPreview = useCallback(async level => {
+        setResetBusy(true)
+        try {
+          const r = await liveCost?.resetPreview?.({ level })
+          if (r?.ok === true) setResetState({ phase: 'preview', level, plan: obj(r.value) })
+          else setResetState({ phase: 'error', level, error: String(r?.error?.code ?? r?.error?.message ?? 'resetPreview failed') })
+        } catch (error) { setResetState({ phase: 'error', level, error: String(error?.message ?? error) }) } finally { setResetBusy(false) }
+      }, [liveCost])
+      const runReset = useCallback(async level => {
+        setResetBusy(true)
+        try {
+          const r = await liveCost?.resetStats?.({ mode: 'reclaim', level })
+          if (r?.ok === true) setResetState({ phase: 'done', level, result: obj(r.value) })
+          else setResetState({ phase: 'error', level, error: String(r?.error?.code ?? r?.error?.message ?? 'resetStats failed') })
+        } catch (error) { setResetState({ phase: 'error', level, error: String(error?.message ?? error) }) } finally { setResetBusy(false) }
+      }, [liveCost])
       useEffect(() => {
         if (view !== 'stats') return
         let alive = true
@@ -4269,6 +4332,14 @@ const CUSTOM_MODELS = [];
 
       const usd = v => '$' + (Number(v) || 0).toFixed(2)
       const usd4 = v => '$' + (Number(v) || 0).toFixed(4)
+      const bytesText = value => {
+        let n = Number(value)
+        if (!Number.isFinite(n) || n < 0) return '—'
+        const units = ['B', 'KB', 'MB', 'GB', 'TB']
+        let i = 0
+        while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1 }
+        return (i === 0 ? Math.round(n) : n.toFixed(n >= 10 ? 0 : 1)) + ' ' + units[i]
+      }
       const accounts = health && health !== false ? arr(health.accounts) : []
       const cooling = accounts.filter(a => ['COOLING', 'HALF_OPEN'].includes(str(a?.state).toUpperCase())).length
       const stateLine = health === null || health === false
@@ -4442,6 +4513,35 @@ const CUSTOM_MODELS = [];
                 onRetry: () => setDetailReload(k => k + 1),
               }),
             ),
+          ),
+          h('div', { style: P.group, 'data-stats-reset': 'true' },
+            h('div', { style: P.groupHead },
+              h('div', { style: P.groupTitle }, t('statsReset.title')),
+              h('span', { style: P.hint }, t('statsReset.help')),
+            ),
+            h('div', { style: P.line },
+              h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => runResetPreview('L2') }, t('statsReset.preview')),
+              h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => runResetPreview('L1') }, t('statsReset.cacheOnly')),
+            ),
+            resetState
+              ? h('div', { style: P.hint },
+                resetState.phase === 'preview'
+                  ? fmt(t, 'statsReset.previewLine', {
+                    files: Number(resetState.plan?.eligibleFiles ?? 0),
+                    bytes: bytesText(resetState.plan?.bytes),
+                    floor: Number(resetState.plan?.floorDays ?? resetState.plan?.retentionFloorDays ?? 0),
+                  })
+                  : resetState.phase === 'done'
+                    ? fmt(t, 'statsReset.doneLine', { files: Number(resetState.result?.filesAffected ?? 0), bytes: bytesText(resetState.result?.bytesReclaimed) })
+                    : fmt(t, 'statsReset.failedLine', { error: String(resetState.error ?? '') }),
+              )
+              : null,
+            resetState?.phase === 'preview'
+              ? h('div', { style: P.line },
+                h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => runReset(resetState.level) }, t('statsReset.confirm')),
+                h('span', { style: P.hint }, t('statsReset.impact')),
+              )
+              : null,
           ),
           h('div', { style: P.group },
             h('div', { style: P.groupHead }, h('div', { style: P.groupTitle }, t('health.title'))),
@@ -4806,6 +4906,7 @@ const CUSTOM_MODELS = [];
       'costPill.refreshMs': '自动刷新间隔（毫秒）', 'costPill.refreshMsHelp': '默认 60000 毫秒；填 0 表示不自动刷新，手动刷新按钮常驻。有效最小 1000 毫秒。', 'costPill.refreshInvalid': '请填 0 或不小于 1000 的毫秒数。',
       'costPill.monitor': '监控', 'costPill.autoRefresh': '定时刷新', 'costPill.refreshNow': '立即刷新', 'costPill.compactHint': '点击查看统计与刷新',
       'costPill.since': '统计起点：{since}', 'costPill.noSince': '统计起点：全部历史',
+      'statsReset.title': '统计数据回收', 'statsReset.help': '只回收统计数据占用，不影响路由、能力与健康判断。', 'statsReset.preview': '预览可归档分片', 'statsReset.cacheOnly': '仅清理缓存', 'statsReset.previewLine': '可归档 {files} 个分片 · 约 {bytes} 字节 · 保留期 {floor} 天', 'statsReset.doneLine': '已处理 {files} 个文件 · 释放 {bytes} 字节', 'statsReset.failedLine': '回收未完成：{error}', 'statsReset.confirm': '确认回收', 'statsReset.impact': '归档前会校验，失败不影响正在进行的请求。',
       'costPill.clear': '从现在重新统计', 'costPill.clearConfirm': '只设置新统计起点，不删除成本账本。确定继续？',
       'costPill.cleared': '新的统计起点：{since}',
       'costPill.clearNote': '只重置显示起点，历史账本保留，健康证据不受影响。',
@@ -5113,6 +5214,7 @@ const en = {
       'costPill.refreshMs': 'Auto-refresh interval (ms)', 'costPill.refreshMsHelp': 'Default 60000 ms; enter 0 to disable auto-refresh. Manual refresh stays available. Valid minimum 1000 ms.', 'costPill.refreshInvalid': 'Enter 0 or at least 1000 ms.',
       'costPill.monitor': 'Monitor', 'costPill.autoRefresh': 'Auto-refresh', 'costPill.refreshNow': 'Refresh now', 'costPill.compactHint': 'Click for details and refresh',
       'costPill.since': 'Statistics start: {since}', 'costPill.noSince': 'Statistics start: all history',
+      'statsReset.title': 'Reclaim statistics data', 'statsReset.help': 'Reclaims statistics storage only; routing, capabilities and health are untouched.', 'statsReset.preview': 'Preview archivable shards', 'statsReset.cacheOnly': 'Clear caches only', 'statsReset.previewLine': '{files} shard(s), about {bytes} bytes, retention floor {floor} day(s)', 'statsReset.doneLine': 'Processed {files} file(s), reclaimed {bytes} bytes', 'statsReset.failedLine': 'Reclaim incomplete: {error}', 'statsReset.confirm': 'Confirm reclaim', 'statsReset.impact': 'Each archive is verified first; failures never affect in-flight requests.',
       'costPill.clear': 'Restart statistics from now', 'costPill.clearConfirm': 'This only sets a new start marker; the cost ledger is never deleted. Continue?',
       'costPill.cleared': 'New statistics start: {since}',
       'costPill.clearNote': 'This only resets the display start marker. The full ledger is kept and health evidence is unaffected.',
@@ -5504,6 +5606,7 @@ const de = {
       'costPill.refreshNow': 'Jetzt aktualisieren', 'costPill.compactHint': 'Klicken für Details und Aktualisierung',
       'costPill.since': 'Statistikbeginn: {since}',
       'costPill.noSince': 'Statistikbeginn: gesamter Verlauf',
+      'statsReset.title': 'Statistikdaten freigeben', 'statsReset.help': 'Gibt nur Statistikspeicher frei; Routing, Fähigkeiten und Health bleiben unberührt.', 'statsReset.preview': 'Archivierbare Shards ansehen', 'statsReset.cacheOnly': 'Nur Caches leeren', 'statsReset.previewLine': '{files} Shard(s), ca. {bytes} Bytes, Aufbewahrung {floor} Tag(e)', 'statsReset.doneLine': '{files} Datei(en) verarbeitet, {bytes} Bytes freigegeben', 'statsReset.failedLine': 'Freigabe unvollständig: {error}', 'statsReset.confirm': 'Freigabe bestätigen', 'statsReset.impact': 'Jedes Archiv wird zuerst geprüft; Fehler betreffen laufende Anfragen nie.',
       'costPill.clear': 'Statistik ab jetzt neu starten',
       'costPill.clearConfirm': 'Damit wird nur ein neuer Startmarkierer gesetzt; das Kosten-Ledger wird nie gelöscht. Fortfahren?',
       'costPill.cleared': 'Neuer Statistikbeginn: {since}',
@@ -5896,6 +5999,7 @@ const es = {
       'costPill.refreshNow': 'Actualizar ahora', 'costPill.compactHint': 'Haz clic para ver detalles y actualizar',
       'costPill.since': 'Inicio de estadísticas: {since}',
       'costPill.noSince': 'Inicio de estadísticas: todo el historial',
+      'statsReset.title': 'Recuperar datos de estadísticas', 'statsReset.help': 'Solo recupera espacio de estadísticas; el enrutamiento, las capacidades y la salud no se tocan.', 'statsReset.preview': 'Ver fragmentos archivables', 'statsReset.cacheOnly': 'Solo limpiar cachés', 'statsReset.previewLine': '{files} fragmento(s), unos {bytes} bytes, retención {floor} día(s)', 'statsReset.doneLine': '{files} archivo(s) procesados, {bytes} bytes liberados', 'statsReset.failedLine': 'Recuperación incompleta: {error}', 'statsReset.confirm': 'Confirmar recuperación', 'statsReset.impact': 'Cada archivo se verifica antes; un fallo nunca afecta a solicitudes en curso.',
       'costPill.clear': 'Reiniciar estadísticas desde ahora',
       'costPill.clearConfirm': 'Esto solo establece un nuevo marcador de inicio; el registro de costes nunca se borra. ¿Continuar?',
       'costPill.cleared': 'Nuevo inicio de estadísticas: {since}',
@@ -6204,6 +6308,7 @@ const es = {
       'costPill.refreshMs': 'Intervalle d’actualisation automatique (ms)', 'costPill.refreshMsHelp': '60000 ms par défaut ; saisissez 0 pour désactiver l’actualisation automatique. L’actualisation manuelle reste disponible. Minimum valide : 1000 ms.', 'costPill.refreshInvalid': 'Saisissez 0 ou au moins 1000 ms.',
       'costPill.monitor': 'Surveillance', 'costPill.autoRefresh': 'Actualisation automatique', 'costPill.refreshNow': 'Actualiser maintenant', 'costPill.compactHint': 'Cliquez pour les détails et actualiser',
       'costPill.since': 'Début des statistiques : {since}', 'costPill.noSince': 'Début des statistiques : historique complet',
+      'statsReset.title': 'Récupérer les données de statistiques', 'statsReset.help': 'Récupère uniquement l’espace des statistiques ; routage, capacités et santé intacts.', 'statsReset.preview': 'Voir les segments archivable', 'statsReset.cacheOnly': 'Vider seulement les caches', 'statsReset.previewLine': '{files} segment(s), environ {bytes} octets, rétention {floor} jour(s)', 'statsReset.doneLine': '{files} fichier(s) traités, {bytes} octets libérés', 'statsReset.failedLine': 'Récupération incomplète : {error}', 'statsReset.confirm': 'Confirmer la récupération', 'statsReset.impact': 'Chaque archive est vérifiée d’abord ; un échec n’affecte jamais les requêtes en cours.',
       'costPill.clear': 'Redémarrer les statistiques maintenant', 'costPill.clearConfirm': 'Cela ne définit qu’un nouveau repère de début ; le registre des coûts n’est jamais supprimé. Continuer ?',
       'costPill.cleared': 'Nouveau début des statistiques : {since}',
       'costPill.clearNote': 'Cela ne réinitialise que le repère de début de l’affichage. Le registre complet est conservé et les preuves de santé ne sont pas affectées.',
@@ -6512,6 +6617,7 @@ const es = {
       'costPill.refreshMs': 'Intervalo de atualização automática (ms)', 'costPill.refreshMsHelp': 'Padrão 60000 ms; informe 0 para desativar a atualização automática. A atualização manual continua disponível. Mínimo válido: 1000 ms.', 'costPill.refreshInvalid': 'Informe 0 ou pelo menos 1000 ms.',
       'costPill.monitor': 'Monitoramento', 'costPill.autoRefresh': 'Atualização automática', 'costPill.refreshNow': 'Atualizar agora', 'costPill.compactHint': 'Clique para ver detalhes e atualizar',
       'costPill.since': 'Início das estatísticas: {since}', 'costPill.noSince': 'Início das estatísticas: histórico completo',
+      'statsReset.title': 'Recuperar dados de estatísticas', 'statsReset.help': 'Recupera apenas o espaço das estatísticas; roteamento, capacidades e saúde intactos.', 'statsReset.preview': 'Ver fragmentos arquiváveis', 'statsReset.cacheOnly': 'Apenas limpar caches', 'statsReset.previewLine': '{files} fragmento(s), cerca de {bytes} bytes, retenção {floor} dia(s)', 'statsReset.doneLine': '{files} arquivo(s) processados, {bytes} bytes liberados', 'statsReset.failedLine': 'Recuperação incompleta: {error}', 'statsReset.confirm': 'Confirmar recuperação', 'statsReset.impact': 'Cada arquivo é verificado primeiro; falhas nunca afetam requisições em andamento.',
       'costPill.clear': 'Reiniciar estatísticas agora', 'costPill.clearConfirm': 'Isso apenas define um novo marcador de início; o registro de custos nunca é apagado. Continuar?',
       'costPill.cleared': 'Novo início das estatísticas: {since}',
       'costPill.clearNote': 'Isso apenas redefine o marcador de início da exibição. O registro completo é mantido e as evidências de saúde não são afetadas.',
@@ -6903,6 +7009,7 @@ const ru = {
       'costPill.refreshNow': 'Обновить сейчас', 'costPill.compactHint': 'Нажмите для деталей и обновления',
       'costPill.since': 'Начало статистики: {since}',
       'costPill.noSince': 'Начало статистики: вся история',
+      'statsReset.title': 'Освободить данные статистики', 'statsReset.help': 'Освобождает только хранилище статистики; маршрутизация, возможности и здоровье не затрагиваются.', 'statsReset.preview': 'Показать архивируемые фрагменты', 'statsReset.cacheOnly': 'Только очистить кэши', 'statsReset.previewLine': '{files} фрагмент(ов), около {bytes} байт, хранение {floor} дн.', 'statsReset.doneLine': 'Обработано {files} файл(ов), освобождено {bytes} байт', 'statsReset.failedLine': 'Освобождение не завершено: {error}', 'statsReset.confirm': 'Подтвердить освобождение', 'statsReset.impact': 'Каждый архив сначала проверяется; сбой никогда не влияет на текущие запросы.',
       'costPill.clear': 'Начать статистику сейчас',
       'costPill.clearConfirm': 'Это только задаёт новую отметку начала; журнал расходов не удаляется. Продолжить?',
       'costPill.cleared': 'Новое начало статистики: {since}',
