@@ -3974,11 +3974,11 @@ const CUSTOM_MODELS = [];
           return false
         }
         if (check()) return () => { alive = false }
-        const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
-          if (!alive) return
-          if (check()) timers.forEach(clearTimeout)
-        }, ms))
-        return () => { alive = false; timers.forEach(clearTimeout) }
+        // 同 SimpleSmartPage：固定 2s 窗口在真机上赶不上 mount 完成，改为无限退避。
+        let timer = null
+        const schedule = ms => { timer = setTimeout(() => { if (!alive) return; if (!check()) schedule(Math.min(ms * 2, 5000)) }, ms) }
+        schedule(500)
+        return () => { alive = false; if (timer) clearTimeout(timer) }
       }, [costReady, smartProvider])
       let activeCostService = costService
       if (!activeCostService && costReady) {
@@ -4208,11 +4208,12 @@ const CUSTOM_MODELS = [];
           return false
         }
         if (probe()) return
-        const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
-          if (!alive) return
-          if (probe()) timers.forEach(clearTimeout)
-        }, ms))
-        return () => { alive = false; timers.forEach(clearTimeout) }
+        // $mount 在真机上可能晚于任何固定窗口完成（日志实测数分钟）。
+        // 改为无限退避重试：500ms 起、封顶 5s，服务就绪即停；卸载时清理。
+        let timer = null
+        const schedule = ms => { timer = setTimeout(() => { if (!alive) return; if (!probe()) schedule(Math.min(ms * 2, 5000)) }, ms) }
+        schedule(500)
+        return () => { alive = false; if (timer) clearTimeout(timer) }
       }, [liveCost, props.remote])
 
       const [, bump] = useReducer(n => n + 1, 0)
