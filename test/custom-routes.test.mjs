@@ -30,10 +30,10 @@ function isolatedProfile(patchYaml) {
   return { root, patch: join(profile, 'cordis.patch.yml') }
 }
 
-function run(script, home, args = []) {
+function run(script, home, args = [], env = {}) {
   return spawnSync(process.execPath, [join(PKG, 'scripts', script), ...args], {
     cwd: PKG,
-    env: { ...process.env, HOME: home, DSH_PROFILE: 'desktop' },
+    env: { ...process.env, HOME: home, DSH_PROFILE: 'desktop', ...env },
     encoding: 'utf8',
   })
 }
@@ -77,9 +77,36 @@ const ANCHOR_PATCH = [
   '',
 ].join('\n')
 
+// 用户注册表：shipped 模板是空的，隔离 profile 里也没有用户文件，validate 会
+// 读到 0 条路由，于是「已声明但无 adapter 注册」这条反假绿断言永远触发不到。
+// 用 DSH_SMART_ROUTES_FILE 显式提供一条真实声明，才能测到 validate 的失败路径。
+const USER_REGISTRY = [
+  'version: 1',
+  'routes:',
+  '  - id: x-opencode-free',
+  '    displayName: OpenCode Free',
+  '    protocol: openai-completions',
+  '    baseURL: https://opencode.ai/inference/v1',
+  '    credentialRef: OPENCODE_FREE_API_KEY',
+  '    tier: free',
+  '    models:',
+  '      - id: hy4-flash-free',
+  '        name: HY4 Flash Free',
+  '        contextWindow: 128000',
+  '        maxTokens: 8192',
+  '        input: [text]',
+  '',
+].join('\n')
+
+function writeUserRegistry(root) {
+  const file = join(root, 'custom-routes.user.yaml')
+  writeFileSync(file, USER_REGISTRY)
+  return file
+}
+
 test('validate FAILS when a declared route has no adapter registration (anti fake-green)', () => {
   const { root } = isolatedProfile(APP_MANAGED_PATCH)
-  const r = run('validate-custom-routes.mjs', root)
+  const r = run('validate-custom-routes.mjs', root, [], { DSH_SMART_ROUTES_FILE: writeUserRegistry(root) })
   assert.equal(r.status, 1, `validate should FAIL, stdout=${r.stdout}, stderr=${r.stderr}`)
   assert.match(r.stderr, /NO adapter registration in cordis\.patch\.yml/)
   assert.match(r.stderr, /gen-custom-routes\.mjs --write/)
@@ -87,6 +114,7 @@ test('validate FAILS when a declared route has no adapter registration (anti fak
 
 test('gen injects no user provider from the empty template (app-managed profile)', () => {
   const { root, patch } = isolatedProfile(APP_MANAGED_PATCH)
+  const userRegistry = writeUserRegistry(root)
   const g = run('gen-custom-routes.mjs', root, ['--write'])
   assert.equal(g.status, 0, `gen failed: ${g.stdout} ${g.stderr}`)
   const text = readFileSync(patch, 'utf8')
@@ -98,7 +126,7 @@ test('gen injects no user provider from the empty template (app-managed profile)
   assert.match(g.stderr, /requirement waived for this run/, 'llm-pi-ai requirement waiver must stay explicit')
   // The user's own registry still declares a route; with no shipped adapter
   // registration validate keeps failing honestly (anti fake-green).
-  const v = run('validate-custom-routes.mjs', root)
+  const v = run('validate-custom-routes.mjs', root, [], { DSH_SMART_ROUTES_FILE: userRegistry })
   assert.equal(v.status, 1)
   assert.match(v.stdout + v.stderr, /NO adapter registration in cordis\.patch\.yml/)
   // The client artifact carries ids only: no user header or price leaks.
@@ -388,4 +416,3 @@ test('gen ships no user routes or zero-price rows from the empty template', () =
   assert.equal(g2.status, 0)
   assert.ok(first.equals(readFileSync(pricingPath)), 'second run must not change the table')
 })
-
