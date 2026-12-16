@@ -1,5 +1,19 @@
 # 变更记录
 
+## Unreleased
+
+### 修复
+
+- **设置页一直停在「正在了解你的模型…」**：`$mount` 是异步的，`inject()` 可能在其完成前求值，此时 `costService` 为 undefined；组件内重试却直读 `remote.smartProvider`，会被 Cordis inject 门禁拦下并抛错，重试永远拿不到服务。现在 `inject()` 额外透传 `probeCostService`（走 `ctx.get` 软探测，并在 `$mount` 成功时缓存实例），极简首屏、详细设置与花费 pill 的重试都改用它；`CostPill` 也把迟到的服务写入本地状态，拿到后立即恢复数据读取。
+
+### 验证
+
+- `node --check client.js` 通过。
+- `node --test test/settings-render-smoke.test.mjs`：12 tests，12 pass，0 fail（新增用例 I 覆盖「迟到服务可被 `probeCostService` 发现」）。
+- 全量 `npm test`：912 tests，910 pass，2 fail；两个失败都在 `test/custom-routes.test.mjs`（隔离 profile 未提供用户注册表，shipped 模板为空 ⇒ validate 读到 0 条路由），与本改动无关，属既有测试可移植性问题。
+
+> 真机复验说明：当前运行中的应用加载的是 `~/.dsh/profiles/desktop/node_modules` 下的插件副本，本修复需重新安装/重载插件后才在界面生效。
+
 ## 3.7.1
 
 补丁版本（3.7.0 → 3.7.1，2026-12-15）：修复统计页因软探测固定窗口过短而永远显示「正在读取账本…」的问题。

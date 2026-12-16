@@ -517,7 +517,7 @@ test('I18N-5: strategy/preset/model labels render through t(), never hardcoded C
 test('P2-7: cost pill has an explicit unavailable state and refresh feedback', () => {
   const pillStart = client.indexOf('function CostPill(')
   const pill = client.slice(pillStart, client.indexOf('function SmartSettingsSection('))
-  assert.match(pill, /if \(!costService\?\.statsSince\) \{[\s\S]{0,160}?setState\('unavailable'\)/,
+  assert.match(pill, /if \(!service\?\.statsSince\) \{[\s\S]{0,160}?setState\('unavailable'\)/,
     'a missing statsSince channel must set an explicit unavailable state')
   assert.match(pill, /t\('costPill\.noChannel'\)/, 'the unavailable state has its own copy')
   assert.match(pill, /t\('costPill\.refreshed'\)/, 'manual refresh reports success')
@@ -547,8 +547,12 @@ test('P2-8: visibility restore refreshes immediately before resuming the interva
 test('P2-9/P2-6: injected() probes once and the dead constants are gone', () => {
   const injectedSrc = client.slice(client.indexOf('const injected = () => {'),
     client.indexOf('ctx.slots.inject(', client.indexOf('const injected = () => {')))
-  assert.equal((injectedSrc.match(/ctx\.get\?\.\('remote\.smartProvider'\)/g) ?? []).length, 1,
+  // 软探测集中在 apply() 的 softCostService()：全模块只有一处 ctx.get 读取，
+  // inject() 与组件内的挂载重试共用同一实现，不能各写一份。
+  assert.equal((client.match(/ctx\.get\?\.\('remote\.smartProvider'\)/g) ?? []).length, 1,
     'the service must be resolved once, not twice')
+  assert.match(injectedSrc, /const smartProvider = softCostService\(\),?/)
+  assert.match(injectedSrc, /probeCostService: softCostService,/)
   assert.match(injectedSrc, /smartProvider,\n\s*costService: smartProvider,/)
   for (const dead of ['VIRTUAL_MODEL_IDS', 'DEFAULT_VIRTUAL_MODEL', 'jsonParse', 'FREE_MODEL_STATUS', 'hasSnapCost', 'snapCost']) {
     assert.doesNotMatch(client, new RegExp('\\b' + dead + '\\b'), dead + ' must be removed (zero runtime references)')
@@ -717,8 +721,8 @@ test('R1: detail settings uses five config groups with the layer primitive', () 
   // Collapsed timer gating: CostPill/AccountHealthPanel accept active and gate timers.
   const pill = client.slice(client.indexOf('function CostPill('), client.indexOf('function SmartSettingsSection('))
   assert.match(pill, /active = true/)
-  assert.match(pill, /if \(!active \|\| costService\) return/)
-  assert.match(pill, /if \(!active \|\| !cfg\.enabled \|\| !costService\?\.statsSince \|\| cfg\.refreshMs <= 0\) return/)
+  assert.match(pill, /if \(!active \|\| service\) return/)
+  assert.match(pill, /if \(!active \|\| !cfg\.enabled \|\| !service\?\.statsSince \|\| cfg\.refreshMs <= 0\) return/)
   const ahp = client.slice(client.indexOf('function AccountHealthPanel('), client.indexOf('function CostHealthTab('))
   assert.match(ahp, /active = true/)
   assert.match(ahp, /if \(!active\) return/)
