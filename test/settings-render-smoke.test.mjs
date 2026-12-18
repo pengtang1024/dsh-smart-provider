@@ -227,7 +227,7 @@ function makePermissiveCtx() {
  * 与声明一一对应、避免测试看起来比现实更宽松。
  */
 const INJECT_ALLOWED = new Set([
-  'slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.session',
+  'slots', 'locale', 'configForms', 'remote', 'remote.llm',
   'remote.settings', 'get', 'effect', 'on', 'emitter', 'logger',
 ])
 
@@ -992,4 +992,25 @@ test('H: ChainsTab 自动发现——排除保存、重置清空 excludedModels 
   assert.match(src, /path: \[\'excludedModels\'\], value/)
   assert.match(src, /if \(reset \|\| legacyChains\) ops\.push\(\{ op: 'set', path: \[\'chains\'\], value: \{\} \}\)/)
   assert.match(src, /t\('chains\.resetDone'\)/)
+})
+
+/**
+ * I: 懒探测契约。inject() 可能在异步 $mount 完成之前求值，此时 costService 为
+ * undefined；组件内的重试不能再直读 remote.smartProvider（Cordis inject 门禁
+ * 会抛错，永远拿不到），必须通过 inject() 透传的 probeCostService 走 ctx.get。
+ */
+test('I: inject() 透传 probeCostService，可在 $mount 之后发现迟到的成本服务', () => {
+  const { mod } = loadClientModule()
+  const { ctx, store } = makeDataCtx()
+  let service
+  ctx.get = name => (name === 'remote.smartProvider' ? service : undefined)
+  const { spec } = bootWith(ctx, store, mod)
+
+  const first = spec.inject()
+  assert.equal(typeof first.probeCostService, 'function', 'inject() 必须透传懒探测函数，否则组件重试无法恢复')
+  assert.equal(first.smartProvider, undefined, '服务尚未挂载时应诚实地返回 undefined')
+
+  service = { accountHealth: () => ({ ok: true }) }
+  assert.equal(first.probeCostService(), service, '迟到的 smartProvider 必须能被 probeCostService 发现')
+  assert.equal(spec.inject().smartProvider, service, '再次 inject 时应直接拿到已挂载的服务')
 })

@@ -5,12 +5,14 @@
 ## 1. 分支模型（本仓库实际口径）
 
 - **GitHub 默认分支是 `master`，它是发布分支**；`origin/master` 是唯一远端主干。
-- **`develop` 是本地集成分支**，由 `master` 创建，日常开发都基于它进行。
+- **`develop` 是集成分支**，由 `master` 创建，日常开发都基于它进行；`origin/develop` 与 `origin/master` 保持 `0/0`。
 - `feature/*`、`fix/*`：**从 `develop` 开出，合回 `develop`**，不直接进 `master`。
 - `release/*`、`hotfix/*`：**双向合流 `master` 与 `develop`**：
   - 合入 `master`（发布侧）必须用 `git merge --no-ff`，保留清晰的发布边界，便于回溯每个发布版本。
   - 回灌 `develop` 用 fast-forward，保持 `develop` 与 `master` 的 `divergence` 为 `0/0`。
 - 发布时在 `master` 上打带签名的 tag，版本号遵循第 4 节的语义化口径。
+
+> **强制口径（2026-12-14 用户明令）**：本仓库此后一律走 Git Flow，不再从 `master` 直接发版、不再在 `master` 上直接提交。任何改动先落 `develop`，发版按 `release/*` → `master` → 回灌 `develop` 的顺序执行，发布后两端 divergence 必须为 `0/0`。
 
 ### 与通用模板的差异
 

@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.7.0'
+    const PLUGIN_VERSION = '3.7.3'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -381,6 +381,11 @@ const CUSTOM_MODELS = [];
     })()
     // $mount 的真实失败原因会写进这里，随成本页诊断文案一起显示，避免 err=? 静默。
     let mountDiag = 'unmounted'
+    // $mount 成功后缓存下来的成本服务实例。注入函数只在 slot 注册/渲染时求值，
+    // 若它早于异步 $mount 完成，组件拿到的 costService 就是 undefined；此时组件内
+    // 的重试不能再直接读 remote.smartProvider（Cordis inject 门禁会抛错），
+    // 只能通过这里缓存的实例或 ctx.get 软探测恢复。
+    let mountedCostService = null
 
     // TEMP-DIAG(section-boundary) —— 排查完可整块删除。
     // 为什么必须有自带边界：宿主 SlotCore 对 single slot（settings.section）只用一次
@@ -3398,8 +3403,13 @@ const CUSTOM_MODELS = [];
     // Contribution into the three conversation slots. The service never enters
     // module inject: it is soft-probed per inject() call like other settings
     // components. t comes from the slot's locale seat (NS dictionaries below).
-    function CostPill({ t, form, smartProvider, costService: propCostService, compact, active = true }) {
+    function CostPill({ t, form, smartProvider, costService: propCostService, probeCostService, compact, active = true }) {
       const costService = smartProvider ?? propCostService
+      // 迟到的 @Remote namespace：inject() 可能早于异步 $mount 求值，此时
+      // costService 为 undefined。重试必须走 probeCostService（ctx.get 软探测），
+      // 直读 remote.smartProvider 会撞 inject 门禁抛错，永远不会成功。
+      const [lateService, setLateService] = useState(null)
+      const service = costService ?? lateService
       const readConfig = useCallback(() => {
         let config = {}
         try { config = obj(obj(form?.getSnapshot?.()).value) } catch { config = {} }
@@ -3428,16 +3438,16 @@ const CUSTOM_MODELS = [];
       // R1: do not run meaningless mount probes while the layer is collapsed.
       const [mountTick, setMountTick] = useState(0)
       useEffect(() => {
-        if (!active || costService) return
+        if (!active || service) return
         let alive = true
         const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
           if (!alive) return
           let svc
-          try { svc = smartProvider ?? form?.remote?.smartProvider } catch { svc = undefined }
-          if (svc) setMountTick(v => v + 1)
+          try { svc = smartProvider ?? (probeCostService ? probeCostService() : form?.remote?.smartProvider) } catch { svc = undefined }
+          if (svc) { setLateService(svc); setMountTick(v => v + 1) }
         }, ms))
         return () => { alive = false; timers.forEach(clearTimeout) }
-      }, [active, costService, smartProvider, mountTick, form])
+      }, [active, service, smartProvider, probeCostService, mountTick, form])
       // Config changes (enable / position / interval) land without remount.
       useEffect(() => {
         let alive = true
@@ -3450,7 +3460,7 @@ const CUSTOM_MODELS = [];
       const refresh = useCallback(async signal => {
         // Missing statsSince used to return silently: the pill showed a dash and
         // the refresh button did nothing. Surface an explicit state instead.
-        if (!costService?.statsSince) {
+        if (!service?.statsSince) {
           setSummary(null)
           setState('unavailable')
           return false
@@ -3458,7 +3468,7 @@ const CUSTOM_MODELS = [];
         setState('loading')
         try {
           // Host reads the stats-state.json marker when since is absent.
-          const res = await costService.statsSince({}, signal)
+          const res = await service.statsSince({}, signal)
           if (signal?.aborted) return false
           if (res && res.ok) { setSummary(obj(res.value)); setState('ok'); return true }
           setSummary(null)
@@ -3468,7 +3478,7 @@ const CUSTOM_MODELS = [];
           if (!signal?.aborted) { setSummary(null); setState('error') }
           return false
         }
-      }, [costService])
+      }, [service])
       const manualRefresh = useCallback(async () => {
         if (state === 'loading') return
         setNotice(null) // never let a stale notice survive into the next refresh
@@ -3481,7 +3491,7 @@ const CUSTOM_MODELS = [];
       const refreshRef = useRef(refresh)
       refreshRef.current = refresh
       useEffect(() => {
-        if (!active || !cfg.enabled || !costService?.statsSince || cfg.refreshMs <= 0) return
+        if (!active || !cfg.enabled || !service?.statsSince || cfg.refreshMs <= 0) return
         let alive = true
         let timer = null
         let controller = null
@@ -3524,9 +3534,9 @@ const CUSTOM_MODELS = [];
           if (controller) controller.abort()
           if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
         }
-      }, [active, cfg.enabled, cfg.refreshMs, costService])
+      }, [active, cfg.enabled, cfg.refreshMs, service])
       useEffect(() => {
-        if (!cfg.enabled || !costService?.statsSince) return
+        if (!cfg.enabled || !service?.statsSince) return
         let alive = true
         const controller = new AbortController()
         void (async () => {
@@ -3534,14 +3544,14 @@ const CUSTOM_MODELS = [];
           if (!alive) controller.abort()
         })()
         return () => { alive = false; controller.abort() }
-      }, [cfg.enabled, costService, refresh])
+      }, [cfg.enabled, service, refresh])
       const doClear = useCallback(async () => {
         setConfirmClear(false)
         if (confirmTimer.current) { clearTimeout(confirmTimer.current); confirmTimer.current = null }
-        if (!costService?.clearStats) { setNotice(t('costPill.error')); return }
+        if (!service?.clearStats) { setNotice(t('costPill.error')); return }
         const controller = new AbortController()
         try {
-          const res = await costService.clearStats(controller.signal)
+          const res = await service.clearStats(controller.signal)
           if (controller.signal.aborted) return
           const cleared = res && res.ok === true && obj(res.value).ok === true
           setNotice(cleared ? fmt(t, 'costPill.cleared', { since: str(obj(res.value).since) || '—' }) : t('costPill.error'))
@@ -3549,7 +3559,7 @@ const CUSTOM_MODELS = [];
         } catch {
           if (!controller.signal.aborted) setNotice(t('costPill.error'))
         }
-      }, [costService, refresh, t])
+      }, [service, refresh, t])
       // t may be the raw-key fallback when the slot locale seat is absent;
       // fmt() already degrades to the key so no component throws.
       // Real slot id is conversation.input.dock (COST_PILL_SLOTS / schema);
@@ -3615,7 +3625,7 @@ const CUSTOM_MODELS = [];
       )
     }
 
-    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, mountDiag, close, uiState, onUIStateChange }) {
+    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, probeCostService, mountDiag, close, uiState, onUIStateChange }) {
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
@@ -3969,21 +3979,21 @@ const CUSTOM_MODELS = [];
         // 项目内既定做法是 try/catch 软探测（同 CostPill:3542 / inject():6628）。
         const check = () => {
           let svc = smartProvider
-          if (!svc) { try { svc = remote?.smartProvider } catch { svc = undefined } }
+          if (!svc) { try { svc = probeCostService ? probeCostService() : remote?.smartProvider } catch { svc = undefined } }
           if (svc && alive) { setCostReady(true); return true }
           return false
         }
         if (check()) return () => { alive = false }
-        const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
-          if (!alive) return
-          if (check()) timers.forEach(clearTimeout)
-        }, ms))
-        return () => { alive = false; timers.forEach(clearTimeout) }
-      }, [costReady, smartProvider])
+        // 同 SimpleSmartPage：固定 2s 窗口在真机上赶不上 mount 完成，改为无限退避。
+        let timer = null
+        const schedule = ms => { timer = setTimeout(() => { if (!alive) return; if (!check()) schedule(Math.min(ms * 2, 5000)) }, ms) }
+        schedule(500)
+        return () => { alive = false; if (timer) clearTimeout(timer) }
+      }, [costReady, smartProvider, probeCostService])
       let activeCostService = costService
       if (!activeCostService && costReady) {
         activeCostService = smartProvider
-        if (!activeCostService) { try { activeCostService = remote?.smartProvider } catch { activeCostService = undefined } }
+        if (!activeCostService) { try { activeCostService = probeCostService ? probeCostService() : remote?.smartProvider } catch { activeCostService = undefined } }
       }
 
       // No command channel. Data classes:
@@ -4186,7 +4196,7 @@ const CUSTOM_MODELS = [];
     }
 
     function SimpleSmartPage(props) {
-      const { t, form, smartProvider, costService: propCostService } = props
+      const { t, form, smartProvider, costService: propCostService, probeCostService } = props
       // One view state, no nested drawers: home -> stats | settings, each with
       // a single way back. Anything deeper is a detail page, never a tab stack.
       const [view, setView] = useState('home')
@@ -4203,17 +4213,18 @@ const CUSTOM_MODELS = [];
         let alive = true
         const probe = () => {
           let svc
-          try { svc = props.remote?.smartProvider } catch { svc = undefined }
+          try { svc = probeCostService ? probeCostService() : props.remote?.smartProvider } catch { svc = undefined }
           if (svc && alive) { setLiveCost(svc); return true }
           return false
         }
         if (probe()) return
-        const timers = [50, 250, 800, 2000].map(ms => setTimeout(() => {
-          if (!alive) return
-          if (probe()) timers.forEach(clearTimeout)
-        }, ms))
-        return () => { alive = false; timers.forEach(clearTimeout) }
-      }, [liveCost, props.remote])
+        // $mount 在真机上可能晚于任何固定窗口完成（日志实测数分钟）。
+        // 改为无限退避重试：500ms 起、封顶 5s，服务就绪即停；卸载时清理。
+        let timer = null
+        const schedule = ms => { timer = setTimeout(() => { if (!alive) return; if (!probe()) schedule(Math.min(ms * 2, 5000)) }, ms) }
+        schedule(500)
+        return () => { alive = false; if (timer) clearTimeout(timer) }
+      }, [liveCost, props.remote, probeCostService])
 
       const [, bump] = useReducer(n => n + 1, 0)
       useEffect(() => {
@@ -7066,7 +7077,10 @@ const ru = {
       // 而该服务只能由被卡住的 apply() 创建 ⇒ 等待死锁 ⇒ 插件 pending、侧栏消失。
       // remote.smartProvider 正是本模块 $mount 产出的，故只能软探测（ctx.get），
       // 不能进 inject。官方 qoder 客户端亦有同样的中文警示。
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.session', 'remote.settings'],
+      // DSH 0.2.3-alpha.3 起模型目录已从 remote.session 迁到 remote.models；
+      // remote.session 只作老宿主软回退（下方 ctx.remote?.session），不进 inject
+      // 白名单，避免新宿主移除该 namespace 时整个客户端插件 pending。
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.settings'],
       apply(ctx) {
         // TEMP-DIAG(section-boundary)：渲染期诊断的唯一跨进程出口。客户端 ctx.logger
         // 的 warn/error 会被宿主诊断管线以 renderer.client/log 落进 jsonl；万一被
@@ -7081,6 +7095,14 @@ const ru = {
 
         // Mount the typed @Remote contribution so `remote.smartProvider.cost()`
         // becomes callable. Unmount on dispose (cotTranslation pattern).
+        // ONE soft lookup shared by inject() and the components' mount retries:
+        // ctx.get bypasses the inject guard for a namespace this module mounts itself.
+        const softCostService = () => {
+          if (mountedCostService) return mountedCostService
+          try {
+            return ctx.get?.('remote.smartProvider') ?? ctx.get?.('smartProvider') ?? ctx.remote?.smartProvider
+          } catch { return undefined }
+        }
         ctx.effect(() => {
           let unmount
           let cancelled = false
@@ -7090,7 +7112,7 @@ const ru = {
             mountDiag = 'mounting'
             Promise.resolve(ctx.remote.$mount(makeCostContribution())).then(off => {
               if (cancelled) { Promise.resolve(off?.()).catch(() => {}) }
-              else { unmount = off; mountDiag = 'mounted' }
+              else { unmount = off; mountDiag = 'mounted'; mountedCostService = softCostService() ?? null }
             }).catch(error => {
               // 把 $mount 的真实 reject 原因带进成本页诊断；不再静默吞掉。
               mountDiag = `mount-fail:${String(error?.message ?? error)}`
@@ -7111,8 +7133,7 @@ const ru = {
           // 只在每次 inject() 调用时同步查找已挂载的服务，拿不到就是 undefined。
           // ONE lookup shared by smartProvider/costService: the two call sites used
           // to duplicate the probe with a subtly different fallback chain.
-          let smartProvider
-          try { smartProvider = ctx.get?.('remote.smartProvider') ?? ctx.get?.('smartProvider') ?? ctx.remote?.smartProvider } catch { smartProvider = undefined }
+          const smartProvider = softCostService()
           // inject 白名单之外的属性一律只能经 ctx.get 软探测：直接读 ctx.uiState /
           // ctx.onUIStateChange 会被 Cordis 拦截并抛 `cannot get property "…" without inject`，
           // 整段 inject() 崩掉会导致 settings 分片渲染失败（设置页空白）。缺失即 undefined。
@@ -7136,6 +7157,10 @@ const ru = {
             settings: ctx.remote?.settings,
             smartProvider,
             costService: smartProvider,
+            // Lazy probe for components whose props were computed before $mount
+            // finished: keeps retrying through ctx.get instead of the guarded
+            // remote property, which throws forever and never recovers.
+            probeCostService: softCostService,
             mountDiag,
             t,
             uiState,

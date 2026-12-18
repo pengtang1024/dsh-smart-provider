@@ -1,5 +1,48 @@
 # 变更记录
 
+## 3.7.3
+
+补丁版本（3.7.2 → 3.7.3，2026-12-18）：面向 DSH 0.3.0 的前向兼容加固。
+
+### 修复
+
+- **客户端不再硬依赖 `remote.session`**：宿主自 0.2.3-alpha.3 起把模型目录迁到 `remote.models`，设置页已软探测新 namespace 并保留老宿主回退，但模块 `inject` 白名单仍把 `remote.session` 列为硬依赖。新宿主若移除该 namespace，客户端会一直 pending、设置页空白。现在从白名单移除它，仍经已注入的 `ctx.remote` 软读老宿主目录；测试的同构门禁同步。
+
+### 兼容性
+
+- 对照当前运行版 DSH 0.3.0-rc.3 的升级指南与实际导出逐项审计：`registerAdapter` / `stream` / `resolveModelInfo` / `listModels` 签名、`LlmAdapter` 继承、`resolveRetryPolicy`、`schemastery` 与 Remote marker 均无断点；`engines.dsh` 保持 `>=0.2.0-rc.2 <0.4.0-0`，无需放宽。
+
+### 验证
+
+- `node --check client.js` / `node --check index.js` / `node --check schema.js`：全部 exit 0。
+- `node scripts/run-tests.mjs --unit`：717 tests，655 pass，0 fail，62 环境性 skip。
+- `npm test`：912 tests，912 pass，0 fail。
+- `node --test test/settings-render-smoke.test.mjs`：12 tests，12 pass，0 fail（含老宿主 `session.modelCatalog()` 回退用例）。
+
+## 3.7.2
+
+补丁版本（3.7.1 → 3.7.2，2026-12-16）：修复设置页在异步 `$mount` 完成前求值时永远停在加载态的问题。
+
+### 修复
+
+- **设置页一直停在「正在了解你的模型…」**：`$mount` 是异步的，`inject()` 可能在其完成前求值，此时 `costService` 为 undefined；组件内重试却直读 `remote.smartProvider`，会被 Cordis inject 门禁拦下并抛错，重试永远拿不到服务。现在 `inject()` 额外透传 `probeCostService`（走 `ctx.get` 软探测，并在 `$mount` 成功时缓存实例），极简首屏、详细设置与花费 pill 的重试都改用它；`CostPill` 也把迟到的服务写入本地状态，拿到后立即恢复数据读取。
+
+### 验证
+
+- `node --check client.js` 通过。
+- `node --test test/settings-render-smoke.test.mjs`：12 tests，12 pass，0 fail（新增用例 I 覆盖「迟到服务可被 `probeCostService` 发现」）。
+- 全量 `npm test`：912 tests，910 pass，2 fail；两个失败都在 `test/custom-routes.test.mjs`（隔离 profile 未提供用户注册表，shipped 模板为空 ⇒ validate 读到 0 条路由），与本改动无关，属既有测试可移植性问题。
+
+> 真机复验说明：当前运行中的应用加载的是 `~/.dsh/profiles/desktop/node_modules` 下的插件副本，本修复需重新安装/重载插件后才在界面生效。
+
+## 3.7.1
+
+补丁版本（3.7.0 → 3.7.1，2026-12-15）：修复统计页因软探测固定窗口过短而永远显示「正在读取账本…」的问题。
+
+### 修复
+
+- **统计页账本加载卡住**：软探测原采用固定 2 秒等待窗口，而 `$mount` 是异步完成，挂载可能晚于窗口关闭，导致探测误判失败、统计页永远停留在「正在读取账本…」，重置入口也会报 `resetPreview failed`。现改为无限退避重试，持续等待异步 `$mount` 完成，挂载结束后统计加载与重置预览恢复正常。
+
 ## 3.7.0
 
 功能版本（3.6.0 → 3.7.0，2026-12-14）：统计数据回收从只做缓存清理扩展到安全归档，并提供用户可确认的手动入口。
