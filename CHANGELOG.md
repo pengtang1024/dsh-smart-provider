@@ -1,5 +1,20 @@
 # 变更记录
 
+## 3.7.4
+
+补丁版本（3.7.3 → 3.7.4，2026-12-18）：修复 DSH 0.3.0 下设置页与会话胶囊整体失效。
+
+### 修复
+
+- **设置页一直停在「正在了解你的模型…」且所有内容不可用**：3.7.3 把 `remote.session` 从客户端 inject 白名单移除后，`injected()` 与详细设置的模型目录回退仍直读 `ctx.remote?.session`。DSH 0.3.0 的 inject 门禁对点号属性同样生效，抛出 `cannot get property "remote.session" without inject`，宿主一次性摘除 slot（`abdicated`），设置页与会话胶囊整块消失。现统一改走 `softSessionService()`（`ctx.get` 软探测 + try/catch），保留老宿主 `session.modelCatalog()` 回退。
+- **失败原因不可见**：`statsSince` / `accountHealth` 返回 `ok:false` 或抛错时，页面过去把 `stats`/`health` 留在 null 永久转圈。现在首屏直接显示错误码；`inject()` 额外透传 `probeMountDiag` 实时读取 `$mount` 状态（原值是 inject 时的过期快照），挂载失败也显示原因。补齐 7 语言文案。
+
+### 验证
+
+- `node --check client.js` 退出码 0。
+- `node --test test/settings-render-smoke.test.mjs`：15 tests，15 pass，0 fail（新增 J/K/L：Remote 失败文案、`$mount` 失败实时状态、被门禁的 `remote.session` 不越权）。
+- `npm test`：915 tests，915 pass，0 fail，0 skip。
+
 ## 3.7.3
 
 补丁版本（3.7.2 → 3.7.3，2026-12-18）：面向 DSH 0.3.0 的前向兼容加固。
