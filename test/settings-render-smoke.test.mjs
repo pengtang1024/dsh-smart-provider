@@ -295,6 +295,15 @@ function findElement(root, predicate) {
   return found
 }
 
+/** walkTree 只看元素，会漏掉作为兄弟节点的纯文本（例如头部状态行）；这里连文本一起收。 */
+function deepTexts(node, out = []) {
+  if (node === null || node === undefined) return out
+  if (Array.isArray(node)) { for (const child of node) deepTexts(child, out); return out }
+  if (typeof node !== 'object') { out.push(String(node)); return out }
+  if (node.props) deepTexts(node.props.children, out)
+  return out
+}
+
 /**
  * 极简首屏 + 「详细设置」入口：C/D/E/F 要覆盖的旧三-Tab 完整界面现在下沉到
  * 详细视图里。这个 helper 先渲染新首屏、断言它确实极简，再点开详细设置返回
@@ -1013,4 +1022,84 @@ test('I: inject() 透传 probeCostService，可在 $mount 之后发现迟到的�
   service = { accountHealth: () => ({ ok: true }) }
   assert.equal(first.probeCostService(), service, '迟到的 smartProvider 必须能被 probeCostService 发现')
   assert.equal(spec.inject().smartProvider, service, '再次 inject 时应直接拿到已挂载的服务')
+})
+
+/**
+ * J: 数据读取失败的可见性。真机上 accountHealth/statsSince 返回 ok:false 时，
+ * 页面过去把 health/stats 留在 null，永远显示「正在了解你的模型…」，既拿不到
+ * 数据也看不到原因。这里断言错误码直接进入首屏文案。
+ */
+test('J: Remote 调用 ok:false 时首屏显示错误码而非永久加载', async () => {
+  const failure = { ok: false, error: { code: 'gateway/internal', message: 'boom' } }
+  const fixture = {
+    accountHealth: async () => failure,
+    statsSince: async () => failure,
+  }
+  const { mod, stub } = loadClientModule({ runEffects: true })
+  const { ctx, store } = makePermissiveCtx()
+  ctx.remote.smartProvider = fixture
+  const { spec, component } = bootWith(ctx, store, mod)
+  const props = spec.inject()
+
+  stub.begin()
+  let el = component(props)
+  await stub.flushEffects()
+  stub.nextRender()
+  el = component(props)
+
+  const texts = deepTexts(el)
+  assert.ok(texts.some(x => x.includes('pure.dataError') && x.includes('gateway/internal')),
+    `失败原因必须出现在首屏，实际文案：${texts.join(' | ')}`)
+  assert.ok(!texts.includes('pure.starting'), '失败后不得继续显示「正在了解你的模型…」')
+})
+
+/**
+ * K: $mount 失败的可见性。mountDiag 在 inject() 求值时还是快照，必须经
+ * probeMountDiag 在渲染时读取最新值，否则失败后仍停在加载文案。
+ */
+test('K: $mount 失败后首屏显示实时挂载状态', async () => {
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  ctx.remote.$mount = () => Promise.reject(new Error('bad codec'))
+  ctx.effect = (fn, label) => {
+    if (label === 'smart-provider: remote cost') Promise.resolve(fn())
+    return NOOP
+  }
+  const { spec, component } = bootWith(ctx, store, mod)
+  await new Promise(resolve => setImmediate(resolve))
+  const props = spec.inject()
+  assert.equal(typeof props.probeMountDiag, 'function', 'inject() 必须透传实时 mountDiag 读取函数')
+  assert.equal(props.probeMountDiag(), 'mount-fail:bad codec', '$mount 结果未写入实时状态')
+
+  stub.begin()
+  const el = component(props)
+  const texts = deepTexts(el)
+  assert.ok(texts.some(x => x.includes('pure.mountFail') && x.includes('bad codec')),
+    `挂载失败原因必须出现在首屏，实际文案：${texts.join(' | ')}`)
+  assert.ok(!texts.includes('pure.starting'), '挂载失败后不得继续显示「正在了解你的模型…」')
+})
+
+/**
+ * L: DSH 0.3.0 把 remote.session 移出 inject 白名单后，直接读 ctx.remote.session
+ * 会抛 `cannot get property "remote.session" without inject`，slot 被永久摘除，
+ * 表现为设置页与会话胶囊整块消失。这里复刻被门禁的 remote 代理，要求全链路不抛。
+ */
+test('L: remote.session 未注入时 inject() 与详细设置渲染都不越权', () => {
+  const { mod, stub } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  const sessionFixture = { modelCatalog: NOOP }
+  ctx.remote = new Proxy(ctx.remote, {
+    get(target, key) {
+      if (key === 'session') throw new Error('cannot get property "remote.session" without inject')
+      return target[key]
+    },
+  })
+  ctx.get = name => (name === 'remote.session' ? sessionFixture : undefined)
+  const { spec, component } = bootWith(ctx, store, mod)
+
+  let props
+  assert.doesNotThrow(() => { props = spec.inject() }, 'inject() 不得直接读未注入的 remote.session')
+  assert.equal(props.session, sessionFixture, '软探测应拿到老宿主的 session 服务')
+  assert.equal(typeof props.probeSession, 'function', '详细设置需要同一条软探测通道')
+  assert.doesNotThrow(() => enterFullView(component, props, stub), '详细设置渲染不得读被门禁的 remote.session')
 })

@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.7.3'
+    const PLUGIN_VERSION = '3.7.4'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -3625,7 +3625,7 @@ const CUSTOM_MODELS = [];
       )
     }
 
-    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, probeCostService, mountDiag, close, uiState, onUIStateChange }) {
+    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, probeSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, probeCostService, mountDiag, close, uiState, onUIStateChange }) {
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
@@ -3717,7 +3717,7 @@ const CUSTOM_MODELS = [];
       // 自动探测去重：已触发过的 tuple 不再自动探（Host TTL 缓存兜底不重复花钱）。
       const autoProbedRef = useRef({})
       const llm = injectedLlm ?? remote?.llm
-      const session = injectedSession ?? remote?.session
+      const session = injectedSession ?? (typeof probeSession === 'function' ? probeSession() : undefined)
       // 0.2.3-alpha.3 起模型目录从 session namespace 迁到 models namespace。
       // 新宿主读 models.catalog()，老宿主回退 session.modelCatalog()。
       const models = injectedModels ?? remote?.models
@@ -4196,7 +4196,16 @@ const CUSTOM_MODELS = [];
     }
 
     function SimpleSmartPage(props) {
-      const { t, form, smartProvider, costService: propCostService, probeCostService } = props
+      const { t, form, smartProvider, costService: propCostService, probeCostService, probeMountDiag } = props
+      // A failed Remote call used to leave `stats`/`health` at null forever, which
+      // renders as an endless "getting to know your models" with no explanation.
+      // Keep the actual failure so the page can say *why* no data is available.
+      const errorTextOf = error => {
+        if (error === null || error === undefined) return ''
+        const code = str(error?.code ?? error?.error?.code)
+        const message = str(error?.message ?? error?.error?.message)
+        return code && message ? `${code}: ${message}` : (code || message || str(error))
+      }
       // One view state, no nested drawers: home -> stats | settings, each with
       // a single way back. Anything deeper is a detail page, never a tab stack.
       const [view, setView] = useState('home')
@@ -4248,26 +4257,52 @@ const CUSTOM_MODELS = [];
       }, [form, t])
 
       const [stats, setStats] = useState(null)
+      const [statsError, setStatsError] = useState(null)
       useEffect(() => {
         let alive = true
         const load = async () => {
+          if (!liveCost) return
           try {
             const r = await liveCost?.statsSince?.({})
-            if (alive && r?.ok === true) setStats(obj(r.value))
-          } catch { /* keep last good value */ }
+            if (!alive) return
+            if (r?.ok === true) { setStats(obj(r.value)); setStatsError(null) }
+            else {
+              const reason = errorTextOf(r?.error) || 'no-channel'
+              setStatsError(reason)
+              uiDiag(`statsSince failed: ${reason}`)
+            }
+          } catch (error) {
+            if (!alive) return
+            const reason = String(error?.message ?? error)
+            setStatsError(reason)
+            uiDiag(`statsSince threw: ${reason}`)
+          }
         }
         void load()
         return () => { alive = false }
       }, [liveCost])
 
       const [health, setHealth] = useState(null)
+      const [healthError, setHealthError] = useState(null)
       useEffect(() => {
         let alive = true
         const load = async () => {
+          if (!liveCost) return
           try {
             const r = await liveCost?.accountHealth?.()
-            if (alive && r?.ok === true) setHealth(obj(r.value))
-          } catch { /* keep last good value */ }
+            if (!alive) return
+            if (r?.ok === true) { setHealth(obj(r.value)); setHealthError(null) }
+            else {
+              const reason = errorTextOf(r?.error) || 'no-channel'
+              setHealthError(reason)
+              uiDiag(`accountHealth failed: ${reason}`)
+            }
+          } catch (error) {
+            if (!alive) return
+            const reason = String(error?.message ?? error)
+            setHealthError(reason)
+            uiDiag(`accountHealth threw: ${reason}`)
+          }
         }
         void load()
         return () => { alive = false }
@@ -4353,11 +4388,20 @@ const CUSTOM_MODELS = [];
       }
       const accounts = health && health !== false ? arr(health.accounts) : []
       const cooling = accounts.filter(a => ['COOLING', 'HALF_OPEN'].includes(str(a?.state).toUpperCase())).length
-      const stateLine = health === null || health === false
-        ? t('pure.starting')
-        : cooling > 0
-          ? fmt(t, 'pure.stateCooling', { accounts: accounts.length, cooling })
-          : fmt(t, 'pure.stateReady', { accounts: accounts.length })
+      // Read the mount status at render time: the value injected on first paint is
+      // a stale snapshot of an async $mount that may finish (or fail) much later.
+      const mountState = typeof probeMountDiag === 'function' ? str(probeMountDiag()) : str(props.mountDiag)
+      const stateLine = healthError
+        ? `${t('pure.dataError')}: ${healthError}`
+        : !liveCost && mountState && mountState !== 'mounting'
+          ? `${t('pure.mountFail')}: ${mountState}`
+          : !liveCost && mountState === 'mounting'
+            ? t('pure.mountWait')
+            : health === null || health === false
+              ? t('pure.starting')
+              : cooling > 0
+                ? fmt(t, 'pure.stateCooling', { accounts: accounts.length, cooling })
+                : fmt(t, 'pure.stateReady', { accounts: accounts.length })
       const freeCount = Number(stats?.freeCount ?? 0)
       const paidCount = Number(stats?.paidCount ?? 0)
       const failedCount = Number(stats?.failedCount ?? 0)
@@ -4383,10 +4427,12 @@ const CUSTOM_MODELS = [];
             failPct > 0 ? h('span', { style: P.segFail(failPct) }) : null,
           )
         })(),
-        h('div', { style: P.sub }, stats === null
-          ? t('pure.loading')
-          : fmt(t, 'pure.callsLine', { calls, free: freePct })
-            + (stats?.since ? ' · ' + fmt(t, 'pure.since', { day: str(stats.since).slice(0, 10) }) : '')),
+        h('div', { style: P.sub }, statsError
+          ? `${t('pure.dataError')}: ${statsError}`
+          : stats === null
+            ? t('pure.loading')
+            : fmt(t, 'pure.callsLine', { calls, free: freePct })
+              + (stats?.since ? ' · ' + fmt(t, 'pure.since', { day: str(stats.since).slice(0, 10) }) : '')),
       )
 
       const stateLabel = k => {
@@ -4662,6 +4708,7 @@ const CUSTOM_MODELS = [];
       nav: 'Smart 智能路由',
       'pure.back': '返回概览', 'pure.choices': '智能', 'pure.stats': '花费',
       'pure.detail': '详细设置', 'pure.starting': '正在了解你的模型…',
+      'pure.mountWait': '正在连接数据服务…', 'pure.mountFail': '数据服务未就绪', 'pure.dataError': '数据读取失败',
       'pure.stateReady': '{accounts} 个账号就绪', 'pure.stateCooling': '{accounts} 个账号 · {cooling} 个冷却中',
       'pure.loading': '正在读取账本…', 'pure.callsLine': '{calls} 次调用 · 免费 {free}%', 'pure.since': '自 {day}', 'pure.statsDetail': '统计详情', 'pure.providerBreakdown': '按提供商', 'pure.calls': '次数', 'pure.avgPrice': '均价', 'pure.free': '免费', 'pure.paid': '付费', 'pure.failed': '失败', 'pure.status': '状态', 'pure.noRows': '暂无数据', 'pure.cooldown': '冷却剩余', 'pure.lastOk': '最近成功', 'pure.detailLoading': '正在读取明细…', 'pure.model': '模型',
       'action.save': '保存', 'action.saved': '已保存，立即生效（无需重启）',
@@ -4970,6 +5017,7 @@ const en = {
       nav: 'Smart provider',
       'pure.back': 'Back to overview', 'pure.choices': 'Intelligence', 'pure.stats': 'Spending',
       'pure.detail': 'Full settings', 'pure.starting': 'Getting to know your models…',
+      'pure.mountWait': 'Connecting to the data service…', 'pure.mountFail': 'Data service unavailable', 'pure.dataError': 'Data load failed',
       'pure.stateReady': '{accounts} accounts ready', 'pure.stateCooling': '{accounts} accounts · {cooling} cooling',
       'pure.loading': 'Reading your ledger…', 'pure.callsLine': '{calls} calls · {free}% free', 'pure.since': 'since {day}', 'pure.statsDetail': 'Stats detail', 'pure.providerBreakdown': 'By provider', 'pure.calls': 'Calls', 'pure.avgPrice': 'Avg price', 'pure.free': 'Free', 'pure.paid': 'Paid', 'pure.failed': 'Failed', 'pure.status': 'Status', 'pure.noRows': 'No data yet', 'pure.cooldown': 'Cooldown', 'pure.lastOk': 'Last success', 'pure.detailLoading': 'Reading details…', 'pure.model': 'Model',
       'action.save': 'Save', 'action.saved': 'Saved — live without restart',
@@ -5278,6 +5326,7 @@ const de = {
       nav: 'Smart-Provider',
       'pure.back': 'Zurück zur Übersicht', 'pure.choices': 'Intelligenz', 'pure.stats': 'Ausgaben',
       'pure.detail': 'Alle Einstellungen', 'pure.starting': 'Modelle werden erkannt…',
+      'pure.mountWait': 'Verbindung zum Datendienst…', 'pure.mountFail': 'Datendienst nicht bereit', 'pure.dataError': 'Daten konnten nicht geladen werden',
       'pure.stateReady': '{accounts} Konten bereit', 'pure.stateCooling': '{accounts} Konten · {cooling} in Abkühlung',
       'pure.loading': 'Konto wird gelesen…', 'pure.callsLine': '{calls} Aufrufe · {free} % kostenlos', 'pure.since': 'seit {day}', 'pure.statsDetail': 'Statistikdetails', 'pure.providerBreakdown': 'Nach Anbieter', 'pure.calls': 'Aufrufe', 'pure.avgPrice': 'Ø-Preis', 'pure.free': 'Kostenlos', 'pure.paid': 'Bezahlt', 'pure.failed': 'Fehlgeschlagen', 'pure.status': 'Status', 'pure.noRows': 'Noch keine Daten', 'pure.cooldown': 'Abklingzeit', 'pure.lastOk': 'Letzter Erfolg', 'pure.detailLoading': 'Details werden geladen…', 'pure.model': 'Modell',
       'action.save': 'Speichern',
@@ -5671,6 +5720,7 @@ const es = {
       nav: 'Proveedor inteligente',
       'pure.back': 'Volver al resumen', 'pure.choices': 'Inteligencia', 'pure.stats': 'Gasto',
       'pure.detail': 'Ajustes completos', 'pure.starting': 'Conociendo tus modelos…',
+      'pure.mountWait': 'Conectando con el servicio de datos…', 'pure.mountFail': 'Servicio de datos no disponible', 'pure.dataError': 'Error al leer los datos',
       'pure.stateReady': '{accounts} cuentas listas', 'pure.stateCooling': '{accounts} cuentas · {cooling} en espera',
       'pure.loading': 'Leyendo el registro…', 'pure.callsLine': '{calls} llamadas · {free}% gratis', 'pure.since': 'desde {day}', 'pure.statsDetail': 'Detalle de estadísticas', 'pure.providerBreakdown': 'Por proveedor', 'pure.calls': 'Llamadas', 'pure.avgPrice': 'Precio medio', 'pure.free': 'Gratis', 'pure.paid': 'De pago', 'pure.failed': 'Fallidas', 'pure.status': 'Estado', 'pure.noRows': 'Aún no hay datos', 'pure.cooldown': 'Enfriamiento', 'pure.lastOk': 'Último éxito', 'pure.detailLoading': 'Cargando detalles…', 'pure.model': 'Modelo',
       'action.save': 'Guardar',
@@ -6064,6 +6114,7 @@ const es = {
       nav: 'Fournisseur intelligent',
       'pure.back': 'Retour à l’aperçu', 'pure.choices': 'Intelligence', 'pure.stats': 'Dépenses',
       'pure.detail': 'Tous les réglages', 'pure.starting': 'Découverte de vos modèles…',
+      'pure.mountWait': 'Connexion au service de données…', 'pure.mountFail': 'Service de données indisponible', 'pure.dataError': 'Échec de lecture des données',
       'pure.stateReady': '{accounts} comptes prêts', 'pure.stateCooling': '{accounts} comptes · {cooling} en refroidissement',
       'pure.loading': 'Lecture du journal…', 'pure.callsLine': '{calls} appels · {free} % gratuits', 'pure.since': 'depuis {day}', 'pure.statsDetail': 'Détail des statistiques', 'pure.providerBreakdown': 'Par fournisseur', 'pure.calls': 'Appels', 'pure.avgPrice': 'Prix moyen', 'pure.free': 'Gratuit', 'pure.paid': 'Payant', 'pure.failed': 'Échecs', 'pure.status': 'Statut', 'pure.noRows': 'Aucune donnée', 'pure.cooldown': 'Refroidissement', 'pure.lastOk': 'Dernier succès', 'pure.detailLoading': 'Chargement des détails…', 'pure.model': 'Modèle',
       'action.save': 'Enregistrer', 'action.saved': 'Enregistré — actif immédiatement, sans redémarrage',
@@ -6372,6 +6423,7 @@ const es = {
       nav: 'Provedor inteligente',
       'pure.back': 'Voltar ao resumo', 'pure.choices': 'Inteligência', 'pure.stats': 'Gasto',
       'pure.detail': 'Configurações completas', 'pure.starting': 'Conhecendo seus modelos…',
+      'pure.mountWait': 'Conectando ao serviço de dados…', 'pure.mountFail': 'Serviço de dados indisponível', 'pure.dataError': 'Falha ao ler os dados',
       'pure.stateReady': '{accounts} contas prontas', 'pure.stateCooling': '{accounts} contas · {cooling} em resfriamento',
       'pure.loading': 'Lendo o registro…', 'pure.callsLine': '{calls} chamadas · {free}% grátis', 'pure.since': 'desde {day}', 'pure.statsDetail': 'Detalhes das estatísticas', 'pure.providerBreakdown': 'Por provedor', 'pure.calls': 'Chamadas', 'pure.avgPrice': 'Preço médio', 'pure.free': 'Grátis', 'pure.paid': 'Pago', 'pure.failed': 'Falhas', 'pure.status': 'Status', 'pure.noRows': 'Ainda sem dados', 'pure.cooldown': 'Resfriamento', 'pure.lastOk': 'Último sucesso', 'pure.detailLoading': 'Lendo detalhes…', 'pure.model': 'Modelo',
       'action.save': 'Salvar', 'action.saved': 'Salvo — ativo imediatamente, sem reinício',
@@ -6681,6 +6733,7 @@ const ru = {
       nav: 'Умный провайдер',
       'pure.back': 'Назад к обзору', 'pure.choices': 'Интеллект', 'pure.stats': 'Расходы',
       'pure.detail': 'Все настройки', 'pure.starting': 'Изучаем ваши модели…',
+      'pure.mountWait': 'Подключение к сервису данных…', 'pure.mountFail': 'Сервис данных недоступен', 'pure.dataError': 'Не удалось прочитать данные',
       'pure.stateReady': '{accounts} аккаунтов готовы', 'pure.stateCooling': '{accounts} аккаунтов · {cooling} на восстановлении',
       'pure.loading': 'Читаем журнал…', 'pure.callsLine': '{calls} вызовов · {free}% бесплатно', 'pure.since': 'с {day}', 'pure.statsDetail': 'Детали статистики', 'pure.providerBreakdown': 'По провайдерам', 'pure.calls': 'Вызовы', 'pure.avgPrice': 'Средняя цена', 'pure.free': 'Бесплатно', 'pure.paid': 'Платно', 'pure.failed': 'Ошибки', 'pure.status': 'Статус', 'pure.noRows': 'Данных пока нет', 'pure.cooldown': 'Восстановление', 'pure.lastOk': 'Последний успех', 'pure.detailLoading': 'Загружаем детали…', 'pure.model': 'Модель',
       'action.save': 'Сохранить',
@@ -7103,6 +7156,14 @@ const ru = {
             return ctx.get?.('remote.smartProvider') ?? ctx.get?.('smartProvider') ?? ctx.remote?.smartProvider
           } catch { return undefined }
         }
+        // DSH 0.3.0 dropped `remote.session` from this module's inject whitelist;
+        // reading it through the guarded ctx.remote proxy throws
+        // `cannot get property "remote.session" without inject`, which makes the
+        // slot abdicate permanently (settings page and conversation pill vanish).
+        // ctx.get is the sanctioned dynamic lookup; keep it soft for old hosts.
+        const softSessionService = () => {
+          try { return ctx.get?.('remote.session') ?? ctx.remote?.session } catch { return undefined }
+        }
         ctx.effect(() => {
           let unmount
           let cancelled = false
@@ -7152,7 +7213,8 @@ const ru = {
             form,
             remote: ctx.remote,
             llm: ctx.remote?.llm,
-            session: ctx.remote?.session,
+            session: softSessionService(),
+            probeSession: softSessionService,
             models,
             settings: ctx.remote?.settings,
             smartProvider,
@@ -7162,6 +7224,11 @@ const ru = {
             // remote property, which throws forever and never recovers.
             probeCostService: softCostService,
             mountDiag,
+            // mountDiag above is a snapshot taken when inject() ran, which may be
+            // before the async $mount settles. Components must read the live
+            // value through this accessor instead of showing a permanent loading
+            // state with no way to tell whether the mount is still running or failed.
+            probeMountDiag: () => mountDiag,
             t,
             uiState,
             onUIStateChange,
