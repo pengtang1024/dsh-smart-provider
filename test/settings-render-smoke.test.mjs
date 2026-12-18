@@ -227,7 +227,7 @@ function makePermissiveCtx() {
  * 与声明一一对应、避免测试看起来比现实更宽松。
  */
 const INJECT_ALLOWED = new Set([
-  'slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.session',
+  'slots', 'locale', 'configForms', 'remote', 'remote.llm',
   'remote.settings', 'get', 'effect', 'on', 'emitter', 'logger',
 ])
 

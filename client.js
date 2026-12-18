@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.7.2'
+    const PLUGIN_VERSION = '3.7.3'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -7077,7 +7077,10 @@ const ru = {
       // 而该服务只能由被卡住的 apply() 创建 ⇒ 等待死锁 ⇒ 插件 pending、侧栏消失。
       // remote.smartProvider 正是本模块 $mount 产出的，故只能软探测（ctx.get），
       // 不能进 inject。官方 qoder 客户端亦有同样的中文警示。
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.session', 'remote.settings'],
+      // DSH 0.2.3-alpha.3 起模型目录已从 remote.session 迁到 remote.models；
+      // remote.session 只作老宿主软回退（下方 ctx.remote?.session），不进 inject
+      // 白名单，避免新宿主移除该 namespace 时整个客户端插件 pending。
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.settings'],
       apply(ctx) {
         // TEMP-DIAG(section-boundary)：渲染期诊断的唯一跨进程出口。客户端 ctx.logger
         // 的 warn/error 会被宿主诊断管线以 renderer.client/log 落进 jsonl；万一被

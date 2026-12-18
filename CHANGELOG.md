@@ -1,5 +1,24 @@
 # 变更记录
 
+## 3.7.3
+
+补丁版本（3.7.2 → 3.7.3，2026-12-18）：面向 DSH 0.3.0 的前向兼容加固。
+
+### 修复
+
+- **客户端不再硬依赖 `remote.session`**：宿主自 0.2.3-alpha.3 起把模型目录迁到 `remote.models`，设置页已软探测新 namespace 并保留老宿主回退，但模块 `inject` 白名单仍把 `remote.session` 列为硬依赖。新宿主若移除该 namespace，客户端会一直 pending、设置页空白。现在从白名单移除它，仍经已注入的 `ctx.remote` 软读老宿主目录；测试的同构门禁同步。
+
+### 兼容性
+
+- 对照当前运行版 DSH 0.3.0-rc.3 的升级指南与实际导出逐项审计：`registerAdapter` / `stream` / `resolveModelInfo` / `listModels` 签名、`LlmAdapter` 继承、`resolveRetryPolicy`、`schemastery` 与 Remote marker 均无断点；`engines.dsh` 保持 `>=0.2.0-rc.2 <0.4.0-0`，无需放宽。
+
+### 验证
+
+- `node --check client.js` / `node --check index.js` / `node --check schema.js`：全部 exit 0。
+- `node scripts/run-tests.mjs --unit`：717 tests，655 pass，0 fail，62 环境性 skip。
+- `npm test`：912 tests，912 pass，0 fail。
+- `node --test test/settings-render-smoke.test.mjs`：12 tests，12 pass，0 fail（含老宿主 `session.modelCatalog()` 回退用例）。
+
 ## 3.7.2
 
 补丁版本（3.7.1 → 3.7.2，2026-12-16）：修复设置页在异步 `$mount` 完成前求值时永远停在加载态的问题。
