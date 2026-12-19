@@ -1,5 +1,19 @@
 # 变更记录
 
+## 3.7.5
+
+补丁版本（3.7.4 → 3.7.5，2026-12-19）：修复设置页「数据服务未就绪: mount-fail:Cannot read properties of undefined (reading 'length')」。
+
+### 修复
+
+- **`$mount` 描述符的 strict codec 缺少 `typeSymbol`**：`resetPreview` / `resetStats` / `resetStatus` 三个描述符的 `result` codec 只写了 `mode: 'strict'` 与 `create`，漏了宿主 DSH 0.3.0-rc.3 `validateCodec` 必读的 `typeSymbol`（读 `undefined.length` 抛 TypeError）。整个 `smartProvider` 命名空间因此挂载失败，首屏只显示挂载错误。现补齐 `dsh-smart-provider/types#ResetPreview` / `#ResetResult` / `#ResetStatus`。
+
+### 验证
+
+- `node --test test/settings-render-smoke.test.mjs`：16 tests，16 pass，0 fail（新增 M：直接校验传给 `$mount` 的真实贡献项，每个 strict codec 都必须有非空 `typeSymbol` 与 `create()`）。
+- `npm run test:unit`：717 tests，655 pass，0 fail，62 skip（环境性跳过）。
+- `node scripts/run-tests.mjs`：916 tests，916 pass，0 fail，0 skip。
+
 ## 3.7.4
 
 补丁版本（3.7.3 → 3.7.4，2026-12-18）：修复 DSH 0.3.0 下设置页与会话胶囊整体失效。

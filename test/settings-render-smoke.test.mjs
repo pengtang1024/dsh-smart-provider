@@ -1103,3 +1103,38 @@ test('L: remote.session 未注入时 inject() 与详细设置渲染都不越权'
   assert.equal(typeof props.probeSession, 'function', '详细设置需要同一条软探测通道')
   assert.doesNotThrow(() => enterFullView(component, props, stub), '详细设置渲染不得读被门禁的 remote.session')
 })
+
+/**
+ * M: $mount 描述符的 strict codec 三件套。宿主 DSH 0.3.0-rc.3 的 validateCodec
+ * 对非 src-json 的 codec 读 codec.typeSymbol.length，漏 typeSymbol 时抛
+ * `Cannot read properties of undefined (reading 'length')`，整个命名空间挂不上，
+ * 首屏只能显示「数据服务未就绪: mount-fail:…」。这里直接校验真实贡献项。
+ */
+test('M: $mount 贡献项里每个 strict codec 都有非空 typeSymbol 与 create()', async () => {
+  const { mod } = loadClientModule()
+  const { ctx, store } = makePermissiveCtx()
+  let contribution
+  ctx.remote.$mount = value => { contribution = value; return Promise.resolve(() => {}) }
+  ctx.effect = (fn, label) => {
+    if (label === 'smart-provider: remote cost') Promise.resolve(fn())
+    return NOOP
+  }
+  bootWith(ctx, store, mod)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(contribution?.descriptors?.length, '$mount 必须收到真实贡献项')
+
+  const codecs = []
+  for (const descriptor of contribution.descriptors) {
+    codecs.push([`${descriptor.id} result`, descriptor.result])
+    for (const parameter of descriptor.parameters ?? []) {
+      codecs.push([`${descriptor.id} parameter ${parameter.name}`, parameter.codec])
+    }
+  }
+  for (const [subject, codec] of codecs) {
+    if (codec.mode === 'src-json') continue
+    assert.equal(codec.mode, 'strict', `${subject} 必须是 strict codec`)
+    assert.equal(typeof codec.typeSymbol, 'string', `${subject} 缺少 typeSymbol（宿主会读 undefined.length）`)
+    assert.ok(codec.typeSymbol.length > 0, `${subject} 的 typeSymbol 不能为空`)
+    assert.equal(typeof codec.create, 'function', `${subject} 缺少 create() 工厂`)
+  }
+})
