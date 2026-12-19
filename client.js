@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.7.4'
+    const PLUGIN_VERSION = '3.7.5'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -650,7 +650,7 @@ const CUSTOM_MODELS = [];
         description: 'Preview statistics reclaim plan',
         invocation: { kind: 'direct' },
         parameters: [],
-        result: { mode: 'strict', create: () => ({ parse: v => v }), description: 'reset preview' },
+        result: { mode: 'strict', typeSymbol: 'dsh-smart-provider/types#ResetPreview', create: () => ({ parse: v => v }), description: 'reset preview' },
         input() { return { create: () => ({ parse: v => v }) } },
         invoke(remote, input, signal) {
           const receiver = remote.smartProvider
@@ -664,7 +664,7 @@ const CUSTOM_MODELS = [];
         description: 'Reclaim statistics',
         invocation: { kind: 'direct' },
         parameters: [],
-        result: { mode: 'strict', create: () => ({ parse: v => v }), description: 'reset result' },
+        result: { mode: 'strict', typeSymbol: 'dsh-smart-provider/types#ResetResult', create: () => ({ parse: v => v }), description: 'reset result' },
         input() { return { create: () => ({ parse: v => v }) } },
         invoke(remote, input, signal) {
           const receiver = remote.smartProvider
@@ -678,7 +678,7 @@ const CUSTOM_MODELS = [];
         description: 'Statistics reset status',
         invocation: { kind: 'direct' },
         parameters: [],
-        result: { mode: 'strict', create: () => ({ parse: v => v }), description: 'reset status' },
+        result: { mode: 'strict', typeSymbol: 'dsh-smart-provider/types#ResetStatus', create: () => ({ parse: v => v }), description: 'reset status' },
         input() { return { create: () => ({ parse: v => v }) } },
         invoke(remote, input, signal) {
           const receiver = remote.smartProvider
