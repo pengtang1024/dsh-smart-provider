@@ -433,7 +433,8 @@ export function apply(ctx, config = Config({})) {
     runtime,
     availabilityRegistry: adapter.availabilityRegistry,
     // Persistent cache next to cost.jsonl; never in the user's config file.
-    cacheFile: dir ? join(dir, 'probe-cache.jsonl') : undefined,
+    // Resolved per use so a hot costDir edit moves it with the ledger.
+    cacheFile: () => join(meter.dir, 'probe-cache.jsonl'),
     warn: message => ctx.logger?.warn?.(message),
   }))
 
