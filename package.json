@@ -73,7 +73,9 @@
     "scripts",
     "icon.svg",
     "assets",
-    "LICENSE"
+    "LICENSE",
+    "SPEC-2026-11-27-smart-provider.md",
+    "CHANGELOG.md"
   ],
   "dsh": {
     "bundle": {
