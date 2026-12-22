@@ -2343,7 +2343,15 @@ const CUSTOM_MODELS = [];
           // The Host only reads account.ranking.* (lib/account-pool.js). Write
           // ALL ranking knobs there and delete the legacy flat copies so a save
           // cannot recreate the silently-ignored shape.
-          const ranking = obj(row.ranking)
+          // Copy, never mutate: obj(row.ranking) is the very object the rows
+          // state (and the config snapshot) still hold.
+          const ranking = { ...obj(row.ranking) }
+          // The Host still reads the flat priceOverrides alias: migrate it into
+          // ranking BEFORE the flat copies below are deleted, or a legacy
+          // account loses its per-model prices on the next save.
+          if (row.priceOverrides != null && ranking.priceOverrides === undefined) {
+            ranking.priceOverrides = row.priceOverrides
+          }
           for (const key of RANKING_ACCOUNT_FIELDS) delete row[key]
           ranking.tier = str(r.tier) || 'standard'
           ranking.speedTier = str(r.speedTier) || 'normal'
