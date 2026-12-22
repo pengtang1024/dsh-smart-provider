@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     const ENTRY = 'smart-provider'
     // 与 package.json 的 version 保持同步（浏览器模块无法 require package.json，
     // 故按本项目 STATIC_* 惯例内联）。改版本时两处都要更新。
-    const PLUGIN_VERSION = '3.7.6'
+    const PLUGIN_VERSION = '3.7.7'
 
     // Generated custom-route candidate lists must live inside the factory:
     // HMR re-evaluates the module, so top-level consts here would throw
@@ -228,6 +228,10 @@ const CUSTOM_MODELS = [];
       const z = zod.z ?? zod
       return z.object({ since: z.union([z.string(), z.number()]).nullable().optional() })
     })()
+    // resetPreview/resetStats take an optional plain options object; the Host
+    // filters the fields it knows. Declared explicitly because the gateway
+    // rejects any call whose argument count differs from `parameters.length`.
+    const RESET_OPTS_SCHEMA = { parse: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) }
     // Detailed ledger view (costDetail) — separate descriptor so cost() keeps
     // its original light structure for older clients. zod strict here must list
     // EVERY field the Host returns or it gets stripped on the wire.
@@ -649,12 +653,21 @@ const CUSTOM_MODELS = [];
         method: 'resetPreview',
         description: 'Preview statistics reclaim plan',
         invocation: { kind: 'direct' },
-        parameters: [],
+        parameters: [{
+          name: 'opts', wire: 'opts', description: 'optional {level, maxBytes, evidenceWindowDays, floorDays, minAgeMs}', source: 'json',
+          codec: {
+            mode: 'strict',
+            typeSymbol: 'dsh-smart-provider/types#ResetOptions',
+            create: () => RESET_OPTS_SCHEMA,
+          },
+        }],
         result: { mode: 'strict', typeSymbol: 'dsh-smart-provider/types#ResetPreview', create: () => ({ parse: v => v }), description: 'reset preview' },
         input() { return { create: () => ({ parse: v => v }) } },
-        invoke(remote, input, signal) {
+      invoke(remote, input, signal) {
           const receiver = remote.smartProvider
-          return receiver.resetPreview(input, signal)
+          // Same unwrap as statsSince: the wire object carries the parameter by name.
+          const opts = input && (input.opts ?? input)
+          return receiver.resetPreview(opts, signal)
         },
       }, {
         id: 'dsh-smart-provider#smartProvider/resetStats',
@@ -663,12 +676,21 @@ const CUSTOM_MODELS = [];
         method: 'resetStats',
         description: 'Reclaim statistics',
         invocation: { kind: 'direct' },
-        parameters: [],
+        parameters: [{
+          name: 'opts', wire: 'opts', description: 'optional {mode, level, dryRun, reason, maxBytes, evidenceWindowDays, floorDays, minAgeMs}', source: 'json',
+          codec: {
+            mode: 'strict',
+            typeSymbol: 'dsh-smart-provider/types#ResetOptions',
+            create: () => RESET_OPTS_SCHEMA,
+          },
+        }],
         result: { mode: 'strict', typeSymbol: 'dsh-smart-provider/types#ResetResult', create: () => ({ parse: v => v }), description: 'reset result' },
         input() { return { create: () => ({ parse: v => v }) } },
-        invoke(remote, input, signal) {
+      invoke(remote, input, signal) {
           const receiver = remote.smartProvider
-          return receiver.resetStats(input, signal)
+          // Same unwrap as statsSince: the wire object carries the parameter by name.
+          const opts = input && (input.opts ?? input)
+          return receiver.resetStats(opts, signal)
         },
       }, {
         id: 'dsh-smart-provider#smartProvider/resetStatus',
@@ -1825,7 +1847,9 @@ const CUSTOM_MODELS = [];
         setMsg({ ok, msg: ok ? (reset ? t('chains.resetDone') : t('action.saved')) : t('error.saveFailed') })
         if (ok) {
           setExcluded(new Set(value.map(x => x.provider + '/' + x.model)))
-          setSavedSig(stableSig(value))
+          // `dirty` compares against plain "provider/model" keys, so the
+          // baseline must use the same shape or the card stays dirty forever.
+          setSavedSig(stableSig(value.map(x => x.provider + '/' + x.model)))
         }
       }
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -2032,7 +2056,7 @@ const CUSTOM_MODELS = [];
           selected ? t(selected.descKey) : '',
         ),
         ['cost', 'speed', 'tier', 'load'].map(key =>
-          h(Field, { key, label: t(`ranking.w.${key}`) },
+          h(Field, { key: 'account-' + key, label: t(`ranking.w.${key}`) },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
               h('input', {
                 type: 'range', min: 0, max: 1, step: 0.05, value: weights[key] ?? 0,
@@ -2073,7 +2097,7 @@ const CUSTOM_MODELS = [];
         h('div', { style: { ...S.muted, marginTop: 12 } }, t('ranking.hopWeights')),
         h('div', { style: { ...S.muted, marginLeft: 96, minHeight: 18 } }, t('ranking.hopWeightsHelp')),
         ...HOP_DIMENSION_IDS.map(id =>
-          h(Field, { key: id, label: t(HOP_LABEL_KEYS[id]) },
+          h(Field, { key: 'hop-' + id, label: t(HOP_LABEL_KEYS[id]) },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
               h('input', {
                 type: 'range', min: 0, max: 1, step: 0.01, value: hopEffective[id],
@@ -2691,7 +2715,7 @@ const CUSTOM_MODELS = [];
           h('div', { style: { ...S.muted, marginBottom: 8, color: 'var(--dsw-alias-state-warn-label)' } }, t('cost.savingsNotice')),
           savingModels.length === 0
             ? h('div', { style: S.muted }, t('cost.noComparable'))
-            : savingModels.map(m => h('div', { key: str(m?.model), style: { padding: '3px 0' } },
+            : savingModels.map(m => h('div', { key: `${str(m?.provider)}/${str(m?.model)}`, style: { padding: '3px 0' } },
               h(KV, { k: fmt(t, 'cost.savingsModel', { model: str(m?.model) }), v: m?.known && Number.isFinite(Number(m?.estimatedUsd))
                 ? fmt(t, 'cost.savingsValue', { usd: `$${Number(m.estimatedUsd).toFixed(2)}` })
                 : t('cost.noComparable') })),
@@ -3468,7 +3492,7 @@ const CUSTOM_MODELS = [];
         setState('loading')
         try {
           // Host reads the stats-state.json marker when since is absent.
-          const res = await service.statsSince({}, signal)
+          const res = await service.statsSince({})
           if (signal?.aborted) return false
           if (res && res.ok) { setSummary(obj(res.value)); setState('ok'); return true }
           setSummary(null)
@@ -3551,7 +3575,7 @@ const CUSTOM_MODELS = [];
         if (!service?.clearStats) { setNotice(t('costPill.error')); return }
         const controller = new AbortController()
         try {
-          const res = await service.clearStats(controller.signal)
+          const res = await service.clearStats()
           if (controller.signal.aborted) return
           const cleared = res && res.ok === true && obj(res.value).ok === true
           setNotice(cleared ? fmt(t, 'costPill.cleared', { since: str(obj(res.value).since) || '—' }) : t('costPill.error'))
@@ -4217,6 +4241,10 @@ const CUSTOM_MODELS = [];
       useEffect(() => {
         if (costService && costService !== liveCost) setLiveCost(costService)
       }, [costService, liveCost])
+      // Force a render when the module-level mount diagnostic changes: it is
+      // not React state, so without this the page kept saying "connecting"
+      // forever after a rejected $mount.
+      const [, setMountTick] = useState(0)
       useEffect(() => {
         if (liveCost) return
         let alive = true
@@ -4226,11 +4254,21 @@ const CUSTOM_MODELS = [];
           if (svc && alive) { setLiveCost(svc); return true }
           return false
         }
+        const mountState = () => (typeof probeMountDiag === 'function' ? str(probeMountDiag()) : '')
         if (probe()) return
         // $mount 在真机上可能晚于任何固定窗口完成（日志实测数分钟）。
         // 改为无限退避重试：500ms 起、封顶 5s，服务就绪即停；卸载时清理。
+        // A rejected mount is terminal for this session: stop retrying and
+        // show its reason instead of spinning.
         let timer = null
-        const schedule = ms => { timer = setTimeout(() => { if (!alive) return; if (!probe()) schedule(Math.min(ms * 2, 5000)) }, ms) }
+        const schedule = ms => {
+          timer = setTimeout(() => {
+            if (!alive) return
+            const state = mountState()
+            if (state.startsWith('mount-fail') || state === 'no-$mount') { setMountTick(n => n + 1); return }
+            if (!probe()) { setMountTick(n => n + 1); schedule(Math.min(ms * 2, 5000)) }
+          }, ms)
+        }
         schedule(500)
         return () => { alive = false; if (timer) clearTimeout(timer) }
       }, [liveCost, props.remote, probeCostService])
@@ -4258,6 +4296,9 @@ const CUSTOM_MODELS = [];
 
       const [stats, setStats] = useState(null)
       const [statsError, setStatsError] = useState(null)
+      // Bumped after a reclaim so the summary and the detail page re-read the
+      // ledger instead of showing pre-reset numbers under a "done" line.
+      const [statsReload, setStatsReload] = useState(0)
       useEffect(() => {
         let alive = true
         const load = async () => {
@@ -4280,7 +4321,7 @@ const CUSTOM_MODELS = [];
         }
         void load()
         return () => { alive = false }
-      }, [liveCost])
+      }, [liveCost, statsReload])
 
       const [health, setHealth] = useState(null)
       const [healthError, setHealthError] = useState(null)
@@ -4324,20 +4365,35 @@ const CUSTOM_MODELS = [];
       // action never runs straight from a click.
       const [resetState, setResetState] = useState(null)
       const [resetBusy, setResetBusy] = useState(false)
+      // The Host's failure shapes differ (plain `error` string, `{errorCode,
+      // message}` for an L3 refusal), so read all of them before the generic.
+      const resetErrorText = r => String(r?.message ?? r?.errorCode
+        ?? (typeof r?.error === 'string' ? r.error : r?.error?.message ?? r?.error?.code)
+        ?? 'reset failed')
       const runResetPreview = useCallback(async level => {
         setResetBusy(true)
         try {
           const r = await liveCost?.resetPreview?.({ level })
-          if (r?.ok === true) setResetState({ phase: 'preview', level, plan: obj(r.value) })
-          else setResetState({ phase: 'error', level, error: String(r?.error?.code ?? r?.error?.message ?? 'resetPreview failed') })
+          if (r?.ok === true) {
+            const plan = obj(r.value)
+            // The preview is the archive (L2) plan whatever button asked for it:
+            // bind the confirm to what was actually shown, never to the click.
+            setResetState({ phase: 'preview', level: str(plan?.level) || level, plan })
+          } else setResetState({ phase: 'error', level, error: resetErrorText(r) })
         } catch (error) { setResetState({ phase: 'error', level, error: String(error?.message ?? error) }) } finally { setResetBusy(false) }
       }, [liveCost])
       const runReset = useCallback(async level => {
         setResetBusy(true)
         try {
           const r = await liveCost?.resetStats?.({ mode: 'reclaim', level })
-          if (r?.ok === true) setResetState({ phase: 'done', level, result: obj(r.value) })
-          else setResetState({ phase: 'error', level, error: String(r?.error?.code ?? r?.error?.message ?? 'resetStats failed') })
+          if (r?.ok === true) {
+            setResetState({ phase: 'done', level, result: obj(r.value) })
+            // The ledger changed under us: re-read summary and detail instead
+            // of showing the pre-reset numbers below a "done" line.
+            setDetailPage(0)
+            setDetailReload(k => k + 1)
+            setStatsReload(k => k + 1)
+          } else setResetState({ phase: 'error', level, error: resetErrorText(r) })
         } catch (error) { setResetState({ phase: 'error', level, error: String(error?.message ?? error) }) } finally { setResetBusy(false) }
       }, [liveCost])
       useEffect(() => {
@@ -4393,10 +4449,10 @@ const CUSTOM_MODELS = [];
       const mountState = typeof probeMountDiag === 'function' ? str(probeMountDiag()) : str(props.mountDiag)
       const stateLine = healthError
         ? `${t('pure.dataError')}: ${healthError}`
-        : !liveCost && mountState && mountState !== 'mounting'
-          ? `${t('pure.mountFail')}: ${mountState}`
-          : !liveCost && mountState === 'mounting'
-            ? t('pure.mountWait')
+        : !liveCost && (mountState === 'mounting' || mountState === 'unmounted')
+          ? t('pure.mountWait')
+          : !liveCost && mountState
+            ? `${t('pure.mountFail')}: ${mountState}`
             : health === null || health === false
               ? t('pure.starting')
               : cooling > 0
@@ -4578,9 +4634,9 @@ const CUSTOM_MODELS = [];
             ),
             h('div', { style: P.line },
               h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => runResetPreview('L2') }, t('statsReset.preview')),
-              h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => runResetPreview('L1') }, t('statsReset.cacheOnly')),
+              h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => setResetState({ phase: 'confirm', level: 'L1' }) }, t('statsReset.cacheOnly')),
             ),
-            resetState
+            resetState && resetState.phase !== 'confirm'
               ? h('div', { style: P.hint },
                 resetState.phase === 'preview'
                   ? fmt(t, 'statsReset.previewLine', {
@@ -4593,10 +4649,10 @@ const CUSTOM_MODELS = [];
                     : fmt(t, 'statsReset.failedLine', { error: String(resetState.error ?? '') }),
               )
               : null,
-            resetState?.phase === 'preview'
+            resetState?.phase === 'preview' || resetState?.phase === 'confirm'
               ? h('div', { style: P.line },
                 h('button', { type: 'button', style: P.detail, disabled: resetBusy, onClick: () => runReset(resetState.level) }, t('statsReset.confirm')),
-                h('span', { style: P.hint }, t('statsReset.impact')),
+                h('span', { style: P.hint }, resetState.phase === 'preview' ? t('statsReset.impact') : t('statsReset.help')),
               )
               : null,
           ),
@@ -4630,8 +4686,10 @@ const CUSTOM_MODELS = [];
 
       // Reuse the canonical strategy labels: 'preset.'+v would render raw keys
       // for cost-first / speed-first (only preset.cost / preset.speed exist).
-      const modeOpts = ['cost-first', 'balanced', 'speed-first', 'legacy']
-        .map(v => ({ v, l: t(STRATEGY_LABEL_KEYS[v] || ('preset.' + v)) }))
+      // Every saved strategy must be representable here: a select whose value
+      // is missing from its options renders blank and the next touch silently
+      // overwrites the saved tier-first/custom weights with another preset.
+      const modeOpts = STATIC_STRATEGIES.map(item => ({ v: item.id, l: t(item.labelKey) }))
       const effortOpts = VIRTUAL_EFFORT_IDS.map(v => ({ v, l: v === 'auto' ? (t('defaultEffort.autoOption') || t('virtualEffort.auto')) : t('virtualEffort.' + v) }))
 
       return h('div', { style: P.page, 'data-view': 'pure' },

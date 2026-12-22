@@ -72,8 +72,10 @@ async function main() {
   const currentText = fs.readFileSync(INDEX_PATH, 'utf8')
   const index = JSON.parse(currentText)
 
-  const plugin = index.plugins.find((entry) => entry.name === pkg.name) ?? index.plugins[0]
-  if (!plugin) fail('index.json 里没有可更新的插件条目')
+  // Never fall back to plugins[0]: a renamed package would silently rewrite
+  // ANOTHER plugin's version list.
+  const plugin = index.plugins.find((entry) => entry.name === pkg.name)
+  if (!plugin) fail(`index.json 里没有 ${pkg.name} 的条目`)
 
   const registry = await fetchJson(`${REGISTRY}/${pkg.name.replace('/', '%2F')}`)
   const time = registry.time ?? {}

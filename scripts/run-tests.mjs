@@ -134,6 +134,15 @@ const UNIT_TESTS = [
   'test/ledger-archive.test.mjs',
   'test/model-discovery-exclusions.test.mjs',
   'test/cost-timeline-layout.test.mjs',
+  // Pure-logic suites that were green under plain Node but missing here, i.e.
+  // never ran in the publish gate (prepublishOnly / release.yml use --unit).
+  'test/hop-cost-tier.test.mjs',
+  'test/efficiency-pool.test.mjs',
+  'test/free-exact-price.test.mjs',
+  'test/free-signal-tuple.test.mjs',
+  'test/health-ui.test.mjs',
+  'test/chain-editor.test.mjs',
+  'test/settings-render-smoke.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */

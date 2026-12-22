@@ -188,6 +188,11 @@ export function buildChains(doc, existingAuto = []) {
 export function buildPricing(doc) {
   return (doc.routes ?? []).flatMap(r => (r.models ?? [])
     .filter(m => m.status !== 'unavailable')
+    // A PAID-tier model with no declared price must not become a zero row: a
+    // zero row is a measured free declaration (free-policy), so it would rank
+    // and bill the route as free. Omit it and let it resolve as unknown.
+    .filter(m => (m.tier ?? r.tier) === 'free'
+      || (m.price != null && typeof m.price === 'object'))
     .map(m => ({
       provider: r.id,
       model: m.id,
