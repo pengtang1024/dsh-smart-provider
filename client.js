@@ -4542,7 +4542,7 @@ const CUSTOM_MODELS = [];
         const providerRows = [...providerMap.values()].sort((a, b) => b.cost - a.cost)
         if (providerRows.length === 0) {
           for (const [id, cost] of Object.entries(obj(stats?.byProvider))) {
-            providerRows.push({ id, calls: null, cost: Number(cost) || 0, free: null, paid: null, failed: null, models: new Set() })
+            providerRows.push({ id, calls: null, cost: Number(cost) || 0, free: null, paid: null, failed: null, models: null })
           }
         }
         const sortedModels = [...modelRows].sort((a, b) => (Number(b.costUsd) || 0) - (Number(a.costUsd) || 0)
@@ -4577,7 +4577,7 @@ const CUSTOM_MODELS = [];
                 { label: t('pure.free'), num: true }, { label: t('pure.paid'), num: true },
                 { label: t('pure.failed'), num: true },
               ], providerRows.map(r => [
-                r.id, r.models.size, r.calls ?? '—', usd(r.cost), r.free ?? '—', r.paid ?? '—', r.failed ?? '—',
+                r.id, r.models == null ? '—' : r.models.size, r.calls ?? '—', usd(r.cost), r.free ?? '—', r.paid ?? '—', r.failed ?? '—',
               ]))
               : h('div', { style: P.empty }, detail === null ? t('pure.detailLoading') : t('pure.noRows')),
           ),
