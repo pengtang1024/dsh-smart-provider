@@ -159,6 +159,10 @@ export function buildChains(doc, existingAuto = []) {
   const free = []
   for (const r of doc.routes ?? []) {
     for (const m of r.models ?? []) {
+      // existing_route models are served by a catalog-backed route and are not
+      // written into this provider's models: wiring them here would point the
+      // chain at an unregistered provider/model.
+      if (m.existing_route) continue
       if ((m.tier ?? r.tier) !== 'free') continue
       // task-77: a model explicitly marked unavailable is REGISTERED (visible
       // in models/pricing/client candidates) but NOT wired into the auto
@@ -174,6 +178,7 @@ export function buildChains(doc, existingAuto = []) {
   const explicit = {}
   for (const r of doc.routes ?? []) {
     for (const m of r.models ?? []) {
+      if (m.existing_route) continue
       if (!Object.hasOwn(explicit, m.id)) explicit[m.id] = [{ provider: r.id, model: m.id }]
     }
   }
@@ -187,7 +192,7 @@ export function buildChains(doc, existingAuto = []) {
  *  buildChains' 登记但不接线 rule — visibility without a price claim. */
 export function buildPricing(doc) {
   return (doc.routes ?? []).flatMap(r => (r.models ?? [])
-    .filter(m => m.status !== 'unavailable')
+    .filter(m => m.status !== 'unavailable' && !m.existing_route)
     // A PAID-tier model with no declared price must not become a zero row: a
     // zero row is a measured free declaration (free-policy), so it would rank
     // and bill the route as free. Omit it and let it resolve as unknown.
