@@ -1,5 +1,21 @@
 # 变更记录
 
+## 3.7.6
+
+补丁版本（3.7.5 → 3.7.6，2026-12-22）：修复「成本优先」策略在价格表无数据时成本权重空转。
+
+### 修复
+
+- **跳级打分的成本维度在没有价格证据时对所有路由恒为中性**：出厂价格表为空（不再随包携带作者价格），账本行的 `price_known` 全为 false，成本维度因没有 `costKnown` 证据而对每个 hop 返回 null；`成本优先` 策略里 0.46 的权重乘上的是常数，模型选择实际由其它维度决定。现在当整个候选域都没有已知价格时，用模型 id 的粗档位（`pricing.js` 的 low/mid/high 形状提示）做**相对排序**，并以 0.35 的弱置信度参与打分；只要存在任意真实价格，仍完全按真实价格排序，档位提示不参与。粗档位永远不当作金额、计费依据或免费声明（名字带 free 的模型不参与代理）。
+
+### 验证
+
+- `node --check client.js` / `index.js` / `schema.js`：退出码 0。
+- `node --test test/hop-cost-tier.test.mjs`：4 tests，4 pass，0 fail（无价格时低成本优先、真实价格压过档位、free 名字不参与、维度置信度为弱证据）。
+- `node --test test/hop-scoring.test.mjs`：24 tests，24 pass，0 fail。
+- `node scripts/run-tests.mjs --unit`：717 tests，655 pass，0 fail，62 环境性 skip。
+- `node scripts/run-tests.mjs`：920 tests，920 pass，0 fail。
+
 ## 3.7.5
 
 补丁版本（3.7.4 → 3.7.5，2026-12-19）：修复设置页「数据服务未就绪: mount-fail:Cannot read properties of undefined (reading 'length')」。
