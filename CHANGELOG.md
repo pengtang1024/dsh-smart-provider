@@ -1,5 +1,24 @@
 # 变更记录
 
+## 3.7.9
+
+补丁版本（3.7.8 → 3.7.9，2026-12-23）：继续处理深度审查剩余项。
+
+### 修复
+
+- **模型选择器共享 store**：包装原样透传 updater 函数与非对象值，不再把函数展开成 `{ value: undefined }` 清空 catalog；卸载时只还原自己的包装。
+- **配置写入串行化**：多张卡并发保存不再共用同一 revision，第二笔会在第一笔落地后重新读取，不再被 settings-conflict 拒绝并覆盖成功提示。
+- **回收审计补全**：L0 标记重置、L2 归档与 L3 拒绝都会写 `reset-events.jsonl`；审计事件构造抽成 `resetAuditEvent()` 单一实现，`resetStatus` 能看到所有等级。
+
+### 文档
+
+- `docs/design/configuration.md` 与 `registry/custom-routes.yaml`：user 注册表由运行时直接读取，`gen-custom-routes.mjs` 只处理随包空模板，不再暗示「改 user 文件后跑 gen」。
+
+### 验证
+
+- `node scripts/run-tests.mjs`：925 tests，925 pass，0 fail。
+- `node scripts/run-tests.mjs --unit`：763 tests，701 pass，0 fail，62 环境性 skip。
+
 ## 3.7.8
 
 补丁版本（3.7.7 → 3.7.8，2026-12-23）：深度审查后续批量修复。
