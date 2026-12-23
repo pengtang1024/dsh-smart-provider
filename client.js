@@ -3667,7 +3667,10 @@ const CUSTOM_MODELS = [];
       const [presetNotice, setPresetNotice] = useState(null)
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
       // 绝不把它加进模块 inject —— 那是本模块 $mount 产出的，会死锁。
-      const costService = smartProvider ?? propCostService
+      // $mount 是异步的：后到的服务必须进入本组件的所有读取点（可用性投影、
+      // 探测、明细），而不只是作为 prop 传给两个 Tab。
+      const [lateCost, setLateCost] = useState(undefined)
+      const costService = smartProvider ?? propCostService ?? lateCost
 
       // TEMP-DIAG(section-boundary)：确认 settings.section 真挂载过。宿主摘除条目后
       // 不会再有任何报错，只能靠这行判断「模块还活着」还是「已被摘除」。
@@ -4017,7 +4020,7 @@ const CUSTOM_MODELS = [];
         const check = () => {
           let svc = smartProvider
           if (!svc) { try { svc = probeCostService ? probeCostService() : remote?.smartProvider } catch { svc = undefined } }
-          if (svc && alive) { setCostReady(true); return true }
+          if (svc && alive) { setLateCost(svc); setCostReady(true); return true }
           return false
         }
         if (check()) return () => { alive = false }
