@@ -1328,3 +1328,12 @@ test('poolStrategy scope: no annotation on the hop provider -> baseline untouche
   assert.deepEqual(planIds(annotated), planIds(baseline),
     'non-hop annotations alone must not trigger any reordering')
 })
+
+test('explicit accounts keep forceAccountLayer so the topology override reaches the pool', () => {
+  const pool = new AccountPool({
+    chains: { auto: [{ provider: 'p', model: 'm' }] },
+    accounts: [{ id: 'a', provider: 'p', models: ['m'], forceAccountLayer: true }],
+  })
+  assert.equal(pool.get('a')?.forceAccountLayer, true,
+    'the adapter resolves topology from RAW accounts; the pool must see the same flag')
+})

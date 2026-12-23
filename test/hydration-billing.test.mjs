@@ -163,7 +163,7 @@ test('upstream-confirmed free verdict replays with high confidence', async () =>
     const health = await hydrate(dir, [], {})
     await writeFile(join(dir, 'probe-cache.jsonl'), JSON.stringify({
       provider: 'x-opencode-free', model: 'hy4-flash-free', verdict: 'free',
-      evidence: 'upstream usage cost=0 + free billing source', probedAt: BASE + 1000, cost: 0,
+      evidence: 'upstream usage cost=0 + free billing source', probedAt: Date.now() - 1000, cost: 0,
     }) + '\n', 'utf8')
     const result = await hydrateHealthEvidence({ dir, health })
     assert.equal(result.probe.replayed, 1)
@@ -179,7 +179,7 @@ test('probe verdict unknown with cost=0 never claims free (probe.js口径)', asy
     const health = await hydrate(dir, [], {})
     await writeFile(join(dir, 'probe-cache.jsonl'), JSON.stringify({
       provider: 'deepseek-account', model: 'deepseek-flash', verdict: 'unknown',
-      evidence: 'cost=0 without billing-source confirmation', probedAt: BASE + 1000, cost: 0,
+      evidence: 'cost=0 without billing-source confirmation', probedAt: Date.now() - 1000, cost: 0,
     }) + '\n', 'utf8')
     await hydrateHealthEvidence({ dir, health })
     assert.equal(

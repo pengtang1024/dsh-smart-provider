@@ -626,3 +626,18 @@ test('malformed registry/row shapes never throw (defensive, pure functions)', ()
   assert.equal(hydrateAccountEvidence(null, []).unavailable, true)
   assert.equal(hydrateProbeEvidence({}, 'not an array').replayed, 0)
 })
+
+test('cold-start probe replay drops verdicts past their TTL', () => {
+  const now = Date.parse('2026-12-23T12:00:00Z')
+  const DAY = 86_400_000
+  const freshRow = { provider: 'p', model: 'm', verdict: 'free', probedAt: now - 1000, evidence: 'ok', cost: 0 }
+  const staleRow = { provider: 'p', model: 'old', verdict: 'free', probedAt: now - 8 * DAY, evidence: 'ok', cost: 0 }
+  const unknownRow = { provider: 'p', model: 'unk', verdict: 'unknown', probedAt: now - 11 * 60_000, evidence: 'timeout' }
+  const registry = {}
+  const summary = hydrateProbeEvidence(registry, [freshRow, staleRow, unknownRow], { now })
+  assert.equal(summary.replayed, 1)
+  assert.equal(summary.stale, 2, 'free past 7d and unknown past 10min are both stale')
+  assert.ok(registry[registryKey({ provider: 'p', modelId: 'm' })])
+  assert.equal(registry[registryKey({ provider: 'p', modelId: 'old' })], undefined)
+  assert.equal(registry[registryKey({ provider: 'p', modelId: 'unk' })], undefined)
+})
