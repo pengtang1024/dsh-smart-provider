@@ -660,3 +660,25 @@ test('legacy short-circuit follows hopStrategy, like the weights do', () => {
   }, {})
   assert.deepEqual(ranked.map(e => e.account.provider), ['slow', 'fast'], 'legacy keeps the input order')
 })
+
+test('priorityMode soft: priority only breaks ties, hard keeps it primary', () => {
+  const strong = { ok: 20, fail: 0, successRate: 1, effectiveSamples: 20, cacheHitRatio: 0.9, cacheSamples: 20 }
+  const weak = { ok: 2, fail: 18, successRate: 0.1, effectiveSamples: 20 }
+  const entries = [
+    { account: { provider: 'a', models: ['m'], ranking: { priority: 9 } }, model: 'm' },
+    { account: { provider: 'b', models: ['m'], ranking: { priority: 0 } }, model: 'm' },
+  ]
+  const base = { enabled: true, strategy: 'balanced', hopEvidence: { 'hop:a/m': strong, 'hop:b/m': weak } }
+  const soft = rankHopGroups(entries, { ...base, priorityMode: 'soft' }, {})
+  assert.deepEqual(soft.map(e => e.account.provider), ['a', 'b'], 'the better score wins under soft')
+  const hard = rankHopGroups(entries, { ...base, priorityMode: 'hard' }, {})
+  assert.deepEqual(hard.map(e => e.account.provider), ['b', 'a'], 'priority wins under hard')
+})
+
+test('dead-route verdict uses recency-aware successRate when available', () => {
+  // One recent success among old failures: the raw ratio would condemn it.
+  assert.equal(hopDeadReason({ ok: 1, fail: 30, successRate: 0.25, failures: {} }, NOW), null)
+  assert.equal(hopDeadReason({ ok: 0, fail: 30, successRate: 0, failures: {} }, NOW), 'never-succeeded')
+  // Hand-built evidence without successRate keeps the raw rule.
+  assert.equal(hopDeadReason({ ok: 1, fail: 30, failures: {} }, NOW), 'low-success')
+})

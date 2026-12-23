@@ -390,3 +390,10 @@ test('withRouting keeps an explicit cost-first strategy and its preset weights',
     resolveRoutingPolicy(withRouting({ strategy: 'balanced' }).routing).weights,
     'cost-first and balanced must derive different routing weights')
 })
+
+test('derivePosition source: mixed only when the declaration adds new tags', () => {
+  const model = { id: 'm' } // tool + general are derived
+  assert.equal(derivePosition(model, undefined).source, 'auto')
+  assert.equal(derivePosition(model, ['reasoning']).source, 'mixed')
+  assert.equal(derivePosition(model, ['tool']).source, 'user', 'repeating an auto tag is not a mix')
+})
