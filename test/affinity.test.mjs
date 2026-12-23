@@ -109,6 +109,29 @@ test('quota pacing is disabled without cooldown evidence and active with it', ()
   assert.equal(disabled.dimensions.quotaPace.confidence, 0)
 })
 
+test('quotaState: the current window counts fully, only the edge bucket is prorated', () => {
+  const windowMs = 3_600_000
+  const now = Date.parse('2026-12-23T10:06:00+08:00')
+  const current = Math.floor(now / windowMs) * windowMs
+  const state = quotaState({
+    windowMs,
+    quota: 20,
+    buckets: [{ start: current - windowMs, count: 0 }, { start: current, count: 5 }],
+    lastCooldownAt: null,
+  }, now)
+  // Five events in the current hour = 25% of a 20 quota. The old code scaled
+  // the current bucket by the elapsed 6/60 minutes and reported 2.5%.
+  assert.equal(state.ratio, 0.25)
+  // A cooldown mid-bucket forgets everything before it: only the share after
+  // the cooldown may count.
+  const cooled = quotaState({
+    windowMs, quota: 20,
+    buckets: [{ start: current, count: 4 }],
+    lastCooldownAt: current + 60_000,
+  }, now)
+  assert.ok(cooled.consumed < 4 && cooled.consumed > 0, 'only the share after the cooldown counts')
+})
+
 test('same conversation: consecutive requests do not hop back and forth', () => {
   const attempts = [attempt('b', 'b1'), attempt('a', 'a1')]
   const evidence = { 'hop:a/m': ev(), 'hop:b/m': ev() }
