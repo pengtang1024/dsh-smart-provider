@@ -29,6 +29,7 @@ import { format } from 'node:util'
 
 import {
   deriveEvidenceChain, buildAutoChain, isProvenDeadHop, EVIDENCE_CHAIN_LIMIT, EVIDENCE_DEAD_MIN_FAILURES,
+  resolveChain,
 } from '../lib/chains.js'
 
 const routes = (...providers) => providers.map(([provider, models]) => ({ provider, models }))
@@ -455,4 +456,12 @@ test('a single hop with no evidence at all is kept as configured', adapterOnly, 
 
   assert.equal(runtime.calls[0], 'cfg-new/cfg-model',
     'no history is never "proven dead": a brand-new route is tried, not replaced')
+})
+
+test('resolveChain tolerates a missing chains object instead of throwing', () => {
+  // Public export: `Object.hasOwn(undefined, ...)` used to be a TypeError.
+  for (const chains of [undefined, null]) {
+    assert.deepEqual(resolveChain('smart', chains), [])
+    assert.deepEqual(resolveChain('vendor/model', chains), [{ provider: 'vendor', model: 'model' }])
+  }
 })

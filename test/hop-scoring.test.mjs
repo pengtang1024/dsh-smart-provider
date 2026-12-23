@@ -639,3 +639,24 @@ test('replay hardFail: zero-weight dimensions stay out of the worst-of term', as
     'with latency disabled the scores tie and the attempted order is kept')
   assert.ok(Math.abs(ranked[0].score - ranked[1].score) < 1e-12)
 })
+
+test('reliability: a missing successRate is neutral, never NaN', () => {
+  const result = scoreHop('hop:p/m', { 'hop:p/m': { ok: 0, fail: 0 } }, { strategy: 'balanced' }, {})
+  assert.equal(Number.isNaN(result.score), false, 'a NaN score makes every comparison degenerate')
+  assert.equal(result.dimensions.reliability.raw, null)
+})
+
+test('legacy short-circuit follows hopStrategy, like the weights do', () => {
+  const entries = [
+    { account: { provider: 'slow', models: ['m'] }, model: 'm' },
+    { account: { provider: 'fast', models: ['m'] }, model: 'm' },
+  ]
+  const evidence = {
+    'hop:fast/m': { ok: 100, fail: 0, successRate: 0.99, effectiveSamples: 100 },
+    'hop:slow/m': { ok: 1, fail: 20, successRate: 0.05, effectiveSamples: 21 },
+  }
+  const ranked = rankHopGroups(entries, {
+    enabled: true, strategy: 'custom', hopStrategy: 'legacy', hopEvidence: evidence,
+  }, {})
+  assert.deepEqual(ranked.map(e => e.account.provider), ['slow', 'fast'], 'legacy keeps the input order')
+})

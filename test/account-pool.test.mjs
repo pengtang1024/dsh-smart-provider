@@ -534,6 +534,35 @@ test('half-open permit: a genuinely reserved ABORTED attempt still returns its p
   assert.equal(getRecord(registry, accountId).halfOpenPermits, 1, 'the reserved permit is handed back')
 })
 
+test('half-open permit: a hop dropped by the evidence ranker is handed back', () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }, { provider: 'q', model: 'other' }] }
+  const accountId = implicitAccountId('p', 'm')
+  const registry = createAccountHealthRegistry({ halfOpenPermits: 1 })
+  const t0 = 1_700_000_000_000
+  noteFailure(registry, accountId, 'SERVER', t0)
+  const until = getRecord(registry, accountId).until
+  stateOf(registry, accountId, until) // -> HALF_OPEN, one permit
+  const now = until + 1
+  const rankingCfg = {
+    enabled: true,
+    strategy: 'balanced',
+    hopEvidence: {
+      // An open rate-limit window: rankHopGroups removes this hop entirely.
+      'hop:p/m': {
+        ok: 1, fail: 0, successRate: 1, effectiveSamples: 1,
+        rateLimit: { lastLimitAt: now - 1000, recoveryMs: 60_000 },
+      },
+      'hop:q/other': { ok: 3, fail: 0, successRate: 1, effectiveSamples: 3 },
+    },
+  }
+  const pool = new AccountPool({ chains, accountHealth: registry })
+  const planned = pool.plan(chains.auto, now, undefined, rankingCfg)
+  assert.deepEqual(planned.map(a => `${a.hop.provider}/${a.hop.model}`), ['q/other'],
+    'the gated hop is dropped from the plan')
+  assert.equal(getRecord(registry, accountId).halfOpenPermits, 1,
+    'a dropped attempt must not keep the permit plan() reserved for it')
+})
+
 // ---------------------------------------------------------------------------
 // Chain-exhaustion fallback (2026-11-29)
 // The user's contract: smart routing must still succeed as long as ANY
