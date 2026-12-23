@@ -22,7 +22,7 @@
  * the other (an earlier bug inserted chains blocks inside providers).
  */
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -38,6 +38,24 @@ const CORDIS = join(homedir(), '.dsh', 'profiles', PROFILE, 'cordis.patch.yml')
 // Product defaults only: hard-code the shipped empty template, deliberately
 // ignoring DSH_SMART_ROUTES_FILE / the present user's declaration.
 const TEMPLATE_FILE = join(PKG_DIR, 'registry', 'custom-routes.yaml')
+
+
+/**
+ * Write through a temp file + rename. A plain writeFileSync truncates first, so
+ * a concurrent reader (another test suite, a running DSH) can observe an empty
+ * or half-written JSON/YAML file; rename publishes the complete content at once
+ * and a crash can never leave the target truncated.
+ */
+function writeAtomic(file, text) {
+  const temp = `${file}.${process.pid}.tmp`
+  try {
+    writeFileSync(temp, text, 'utf8')
+    renameSync(temp, file)
+  } catch (error) {
+    try { unlinkSync(temp) } catch { /* nothing to clean */ }
+    throw error
+  }
+}
 
 // Distinct marker texts — no one is a substring of another.
 const PM_B = '      # >>> custom-routes:providers >>>'
@@ -426,9 +444,9 @@ if (WRITE) {
   // exits non-zero with the offending line/key and leaves all three files
   // untouched (nothing above writes; the guards only mutate memory).
   parsePatch(finalCordis, 'cordis.patch.yml (pre-write validation)')
-  writeFileSync(CORDIS, finalCordis, 'utf8')
-  writeFileSync(clientPath, clientAfter, 'utf8')
-  writeFileSync(pricingPath, pricingAfter, 'utf8')
+  writeAtomic(CORDIS, finalCordis)
+  writeAtomic(clientPath, clientAfter)
+  writeAtomic(pricingPath, pricingAfter)
   console.log('\nWROTE 3 files / 4 artifacts.')
 } else {
   console.log('\nDRY RUN only — nothing written.')
