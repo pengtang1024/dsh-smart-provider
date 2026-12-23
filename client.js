@@ -2273,6 +2273,18 @@ const CUSTOM_MODELS = [];
       }, [])
       useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current) }, [])
       const update = (i, fn) => setRows(prev => prev.map((r, j) => j === i ? fn(r) : r))
+      // Row-scoped UI state is keyed by POSITION: after a delete every later
+      // index must shift too, or a search term / error follows another account.
+      const shiftIndexed = (map, removed) => Object.fromEntries(Object.entries(map)
+        .filter(([key]) => Number(key) !== removed)
+        .map(([key, value]) => [Number(key) > removed ? String(Number(key) - 1) : key, value]))
+      const dropRow = i => {
+        setRows(prev => prev.filter((_, j) => j !== i))
+        setModelQuery(prev => shiftIndexed(prev, i))
+        setFreeOnly(prev => shiftIndexed(prev, i))
+        setRowErrors(prev => shiftIndexed(prev, i))
+        setConfirmKey(null)
+      }
       const toggleModel = (i, m) => update(i, r => ({
         ...r, models: r.models.includes(m) ? r.models.filter(x => x !== m) : [...r.models, m],
       }))
@@ -2329,6 +2341,11 @@ const CUSTOM_MODELS = [];
       const resetAccounts = () => {
         setRows(rowsFromConfig(config?.accounts))
         setRankingDraft(clone(configuredRanking) || {})
+        // Back to the saved state: the draft-only UI state must not survive.
+        setRowErrors({})
+        setModelQuery({})
+        setFreeOnly({})
+        setConfirmKey(null)
       }
       const save = async () => {
         const problems = {}
@@ -2456,7 +2473,7 @@ const CUSTOM_MODELS = [];
               confirmKey === `a${i}`
                 ? h('button', {
                   type: 'button', style: { ...S.btn, color: 'var(--dsw-alias-state-error-primary)' },
-                  onClick: () => { setConfirmKey(null); setRows(p => p.filter((_, j) => j !== i)) },
+                  onClick: () => dropRow(i),
                 }, t('action.confirmDelete'))
                 : h('button', { type: 'button', style: S.btn, onClick: () => arm(`a${i}`) }, t('action.delete')),
             ),
