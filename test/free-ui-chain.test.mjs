@@ -655,15 +655,18 @@ test('ADV-2: a blur during an in-flight save is replayed, not dropped', () => {
     'the dead busy useState must be removed')
   assert.doesNotMatch(card, /\bsetBusy\(/, 'no setBusy call may remain')
   assert.match(card, /const busyRef = useRef\(false\)/)
-  assert.match(card, /const pendingRef = useRef\(null\)/)
-  assert.match(card, /if \(busyRef\.current\) \{[\s\S]{0,160}?pendingRef\.current = \{ key, value \}/,
-    'a second write while busy is stored as pending')
+  // One pending value PER KEY: a single slot silently lost the middle save when
+  // three fields blurred in a row against a slow write.
+  assert.match(card, /const pendingRef = useRef\(new Map\(\)\)/)
+  assert.match(card, /if \(busyRef\.current\) \{[\s\S]{0,160}?pendingRef\.current\.set\(key, value\)/,
+    'a second write while busy is queued per key')
   assert.match(card, /await mutate\(\[\{ op: 'set', path: \[key\], value \}\]/)
   // Exactly one mutate per save attempt (no concurrent content writes).
   assert.equal((card.match(/await mutate\(/g) ?? []).length, 1)
-  // The pending value is replayed only when it differs from the saved value.
-  assert.match(card, /if \(pending && \(pending\.key !== key \|\| pending\.value !== value\)\) \{/)
-  assert.match(card, /void saveValue\(pending\.key, pending\.value\)/)
+  // Every queued value is replayed after the save settles, deduped against it.
+  assert.match(card, /const pending = \[\.\.\.pendingRef\.current\]/)
+  assert.match(card, /for \(const \[pendingKey, pendingValue\] of pending\) \{/)
+  assert.match(card, /if \(pendingKey !== key \|\| pendingValue !== value\) void saveValue\(pendingKey, pendingValue\)/)
   // Freshest revision is used for each attempt.
   assert.match(card, /const revisionRef = useRef\(revision\)/)
   assert.match(card, /revisionRef\.current = revision/)

@@ -1907,9 +1907,11 @@ const CUSTOM_MODELS = [];
     function AdvancedSettingsCard({ t, config, revision, mutate }) {
       const c = obj(config)
       const busyRef = useRef(false)
-      // A blur that lands while a save is in flight must not be dropped: keep
-      // the latest pending write and replay it after the current one settles.
-      const pendingRef = useRef(null)
+      // A blur that lands while a save is in flight must not be dropped: queue
+      // the newest value PER KEY and replay them after the current one settles.
+      // A single slot silently lost the middle save when three fields blurred
+      // in a row against a slow write.
+      const pendingRef = useRef(new Map())
       const revisionRef = useRef(revision)
       revisionRef.current = revision
       const [msg, setMsg] = useState(null)
@@ -1930,8 +1932,8 @@ const CUSTOM_MODELS = [];
       const saveValue = useCallback(async (key, value) => {
         if (!ADVANCED_VOLATILE_KEYS.includes(key)) return
         if (busyRef.current) {
-          // Single-flight: remember the newest value instead of dropping it.
-          pendingRef.current = { key, value }
+          // Single-flight: one pending value per key, newest wins.
+          pendingRef.current.set(key, value)
           return
         }
         busyRef.current = true
@@ -1942,11 +1944,11 @@ const CUSTOM_MODELS = [];
         } catch { ok = false }
         busyRef.current = false
         setMsg({ ok, msg: ok ? t('advancedParams.saved') : t('advancedParams.saveFailed') })
-        const pending = pendingRef.current
-        pendingRef.current = null
-        // Replay only if it differs from what was just saved (no duplicate write).
-        if (pending && (pending.key !== key || pending.value !== value)) {
-          void saveValue(pending.key, pending.value)
+        const pending = [...pendingRef.current]
+        pendingRef.current.clear()
+        // Replay only entries that differ from what was just saved (no duplicate write).
+        for (const [pendingKey, pendingValue] of pending) {
+          if (pendingKey !== key || pendingValue !== value) void saveValue(pendingKey, pendingValue)
         }
       }, [mutate, t])
       // Blank / non-numeric input writes nothing (schema default stays).
@@ -2341,7 +2343,14 @@ const CUSTOM_MODELS = [];
           if (wantsFree && !modelFreeSignal(id, o.l).free) return false
           return true
         }
-        const pinned = modelOpts.filter(o => selected.has(str(o.v)))
+        // "Selected is always visible": a saved model that left the catalog (or
+        // the catalog failed to load) is still selected, so it must still be
+        // rendered - otherwise 全选/清空 silently overwrite an invisible value.
+        const known = new Set(modelOpts.map(o => str(o.v)))
+        const pinned = [
+          ...modelOpts.filter(o => selected.has(str(o.v))),
+          ...[...selected].filter(id => !known.has(id)).map(id => ({ v: id, l: id })),
+        ]
         const rest = modelOpts.filter(o => !selected.has(str(o.v)) && match(o))
         const room = Math.max(0, MODEL_RENDER_CAP - pinned.length)
         return {
