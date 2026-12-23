@@ -953,16 +953,21 @@ const CUSTOM_MODELS = [];
         const state = store.getSnapshot()
         originalSet(enabled ? { ...state, value: modelPickerCatalog(state.value) } : { ...state, value: rawValue })
       }
-      store.set = next => {
-        if (next && next.value !== undefined) rawValue = next.value
-        originalSet(enabled && next ? { ...next, value: modelPickerCatalog(next.value) } : next)
+      const installedSet = next => {
+        // The shared store may accept an updater FUNCTION: spreading it would
+        // hand the store { value: undefined } and wipe the whole catalog.
+        if (typeof next === 'function' || !next || typeof next !== 'object') return originalSet(next)
+        if (next.value !== undefined) rawValue = next.value
+        return originalSet(enabled ? { ...next, value: modelPickerCatalog(next.value) } : next)
       }
+      store.set = installedSet
       apply()
       let unsubscribe
       try { unsubscribe = form?.subscribe?.(apply) } catch { unsubscribe = undefined }
       return () => {
         try { unsubscribe?.() } catch {}
-        store.set = originalSet
+        // Restore only our own wrapper: a later plugin may have wrapped it too.
+        if (store.set === installedSet) store.set = originalSet
         const state = store.getSnapshot()
         if (state.value !== rawValue) originalSet({ ...state, value: rawValue })
       }

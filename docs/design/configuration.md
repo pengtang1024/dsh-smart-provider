@@ -20,12 +20,13 @@
 
 ## 2. 自建路由
 
-只在 `registry/custom-routes.user.yaml` 声明（唯一人工编辑点），改完跑：
+只在 `registry/custom-routes.user.yaml` 声明（唯一人工编辑点；或 `DSH_SMART_ROUTES_FILE`）。插件运行时直接读取该文件，**不需要生成步骤**。可选的校验：
 
 ```bash
-node scripts/validate-custom-routes.mjs
-node scripts/gen-custom-routes.mjs --write
+node scripts/validate-custom-routes.mjs   # 校验生效注册表（user 文件优先）
 ```
+
+`node scripts/gen-custom-routes.mjs --write` 只从随包的空模板 `registry/custom-routes.yaml` 生成下游产物，**不读取也不写入 user 文件**。
 
 `credentialRef` 只放凭据引用名，**绝不放明文 key**。`lib/pricing.json` 的零价声明由同一生成脚本从本地注册表产出。
 

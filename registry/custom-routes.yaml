@@ -14,9 +14,9 @@
 #   - headers：某些网关要求每个请求带会话 header；按厂家文档声明，值用合法 UUID。
 #   - credentialRef 是凭据“引用名”，绝不放明文 key
 #   - tier: free 自动排 auto 链首；standard 追加付费段；disabled 只登记不接线
-# 新增模型只改你自己的 user 文件，然后跑：
-#   node scripts/validate-custom-routes.mjs
-#   node scripts/gen-custom-routes.mjs --write
+# 新增模型只改你自己的 user 文件（运行时直接读取，无需生成）：
+#   node scripts/validate-custom-routes.mjs   # 可选校验
+# gen-custom-routes.mjs --write 只处理本空模板，不读取 user 文件。
 version: 1
 routes: []
 #
