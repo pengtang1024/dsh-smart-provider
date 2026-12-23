@@ -77,6 +77,19 @@ test('buildHopEvidence: price_known with a null cost stays unknown, never $0', (
   assert.equal(ev.knownCostSamples, 0)
 })
 
+test('buildHopEvidence: an undated row proves an outcome, never recency', () => {
+  // Undated rows are kept on purpose, but "no timestamp" cannot mean "now":
+  // it used to feed lastSeen, the rate-limit recovery and the recent trend.
+  const ev = buildHopEvidence([
+    { actual_provider: 'p', actual_model: 'undated', failure_code: null, input_tokens: 10, output_tokens: 5 },
+  ], { now: NOW })['hop:p/undated']
+  assert.equal(ev.ok, 1, 'the outcome is still counted')
+  assert.equal(ev.lastSeen, null)
+  assert.equal(ev.trend.recentTotal, 0)
+  assert.equal(ev.trend.priorTotal, 0)
+  assert.equal(ev.rateLimit, null)
+})
+
 test('buildHopEvidence: time decay makes an old record weigh less', () => {
   const fresh = buildHopEvidence([
     row('p', 'm', { timestamp: new Date(NOW).toISOString() }),
