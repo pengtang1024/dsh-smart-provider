@@ -2071,7 +2071,15 @@ const CUSTOM_MODELS = [];
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
               h('input', {
                 type: 'range', min: 0, max: 1, step: 0.05, value: weights[key] ?? 0,
-                onChange: e => set('weights', { ...weights, [key]: number(e.target.value, 0) }),
+                onChange: e => {
+                  const next = { ...weights, [key]: number(e.target.value, 0) }
+                  // The Host ignores custom weights under a preset, so dragging
+                  // must also switch to `custom` or the slider would move while
+                  // the ranking stayed exactly the same.
+                  onChange(strategyId === 'custom'
+                    ? { ...c, weights: next }
+                    : { ...c, strategy: 'custom', weights: next })
+                },
                 style: { flex: 1 }, 'aria-label': t(`ranking.w.${key}`),
               }),
               h('span', { style: { ...S.code, minWidth: 32, textAlign: 'right' } }, String(weights[key] ?? 0)),
@@ -4534,9 +4542,20 @@ const CUSTOM_MODELS = [];
             ? `${t('pure.mountFail')}: ${mountState}`
             : health === null || health === false
               ? t('pure.starting')
-              : cooling > 0
-                ? fmt(t, 'pure.stateCooling', { accounts: accounts.length, cooling })
-                : fmt(t, 'pure.stateReady', { accounts: accounts.length })
+              : health?.enabled === false
+                ? t('overview.healthDisabled')
+                : cooling > 0
+                  ? fmt(t, 'pure.stateCooling', { accounts: accounts.length, cooling })
+                  : fmt(t, 'pure.stateReady', { accounts: accounts.length })
+      // The dot used to be success-green in every state, including "disabled"
+      // and "still mounting". Same precedence as stateLine.
+      const dotColor = healthError || health === false
+        ? 'var(--dsw-alias-state-error-primary)'
+        : cooling > 0
+          ? 'var(--dsw-alias-state-warn-primary)'
+          : health === null || health?.enabled === false || (!liveCost && mountState)
+            ? 'var(--dsw-alias-label-tertiary)'
+            : 'var(--dsw-alias-state-success-primary)'
       const freeCount = Number(stats?.freeCount ?? 0)
       const paidCount = Number(stats?.paidCount ?? 0)
       const failedCount = Number(stats?.failedCount ?? 0)
@@ -4792,7 +4811,7 @@ const CUSTOM_MODELS = [];
       return h('div', { style: P.page, 'data-view': 'pure' },
         h('div', { style: P.head },
           h('div', { style: P.title }, t('nav')),
-          h('div', { style: P.state }, h('span', { style: P.dot }), stateLine),
+          h('div', { style: P.state }, h('span', { style: { ...P.dot, background: dotColor } }), stateLine),
         ),
         h('div', { style: P.group },
           h('div', { style: P.groupTitle }, t('pure.choices')),
