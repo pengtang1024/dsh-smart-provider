@@ -173,6 +173,41 @@ test('registry: every dimension has a weight key and scoreHop reports all of the
     && ids.includes('cacheHit') && ids.includes('capability'))
 })
 
+test('hopStrategy keeps the ranking preset when the account layer runs on custom routing weights', () => {
+  // adapter.js hands the 4-factor account layer `strategy:'custom'` + resolved
+  // routing weights, and the 12-dim hop layer the user's real strategy through
+  // `hopStrategy`. `custom` has no hop preset, so without it the hop vector
+  // silently falls back to balanced and cost-first stops meaning cost-first.
+  const costFirst = resolveHopWeights('cost-first', {})
+  const balanced = resolveHopWeights('balanced', {})
+  assert.notEqual(costFirst.cost, balanced.cost)
+
+  const plain = scoreHop('hop:p/m', {}, { strategy: 'custom' }, {})
+  assert.equal(plain.dimensions.cost.weight, balanced.cost, 'custom alone falls back to balanced')
+  const kept = scoreHop('hop:p/m', {}, { strategy: 'custom', hopStrategy: 'cost-first' }, {})
+  assert.equal(kept.dimensions.cost.weight, costFirst.cost)
+
+  // Same contract on the rankHopGroups path (weights are resolved once, then
+  // injected into every candidate's context).
+  const entries = [
+    { account: { provider: 'a', models: ['m'] }, model: 'm' },
+    { account: { provider: 'b', models: ['m'] }, model: 'm' },
+  ]
+  const evidence = {
+    'hop:a/m': { ok: 2, fail: 0, successRate: 1, effectiveSamples: 2 },
+    'hop:b/m': { ok: 2, fail: 0, successRate: 1, effectiveSamples: 2 },
+  }
+  let seen
+  let meta
+  rankHopGroups(entries, {
+    enabled: true, strategy: 'custom', hopStrategy: 'cost-first', hopEvidence: evidence,
+  }, { onRanked: (ranked, info) => { seen = ranked; meta = info } })
+  assert.ok(seen?.length)
+  assert.equal(seen[0].dimensions.cost.weight, costFirst.cost)
+  // The log must name the strategy the hop layer used, not the account layer's.
+  assert.equal(meta.strategy, 'cost-first')
+})
+
 test('normalizeHopEvidence drops garbage and keeps the honest shape', () => {
   const raw = {
     'hop:p/m': {

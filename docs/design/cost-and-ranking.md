@@ -49,6 +49,15 @@ node scripts/query-cost.mjs --file <path>        # 指定账本
 
 字段清单见 `RANKING_CONFIG_SCHEMA` 与 `ACCOUNT_RANKING_FIELDS`（同一份源同时供 Host 与设置页消费）。
 
+### 两层策略词汇表（strategy ≠ hopStrategy）
+
+账号 4 因子层与 hop 12 维层共用 `ranking.strategy` 入口，但两层认的词汇表不同：
+
+- 账号层走 `resolveWeights(strategy, weights)`：两层路由开启时，适配器传入 `strategy:'custom'` + 解析后的 routing 权重；
+- hop 层走 `resolveHopWeights(strategy, hopWeights)`：只认 `balanced / cost-first / speed-first / tier-first` 预设，没有 `custom`。
+
+所以适配器必须把用户原始策略作为 `hopStrategy` 一并传给 hop 层。只传 `custom` 会让 hop 层静默回退 balanced（成本权重 0.46 → 0.18），cost-first 名存实亡。回归测试见 `test/hop-scoring.test.mjs` 的 hopStrategy 用例；现场诊断看 `decisions.jsonl` 里记录的 hop 权重向量。
+
 ### 速度因子取值顺序
 
 1. 进程内实测 EWMA；
