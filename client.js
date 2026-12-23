@@ -1533,7 +1533,10 @@ const CUSTOM_MODELS = [];
           : { ok: false, msg: `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}` })
       }, [mutate, revision, t])
       const parsedMs = Number(draftMs)
-      const validMs = parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000)
+      // Empty is NOT "0": Number('') is 0, and 0 is the explicit opt-out. Clearing
+      // the field used to silently disable auto-refresh on blur.
+      const validMs = String(draftMs).trim() !== ''
+        && (parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000))
       const refreshLabel = refreshMs === 0 ? t('costPill.autoRefresh') + ': off' : `${refreshMs} ms`
       const body = h('div', { style: bare ? null : { marginTop: 8 } },
         h('div', { style: { ...S.muted, marginBottom: 8 } }, t('costPill.cardHelp')),
@@ -1586,7 +1589,9 @@ const CUSTOM_MODELS = [];
       const [notice, setNotice] = useState(null)
       useEffect(() => { setDraftMs(String(costPillRefreshMsOf(key))) }, [key])
       const parsedMs = Number(draftMs)
-      const validMs = parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000)
+      // Same rule as CostPillSettingsCard: empty keeps the current value.
+      const validMs = String(draftMs).trim() !== ''
+        && (parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000))
       const save = useCallback(async value => {
         setNotice(null)
         const res = await mutate([{ op: 'set', path: COST_PILL_REFRESH_KEY, value }], revision)
@@ -2248,7 +2253,12 @@ const CUSTOM_MODELS = [];
       const [modelQuery, setModelQuery] = useState({})
       const [freeOnly, setFreeOnly] = useState({})
       const [rows, setRows] = useState(() => rowsFromConfig(configuredAccounts))
-      useEffect(() => { setRows(rowsFromConfig(config?.accounts)) }, [config?.accounts])
+      // Content signature, not array identity: every successful mutate() of ANY
+      // card in this namespace hands back a fresh `accounts` array, and an
+      // identity dependency would silently wipe in-progress account drafts.
+      // ChainsTab has always used the same guard for `excludedModels`.
+      const accountsSig = stableSig(config?.accounts)
+      useEffect(() => { setRows(rowsFromConfig(config?.accounts)) }, [accountsSig])
       // Credential choices come ONLY from the configForms snapshot: the
       // reference names already stored on accounts (never secret values), plus
       // the human "use signed-in account" default. No command channel needed.
@@ -4412,6 +4422,7 @@ const CUSTOM_MODELS = [];
       // first screen: costDetail carries byModel + timeline, availabilityStatus
       // carries each model's measured health.
       const [detail, setDetail] = useState(null)
+      const [detailError, setDetailError] = useState(null)
       const [avail, setAvail] = useState(null)
       // Paginated per-call ledger: the summary above uses limit:1 for byModel
       // and timeline, so the actual rows and the savings ledger need their own
@@ -4463,8 +4474,17 @@ const CUSTOM_MODELS = [];
             // Same canonical since as the top summary: after clearStats the
             // table must not keep showing the whole historical ledger.
             const r = await liveCost?.costDetail?.({ offset: 0, limit: 1, since: stats?.since })
-            if (alive && r?.ok === true) setDetail(obj(r.value))
-          } catch { /* section renders its empty state */ }
+            if (!alive) return
+            if (r?.ok === true) {
+              setDetail(obj(r.value))
+              setDetailError(null)
+            } else {
+              // Without this the table stayed on "loading…" forever.
+              setDetailError(String(r?.error?.code ?? r?.error?.message ?? 'no-channel'))
+            }
+          } catch (error) {
+            if (alive) setDetailError(String(error?.message ?? error))
+          }
           try {
             const r = await liveCost?.availabilityStatus?.()
             if (alive && r?.ok === true) setAvail(obj(r.value))
@@ -4472,7 +4492,7 @@ const CUSTOM_MODELS = [];
         }
         void load()
         return () => { alive = false }
-      }, [view, liveCost, stats?.since])
+      }, [view, liveCost, stats?.since, detailReload, statsReload])
       useEffect(() => {
         if (view !== 'stats') return
         let alive = true
@@ -4630,6 +4650,11 @@ const CUSTOM_MODELS = [];
               cells.map((cell, ci) => h('td', { key: ci, style: { ...P.td, ...(headers[ci]?.num ? P.num : {}) } }, cell))))),
           ),
         )
+        // One honest empty state for both aggregate tables: a failed read must
+        // say so, never keep claiming it is still loading.
+        const detailEmptyText = () => detailError
+          ? `${t('pure.dataError')}: ${detailError}`
+          : detail === null ? t('pure.detailLoading') : t('pure.noRows')
         return h('div', { style: P.page, 'data-view': 'stats' },
           h('button', { type: 'button', style: P.back, onClick: () => setView('home') }, t('pure.back')),
           h('div', { style: P.head }, h('div', { style: P.title }, t('pure.statsDetail'))),
@@ -4651,7 +4676,7 @@ const CUSTOM_MODELS = [];
               ], providerRows.map(r => [
                 r.id, r.models == null ? '—' : r.models.size, r.calls ?? '—', usd(r.cost), r.free ?? '—', r.paid ?? '—', r.failed ?? '—',
               ]))
-              : h('div', { style: P.empty }, detail === null ? t('pure.detailLoading') : t('pure.noRows')),
+              : h('div', { style: P.empty }, detailEmptyText()),
           ),
           h('div', { style: P.group },
             h('div', { style: P.groupHead }, h('div', { style: P.groupTitle }, t('cost.byModelTitle'))),
@@ -4673,7 +4698,7 @@ const CUSTOM_MODELS = [];
                   n, usd4(r?.costUsd), price === null ? '—' : usd4(price), modelHealth(r?.model),
                 ]
               }))
-              : h('div', { style: P.empty }, detail === null ? t('pure.detailLoading') : t('pure.noRows')),
+              : h('div', { style: P.empty }, detailEmptyText()),
           ),
           timeline.length
             ? h('div', { style: P.group },
