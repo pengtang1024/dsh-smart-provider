@@ -153,3 +153,23 @@ test('missing and empty ledgers keep the historical zero shape', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a multi-byte row split across read chunks stays intact', () => {
+  // The streaming reader reads 64 KiB chunks; a UTF-8 sequence straddling one
+  // of those boundaries must not be decoded as replacement characters. The
+  // model id is long and multi-byte on purpose, and byModel exposes it back.
+  const dir = makeDir()
+  try {
+    const model = '模型'.repeat(20_000)
+    writeFileSync(join(dir, 'cost-20261120.jsonl'), [
+      JSON.stringify(row({ actual_model: model })),
+      JSON.stringify(row({ actual_model: 'after' })),
+    ].join('\n') + '\n')
+    const detail = readCostDetail(dir)
+    assert.equal(detail.total, 2)
+    assert.ok(detail.byModel.some(g => g.model === model),
+      'a chunk boundary inside a multi-byte character must not corrupt the row')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
