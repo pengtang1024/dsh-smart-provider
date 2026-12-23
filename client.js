@@ -1800,7 +1800,7 @@ const CUSTOM_MODELS = [];
       .map(x => typeof x === 'string' ? x : (str(x?.provider) && str(x?.model) ? str(x.provider) + '/' + str(x.model) : ''))
       .filter(Boolean)
       .sort()
-    function ChainsTab({ t, revision, mutate, config, costService }) {
+    function ChainsTab({ t, revision, mutate, config, costService, onDirtyChange }) {
       const [posRows, setPosRows] = useState({ status: 'loading', rows: [] })
       const [excluded, setExcluded] = useState(() => new Set(excludedKeys(config?.excludedModels)))
       const [savedSig, setSavedSig] = useState(() => stableSig(excludedKeys(config?.excludedModels)))
@@ -1830,6 +1830,7 @@ const CUSTOM_MODELS = [];
       const discovered = posRows.rows
       const current = [...excluded].filter(Boolean).sort()
       const dirty = stableSig(current) !== savedSig
+      useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
       const legacyChains = config?.chains && typeof config.chains === 'object' && Object.keys(config.chains).some(k => arr(config.chains[k]).length)
       const toggle = hop => {
         const key = hop.provider + '/' + hop.model
@@ -2161,7 +2162,7 @@ const CUSTOM_MODELS = [];
 
     // 置顶只读说明 + 逐台真实定位表。静态说明保持只读（不是可编辑表格）；
     // 逐台数据只认 Host modelPositions()，读不到一律显示「未确认」，绝不造行。
-    function AccountsTab({ t, config, revision, mutate, working, pi, costService, rankingDraft, setRankingDraft, availProjection, probeVerdicts }) {
+    function AccountsTab({ t, config, revision, mutate, working, pi, costService, rankingDraft, setRankingDraft, availProjection, probeVerdicts, onDirtyChange }) {
       // 账号数三态（loading / ok / error）：不能永远停在「正在读取」，也不能
       // 把读失败说成 0 个账号。数据源与成本页健康面板同一个 accountHealth()。
       const [accountState, setAccountState] = useState({ status: 'loading' })
@@ -2263,6 +2264,7 @@ const CUSTOM_MODELS = [];
       // SmartSettingsSection：编辑控件移到路由高级层，保存/重置仍由本卡统一负责。
       const accountsBaseline = stableSig({ rows: rowsFromConfig(config?.accounts), ranking: configuredRanking })
       const dirty = stableSig({ rows, ranking: rankingDraft }) !== accountsBaseline
+      useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
       // 删除两步确认：第一次点变红字「确认删除？」，3 秒后自动还原。
       const [confirmKey, setConfirmKey] = useState(null)
       const confirmTimer = useRef(null)
@@ -3682,9 +3684,17 @@ const CUSTOM_MODELS = [];
       )
     }
 
-    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, probeSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, probeCostService, mountDiag, close, uiState, onUIStateChange }) {
+    function SmartSettingsSection({ t, form, remote, llm: injectedLlm, session: injectedSession, probeSession, models: injectedModels, settings: injectedSettings, smartProvider, costService: propCostService, probeCostService, mountDiag, close, uiState, onUIStateChange, onDirtyChange }) {
       const [working, setWorking] = useState(false)
       const [presetNotice, setPresetNotice] = useState(null)
+      // Both tabs can be mounted at once, so track them separately and report
+      // the OR of their dirty flags.
+      const [dirtyTabs, setDirtyTabs] = useState({})
+      const markTabDirty = useCallback((name, value) => {
+        setDirtyTabs(prev => (prev[name] === value ? prev : { ...prev, [name]: value }))
+      }, [])
+      const anyDraftDirty = Object.values(dirtyTabs).some(Boolean)
+      useEffect(() => { onDirtyChange?.(anyDraftDirty) }, [anyDraftDirty, onDirtyChange])
       // @Remote 成本服务：由 injected() 软探测（ctx.get，非 inject）透传。
       // 绝不把它加进模块 inject —— 那是本模块 $mount 产出的，会死锁。
       // $mount 是异步的：后到的服务必须进入本组件的所有读取点（可用性投影、
@@ -4198,11 +4208,11 @@ const CUSTOM_MODELS = [];
             ),
             // 3) 链路：自动发现 / 自定义链路编辑器。
             group('chains', 'detail.group.chains', chainsOpen, setChainsOpen,
-              h(ChainsTab, { t, revision, mutate, config, costService: activeCostService }),
+              h(ChainsTab, { t, revision, mutate, config, costService: activeCostService, onDirtyChange: v => markTabDirty('chains', v) }),
             ),
             // 4) 账号池：账号增删与每账号的上报声明。
             group('accounts', 'detail.group.accounts', accountsOpen, setAccountsOpen,
-              h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, rankingDraft, setRankingDraft, availProjection, probeVerdicts }),
+              h(AccountsTab, { t, config, revision, mutate, working, pi, costService: activeCostService, rankingDraft, setRankingDraft, availProjection, probeVerdicts, onDirtyChange: v => markTabDirty('accounts', v) }),
             ),
             // 5) 高级参数：超时/兜底/账本/统计开关。
             h('details', { style: S.layer, open: advancedOpen, onToggle: onLayerToggle(setAdvancedOpen), 'data-detail-group': 'advanced', 'data-advanced': 'true' },
@@ -4279,6 +4289,9 @@ const CUSTOM_MODELS = [];
       // One view state, no nested drawers: home -> stats | settings, each with
       // a single way back. Anything deeper is a detail page, never a tab stack.
       const [view, setView] = useState('home')
+      // Drafts inside the settings page must not vanish on "返回".
+      const [draftDirty, setDraftDirty] = useState(false)
+      const [pendingLeave, setPendingLeave] = useState(false)
       const costService = smartProvider ?? propCostService
       // The @Remote namespace is installed by an async $mount, so the first
       // render often has no cost service yet. Mirror the full view's short
@@ -4566,8 +4579,21 @@ const CUSTOM_MODELS = [];
 
       if (view === 'settings') {
         return h('div', { 'data-view': 'full' },
-          h('button', { type: 'button', style: P.back, onClick: () => setView('home') }, t('pure.back')),
-          h(SmartSettingsSection, props),
+          h('button', {
+            type: 'button', style: P.back,
+            onClick: () => { if (draftDirty) setPendingLeave(true); else setView('home') },
+          }, t('pure.back')),
+          pendingLeave
+            ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
+              h('span', null, t('tab.unsavedGuard')),
+              h('button', {
+                type: 'button', style: P.back,
+                onClick: () => { setPendingLeave(false); setDraftDirty(false); setView('home') },
+              }, t('tab.switchAnyway')),
+              h('button', { type: 'button', style: P.back, onClick: () => setPendingLeave(false) }, t('tab.stayHere')),
+            )
+            : null,
+          h(SmartSettingsSection, { ...props, onDirtyChange: setDraftDirty }),
         )
       }
 
@@ -4820,7 +4846,7 @@ const CUSTOM_MODELS = [];
       'card.unsaved': '● 未保存',
       'diag.title': '诊断信息（默认折叠，出错时才展开）',
       'tab.unsavedGuard': '有未保存的修改，仍要切换？',
-      'tab.switchAnyway': '切换（丢弃修改）',
+      'tab.switchAnyway': '切换（丢弃修改）', 'tab.stayHere': '留在此页',
       'tab.stayHere': '留在本页', 'status.yes': '是', 'status.no': '否',
       'advanced.title': '⚙ 详细设置（想调得更细再点开，都是下拉和按钮，不用写代码）',
       'action.delete': '删除', 'action.addHop': '＋ 添加备用项', 'action.addChain': '＋ 添加一组模型', 'action.addAccount': '＋ 添加一个账号',
@@ -5129,7 +5155,7 @@ const en = {
       'card.unsaved': '● Unsaved',
       'diag.title': 'Diagnostics (collapsed unless something failed)',
       'tab.unsavedGuard': 'You have unsaved changes — switch anyway?',
-      'tab.switchAnyway': 'Switch (discard changes)',
+      'tab.switchAnyway': 'Switch (discard changes)', 'tab.stayHere': 'Stay here',
       'tab.stayHere': 'Stay on this page', 'status.yes': 'Yes', 'status.no': 'No',
       'advanced.title': '⚙ Details (fine-tune here — all dropdowns and buttons, no code)',
       'action.delete': 'Remove', 'action.addHop': '+ Add fallback', 'action.addChain': '+ Add a model group', 'action.addAccount': '+ Add an account',
@@ -5441,7 +5467,7 @@ const de = {
       'card.unsaved': '● Ungespeichert',
       'diag.title': 'Diagnoseinformationen (standardmäßig eingeklappt, nur bei Fehlern aufgeklappt)',
       'tab.unsavedGuard': 'Sie haben ungespeicherte Änderungen – trotzdem wechseln?',
-      'tab.switchAnyway': 'Wechseln (Änderungen verwerfen)',
+      'tab.switchAnyway': 'Wechseln (Änderungen verwerfen)', 'tab.stayHere': 'Hier bleiben',
       'tab.stayHere': 'Auf dieser Seite bleiben',
       'status.yes': 'Ja',
       'status.no': 'Nein',
@@ -5835,7 +5861,7 @@ const es = {
       'card.unsaved': '● Sin guardar',
       'diag.title': 'Diagnóstico (plegado por defecto; se abre solo si hay errores)',
       'tab.unsavedGuard': 'Tienes cambios sin guardar. ¿Cambiar de página de todos modos?',
-      'tab.switchAnyway': 'Cambiar (descartar cambios)',
+      'tab.switchAnyway': 'Cambiar (descartar cambios)', 'tab.stayHere': 'Quedarme aquí',
       'tab.stayHere': 'Quedarse aquí',
       'status.yes': 'Sí',
       'status.no': 'No',
@@ -6226,7 +6252,7 @@ const es = {
       'card.unsaved': '● Non enregistré',
       'diag.title': 'Diagnostics (repliés par défaut, dépliés uniquement en cas d’erreur)',
       'tab.unsavedGuard': 'Vous avez des modifications non enregistrées — changer quand même ?',
-      'tab.switchAnyway': 'Changer (abandonner les modifications)',
+      'tab.switchAnyway': 'Changer (abandonner les modifications)', 'tab.stayHere': 'Rester ici',
       'tab.stayHere': 'Rester sur cette page', 'status.yes': 'Oui', 'status.no': 'Non',
       'advanced.title': '⚙ Paramètres détaillés (affinez ici — uniquement des listes déroulantes et des boutons, aucun code)',
       'action.delete': 'Supprimer', 'action.addHop': '+ Ajouter un repli', 'action.addChain': '+ Ajouter un groupe de modèles', 'action.addAccount': '+ Ajouter un compte',
@@ -6535,7 +6561,7 @@ const es = {
       'card.unsaved': '● Não salvo',
       'diag.title': 'Diagnóstico (recolhido por padrão, expandido apenas em caso de erro)',
       'tab.unsavedGuard': 'Você tem alterações não salvas — trocar mesmo assim?',
-      'tab.switchAnyway': 'Trocar (descartar alterações)',
+      'tab.switchAnyway': 'Trocar (descartar alterações)', 'tab.stayHere': 'Ficar aqui',
       'tab.stayHere': 'Permanecer nesta página', 'status.yes': 'Sim', 'status.no': 'Não',
       'advanced.title': '⚙ Configurações avançadas (ajuste aqui — apenas listas suspensas e botões, sem código)',
       'action.delete': 'Remover', 'action.addHop': '+ Adicionar alternativa', 'action.addAccount': '+ Adicionar conta',
@@ -6848,7 +6874,7 @@ const ru = {
       'card.unsaved': '● Не сохранено',
       'diag.title': 'Диагностика (свёрнута по умолчанию, раскрывается только при ошибках)',
       'tab.unsavedGuard': 'У вас есть несохранённые изменения — всё равно переключить?',
-      'tab.switchAnyway': 'Переключить (отменить изменения)',
+      'tab.switchAnyway': 'Переключить (отменить изменения)', 'tab.stayHere': 'Остаться здесь',
       'tab.stayHere': 'Остаться на этой странице',
       'status.yes': 'Да',
       'status.no': 'Нет',
