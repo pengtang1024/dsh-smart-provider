@@ -33,6 +33,7 @@ import {
   observedAccountIdsFor, hasPoolCapability, isAggregator, observeTopology, resolveTopology,
 } from '../lib/provider-topology.js'
 import { buildHealthDeps } from '../lib/health-setup.js'
+import { retainedHealthRegistries } from '../lib/adapter.js'
 import { createProbe, DEFAULT_CACHE_FILE, PROBE_MAX_TOKENS } from '../lib/probe.js'
 
 const KEY = { provider: 'route-a', modelId: 'model-x' }
@@ -916,4 +917,24 @@ test('probe: a cached verdict is reused without a second upstream call', async (
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('health registries survive enabled -> enabled and disabled -> enabled', () => {
+  const availabilityRegistry = { 'p::m': { health: 'HEALTHY' } }
+  const accountHealth = { records: new Map(), config: {} }
+  // enabled -> enabled: the exact objects stay (settings reader + hydration
+  // share them by identity).
+  assert.deepEqual(
+    retainedHealthRegistries({ wasEnabled: true, isEnabled: true, current: { availabilityRegistry, accountHealth } }),
+    { availabilityRegistry, accountHealth },
+  )
+  // disabled -> enabled: a live toggle cannot re-run cold-start hydration, so
+  // what this process already measured is reused.
+  assert.deepEqual(
+    retainedHealthRegistries({ wasEnabled: false, isEnabled: true, retired: { availabilityRegistry, accountHealth } }),
+    { availabilityRegistry, accountHealth },
+  )
+  // Nothing to carry.
+  assert.deepEqual(retainedHealthRegistries({ wasEnabled: true, isEnabled: true, current: {} }), {})
+  assert.equal(retainedHealthRegistries({ wasEnabled: false, isEnabled: true }), undefined)
 })
