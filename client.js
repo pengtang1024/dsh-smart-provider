@@ -4045,7 +4045,7 @@ const CUSTOM_MODELS = [];
       // 调用前现读 form.getSnapshot().revision 作为 fence，避免连续两笔
       // 写入时第二笔撞 settings-conflict。仍保留 0 → undefined 的内部补偿
       // 语义（Host form.mutate 无 revision 时自动读当前快照）。
-      const mutate = useCallback(async (ops, expectedRevision) => {
+      const mutateNow = useCallback(async (ops, expectedRevision) => {
         const current = (() => { try { return obj(form?.getSnapshot?.()) } catch { return {} } })()
         const fstat = `${current.status ?? '?'}/w=${current.writable}`
         const fresh = Number.isFinite(current.revision) ? current.revision : expectedRevision
@@ -4070,6 +4070,16 @@ const CUSTOM_MODELS = [];
           return { ok: false, detail: `settings-throw=${String(error?.message ?? error)} st=${fstat}` }
         }
       }, [form, settings])
+      // One write at a time: two cards saving concurrently both read the same
+      // revision before either lands, so the second is rejected as a conflict
+      // and its error notice overwrites the first card's success.
+      const mutateQueue = useRef(Promise.resolve())
+      const mutate = useCallback((ops, expectedRevision) => {
+        const run = () => mutateNow(ops, expectedRevision)
+        const next = mutateQueue.current.then(run, run)
+        mutateQueue.current = next.then(() => {}, () => {})
+        return next
+      }, [mutateNow])
 
       // One-click preset: writes strategy + its weights and turns ranking on.
       // A beginner clicks "省钱的"/"更快的" and it just works — no numbers.
