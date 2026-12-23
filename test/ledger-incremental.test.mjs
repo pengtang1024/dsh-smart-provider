@@ -14,13 +14,13 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 import { CostMeter, readLedgerRows } from '../lib/cost-meter.js'
-import { loadLedgerWindow } from '../lib/ledger-store.js'
+import { loadLedgerWindow, snapshotPathOf } from '../lib/ledger-store.js'
 import { localDayOf, shardNameForDay, listLedgerFilesSync } from '../lib/ledger-shard.js'
 import { buildHopEvidence } from '../lib/hop-evidence.js'
 import { observedTokenMix } from '../lib/ranking.js'
@@ -317,5 +317,18 @@ test('a shard archived but still on disk is counted once, not twice', async () =
     const second = await loadLedgerWindow(dir, { now: NOW, windowMs: WINDOW_MS })
     assert.equal(second.diagnostics.mode, 'incremental')
     assert.deepEqual(second.tokenTotals, first.tokenTotals, 'the live copy was marked consumed')
+  })
+})
+
+test('a stale cross-process lock does not wedge the ledger', async () => {
+  await withDir(async dir => {
+    writeShard(dir, [row({ at: NOW - HOUR })])
+    const lock = snapshotPathOf(dir) + '.lock'
+    writeFileSync(lock, '')
+    const old = new Date(Date.now() - 10 * 60_000)
+    utimesSync(lock, old, old) // a process that died holding the lock
+    const loaded = await loadLedgerWindow(dir, { now: NOW, windowMs: WINDOW_MS })
+    assert.equal(loaded.rows.length, 1)
+    assert.equal(existsSync(lock), false, 'the stale lock is reclaimed and removed')
   })
 })
