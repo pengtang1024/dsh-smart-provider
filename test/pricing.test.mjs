@@ -178,6 +178,27 @@ test('C3-3c: bare-model fallback across providers picks the cheapest', async () 
   }
 })
 
+test('C3-3d: a malformed rate is rejected, never a NaN/negative known price', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pricing-user-'))
+  try {
+    const file = join(dir, 'pricing.user.json')
+    writeFileSync(file, JSON.stringify({ entries: [
+      { provider: 'acme', model: 'nan-model', input: 'abc', output: 1e-6 },
+      { provider: 'acme', model: 'negative-model', input: -1, output: 1e-6 },
+    ] }), 'utf8')
+    const { priceFor, estimateCost } = await freshPricing({ DSH_SMART_PRICING_FILE: file })
+    for (const model of ['nan-model', 'negative-model']) {
+      const price = priceFor('acme', model)
+      assert.equal(price.known, false, `${model}: an unusable row must fall back to a tier estimate`)
+      const est = estimateCost({ inputTokens: 1000, outputTokens: 100 }, 'acme', model)
+      assert.equal(est.estimatedCostUsd, null, `${model}: unknown cost is null, never NaN or negative`)
+      assert.equal(est.known, false)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // ---------------------------------------------------------------------------
 // C3-4: reasoning/cacheOutput missing-field degradation (ranking parity)
 // ---------------------------------------------------------------------------

@@ -378,3 +378,16 @@ test('E2A2 wiring: index.js healthReader passes singleCooldown into the builder'
     'healthReader must thread adapter?.healthSingleCooldown into buildHealthSnapshot')
 })
 
+
+// 15. A malformed numeric health config must fall back to the shipped default:
+// NaN permits made reserveHalfOpen() permanently true (unlimited probes) and a
+// NaN cooldown never expires.
+test('health config: non-finite overrides fall back to defaults', () => {
+  const registry = createAccountHealthRegistry({
+    halfOpenPermits: 'x', backoffFactor: NaN, maxCooldownMs: 'abc', defaultCooldownMs: -5,
+  })
+  assert.equal(registry.config.halfOpenPermits, 1)
+  assert.equal(registry.config.backoffFactor, 2)
+  assert.equal(registry.config.maxCooldownMs, 24 * 60 * 60 * 1000)
+  assert.equal(registry.config.defaultCooldownMs, 5000)
+})

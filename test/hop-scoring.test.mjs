@@ -67,6 +67,16 @@ test('buildHopEvidence: unknown price stays unknown (never 0) and failed rows ar
   assert.equal(ev.latency.samples, 1, 'the failed row is not latency evidence')
 })
 
+test('buildHopEvidence: price_known with a null cost stays unknown, never $0', () => {
+  // Number(null) is 0: without an explicit guard this row became the cheapest
+  // possible hop (costUsd 0, costKnown true) instead of unknown.
+  const rows = [row('p', 'null-cost', { price_known: true, estimated_cost_usd: null })]
+  const ev = buildHopEvidence(rows, { now: NOW })['hop:p/null-cost']
+  assert.equal(ev.costKnown, false)
+  assert.equal(ev.costUsd, null)
+  assert.equal(ev.knownCostSamples, 0)
+})
+
 test('buildHopEvidence: time decay makes an old record weigh less', () => {
   const fresh = buildHopEvidence([
     row('p', 'm', { timestamp: new Date(NOW).toISOString() }),

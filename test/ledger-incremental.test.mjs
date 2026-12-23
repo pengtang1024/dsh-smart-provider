@@ -110,6 +110,22 @@ test('CostMeter writes a local-day shard, not the legacy single file', async () 
   })
 })
 
+test('snapshot round-trip keeps task_kind (per-task sample counting)', async () => {
+  await withDir(async dir => {
+    const at = NOW - HOUR
+    writeShard(dir, [
+      row({ at, task_kind: 'tool' }),
+      row({ at: at + 1, actual_model: 'm2', account_id: 'hop:p1/m2', task_kind: 'tool' }),
+    ])
+    await loadLedgerWindow(dir, { now: NOW, windowMs: WINDOW_MS }) // rebuild writes the snapshot
+    const warm = await loadLedgerWindow(dir, { now: NOW, windowMs: WINDOW_MS })
+    assert.equal(warm.diagnostics.mode, 'incremental')
+    // index.js counts task samples from these decoded rows; a dropped field
+    // made taskSamples permanently empty.
+    assert.deepEqual(warm.rows.map(r => r.task_kind), ['tool', 'tool'])
+  })
+})
+
 test('incremental tail merge equals a full recompute (p50/p90/success/cache)', async () => {
   await withDir(async dir => {
     const now = NOW
