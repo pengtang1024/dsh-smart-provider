@@ -1337,3 +1337,22 @@ test('explicit accounts keep forceAccountLayer so the topology override reaches 
   assert.equal(pool.get('a')?.forceAccountLayer, true,
     'the adapter resolves topology from RAW accounts; the pool must see the same flag')
 })
+
+test('E2A: the ledger records the cooldown L2 actually applied', async () => {
+  const chains = { auto: [{ provider: 'p', model: 'm' }] }
+  const registry = createAccountHealthRegistry()
+  const runtime = fakeRuntime({ 'p/m': [failureChunk('QUOTA')] })
+  const meter = fakeMeter()
+  const adapter = new SmartAdapter({
+    runtime, chains, meter,
+    health: { enabled: true, accountHealth: registry, healthSingleCooldown: true },
+    logger: { warn: () => {}, error: () => {} },
+  })
+  await collect(adapter)
+  const row = meter.rows.find(r => r.failure_code === 'QUOTA')
+  assert.ok(row, 'the failed attempt is in the ledger')
+  // E2A: the legacy Map is not written, but L2 did cool the account, and the
+  // ledger must describe that real cooldown instead of 0.
+  assert.ok(Number(row.cooldown_until_ms) > Date.now(), `cooldown_until_ms=${row.cooldown_until_ms}`)
+  assert.equal(adapter.cooldowns.size, 0, 'the legacy map stays untouched under E2A')
+})
