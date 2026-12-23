@@ -2226,7 +2226,7 @@ const CUSTOM_MODELS = [];
           id: str(raw.id),
           provider: str(raw.provider) || provOpts[0]?.v,
           credentialRef: str(raw.credentialRef),
-          models: arr(raw.models).length ? arr(raw.models) : [modelOpts[0]?.v],
+          models: arr(raw.models),
           enabled: raw.enabled !== false,
           tier: str(pick('tier')) || 'standard',
           speedTier: str(pick('speedTier')) || 'normal',
@@ -2340,6 +2340,9 @@ const CUSTOM_MODELS = [];
           if (id && !provider) { problems[i] = fmt(t, 'accounts.errNoProvider', { name: id }); return }
           if (!id && provider) { problems[i] = fmt(t, 'accounts.errNoName', { n: i + 1 }); return }
           if (!id) return
+          // The Host skips a row without models: it would vanish on reload
+          // while the UI still showed it as a usable account.
+          if (arr(r.models).length === 0) { problems[i] = t('accounts.errNoModels'); return }
           // 只在用户真的填了引用名时才写 credentialRef（留空 = 用 DSH 已登录账号）。
           const row = { ...obj(r), id, provider, models: r.models }
           row.enabled = r.enabled !== false
@@ -4954,7 +4957,7 @@ const CUSTOM_MODELS = [];
       'chains.batchAddConfirm': '加入 {n} 步',
       'chains.batchEmpty': '没有匹配的模型，换个搜索词试试。',
       'accounts.errNoProvider': '账号「{name}」还没选服务商，保存已取消。',
-      'accounts.errNoName': '第 {n} 个账号还没填名字，保存已取消（不想加就点删除）。',
+      'accounts.errNoName': '第 {n} 个账号还没填名字，保存已取消（不想加就点删除）。', 'accounts.errNoModels': '至少选择一个模型，保存已取消（不想加就点删除）。',
       'accounts.errBlocked': '有 {n} 个账号没填完整（见下方红字），这次没有保存；补齐后再点保存。',
       'ranking.title': '分级择优（详细）', 'ranking.enabled': '启用智能选择',
       'ranking.enabledHelp': '不勾选 = 关闭；从未设置时默认开启（勾选态即 Host 的默认值）。关闭后完全保持旧行为：route 优先 + 最少使用。',
@@ -5263,7 +5266,7 @@ const en = {
       'chains.batchAddConfirm': 'Add {n} step(s)',
       'chains.batchEmpty': 'No matching model — try another search term.',
       'accounts.errNoProvider': 'Account "{name}" has no provider selected — save cancelled.',
-      'accounts.errNoName': 'Account #{n} has no name — save cancelled (delete the row if you do not want it).',
+      'accounts.errNoName': 'Account #{n} has no name — save cancelled (delete the row if you do not want it).', 'accounts.errNoModels': 'Select at least one model — save cancelled (delete the row if you do not want it).',
       'accounts.errBlocked': '{n} account(s) are incomplete (see the red notes) — nothing was saved. Fix them and save again.',
       'ranking.title': 'Ranking', 'ranking.enabled': 'Enable ranking',
       'ranking.enabledHelp': 'Unchecked = off; when never set it is ON by default (the checked state mirrors the Host default). Off keeps legacy behavior: route-first then least-used.',
@@ -5610,7 +5613,7 @@ const de = {
       'chains.batchAddConfirm': '{n} Schritt(e) hinzufügen',
       'chains.batchEmpty': 'Kein passendes Modell – anderer Suchbegriff hilft.',
       'accounts.errNoProvider': 'Konto „{name}“ hat keinen Anbieter ausgewählt – Speichern abgebrochen.',
-      'accounts.errNoName': 'Konto #{n} hat keinen Namen – Speichern abgebrochen (löschen Sie die Zeile, wenn Sie es nicht möchten).',
+      'accounts.errNoName': 'Konto #{n} hat keinen Namen – Speichern abgebrochen (löschen Sie die Zeile, wenn Sie es nicht möchten).', 'accounts.errNoModels': 'Wählen Sie mindestens ein Modell – Speichern abgebrochen.',
       'accounts.errBlocked': '{n} Konto/Konten sind unvollständig (siehe rote Hinweise) – nichts wurde gespeichert. Beheben Sie das und speichern Sie erneut.',
       'ranking.title': 'Rangfolge',
       'ranking.enabled': 'Rangfolge aktivieren',
@@ -6004,7 +6007,7 @@ const es = {
       'chains.batchAddConfirm': 'Añadir {n} paso(s)',
       'chains.batchEmpty': 'Ningún modelo coincide: prueba otra búsqueda.',
       'accounts.errNoProvider': 'La cuenta «{name}» no tiene proveedor seleccionado: no se guardó.',
-      'accounts.errNoName': 'La cuenta n.º {n} no tiene nombre: no se guardó (borra la fila si no la quieres).',
+      'accounts.errNoName': 'La cuenta n.º {n} no tiene nombre: no se guardó (borra la fila si no la quieres).', 'accounts.errNoModels': 'Selecciona al menos un modelo: no se guardó.',
       'accounts.errBlocked': '{n} cuenta(s) están incompletas (ver las notas rojas): no se guardó nada. Corrígelas y guarda de nuevo.',
       'ranking.title': 'Orden de preferencia',
       'ranking.enabled': 'Activar el orden',
@@ -6360,7 +6363,7 @@ const es = {
       'chains.batchAddConfirm': 'Ajouter {n} étape(s)',
       'chains.batchEmpty': 'Aucun modèle correspondant — essayez un autre terme.',
       'accounts.errNoProvider': 'Le compte « {name} » n’a pas de fournisseur sélectionné — enregistrement annulé.',
-      'accounts.errNoName': 'Le compte n°{n} n’a pas de nom — enregistrement annulé (supprimez la ligne si vous ne la souhaitez pas).',
+      'accounts.errNoName': 'Le compte n°{n} n’a pas de nom — enregistrement annulé (supprimez la ligne si vous ne la souhaitez pas).', 'accounts.errNoModels': 'Sélectionnez au moins un modèle — enregistrement annulé.',
       'accounts.errBlocked': '{n} compte(s) sont incomplets (voir les notes rouges) — rien n’a été enregistré. Corrigez-les puis enregistrez à nouveau.',
       'ranking.title': 'Classement', 'ranking.enabled': 'Activer le classement',
       'ranking.enabledHelp': 'Non coché = désactivé ; jamais défini = activé par défaut (la case reflète la valeur par défaut de l’hôte). Désactivé conserve l’ancien comportement : route d’abord, puis modèle le moins utilisé.',
@@ -6670,7 +6673,7 @@ const es = {
       'chains.batchAddConfirm': 'Adicionar {n} etapa(s)',
       'chains.batchEmpty': 'Nenhum modelo corresponde — tente outro termo.',
       'accounts.errNoProvider': 'Conta "{name}" não tem provedor selecionado — salvamento cancelado.',
-      'accounts.errNoName': 'Conta #{n} não tem nome — salvamento cancelado (exclua a linha se não a desejar).',
+      'accounts.errNoName': 'Conta #{n} não tem nome — salvamento cancelado (exclua a linha se não a desejar).', 'accounts.errNoModels': 'Selecione pelo menos um modelo — salvamento cancelado.',
       'accounts.errBlocked': '{n} conta(s) estão incompletas (veja os avisos vermelhos) — nada foi salvo. Corrija e salve novamente.',
       'ranking.title': 'Classificação', 'ranking.enabled': 'Ativar classificação',
       'ranking.enabledHelp': 'Desmarcado = desativado; nunca definido = ativado por padrão (a marcação reflete o padrão do Host). Desativado mantém o comportamento antigo: rota primeiro, depois menos usado.',
@@ -7017,7 +7020,7 @@ const ru = {
       'chains.batchAddConfirm': 'Добавить шагов: {n}',
       'chains.batchEmpty': 'Нет подходящих моделей — попробуйте другой запрос.',
       'accounts.errNoProvider': 'У аккаунта «{name}» не выбран провайдер — сохранение отменено.',
-      'accounts.errNoName': 'У аккаунта №{n} нет названия — сохранение отменено (удалите строку, если она не нужна).',
+      'accounts.errNoName': 'У аккаунта №{n} нет названия — сохранение отменено (удалите строку, если она не нужна).', 'accounts.errNoModels': 'Выберите хотя бы одну модель — сохранение отменено.',
       'accounts.errBlocked': '{n} аккаунтов неполные (см. красные примечания) — ничего не сохранено. Исправьте их и сохраните снова.',
       'ranking.title': 'Ранжирование',
       'ranking.enabled': 'Включить ранжирование',
