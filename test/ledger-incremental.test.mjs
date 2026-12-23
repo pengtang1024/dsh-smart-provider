@@ -14,9 +14,10 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 
 import { CostMeter, readLedgerRows } from '../lib/cost-meter.js'
 import { loadLedgerWindow } from '../lib/ledger-store.js'
@@ -24,6 +25,7 @@ import { localDayOf, shardNameForDay, listLedgerFilesSync } from '../lib/ledger-
 import { buildHopEvidence } from '../lib/hop-evidence.js'
 import { observedTokenMix } from '../lib/ranking.js'
 import { tokenTotalsObject } from '../lib/ledger-snapshot.js'
+import { archiveDirOf, archivePathOf, writeArchiveManifest } from '../lib/ledger-archive.js'
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
@@ -283,5 +285,37 @@ test('rows outside the window never feed evidence, but their tokens still count'
       { now, windowMs: WINDOW_MS },
     )
     assertEvidenceMatches(buildHopEvidence(second.rows, { now, windowMs: WINDOW_MS }), expected, 'window')
+  })
+})
+
+test('a shard archived but still on disk is counted once, not twice', async () => {
+  await withDir(async dir => {
+    const at = NOW - 4 * DAY
+    const rows = [row({ at }), row({ at: at + 1 })]
+    const name = shardFor(at)
+    writeRows(dir, name, rows)
+    const text = rows.map(value => JSON.stringify(value)).join('\n') + '\n'
+    const packed = gzipSync(Buffer.from(text, 'utf8'))
+    // Half-finished archive: the manifest entry exists but the source shard was
+    // never unlinked. The rebuild must fold the manifest aggregate ONCE.
+    mkdirSync(archiveDirOf(dir), { recursive: true })
+    writeFileSync(archivePathOf(dir, name), packed)
+    writeArchiveManifest(dir, { entries: { [name]: {
+      archivedAt: new Date(NOW).toISOString(),
+      day: localDayOf(new Date(at).toISOString()),
+      bytes: Buffer.byteLength(text, 'utf8'),
+      archivedBytes: packed.length,
+      records: 2,
+      rows: 2,
+      tokens: { input: 200, output: 100, cacheRead: 40, cacheWrite: 0, samples: 2 },
+    } } })
+
+    const first = await loadLedgerWindow(dir, { now: NOW, windowMs: WINDOW_MS })
+    assert.equal(first.diagnostics.mode, 'rebuild')
+    assert.deepEqual(first.tokenTotals, { input: 200, output: 100, cacheRead: 40, cacheWrite: 0, samples: 2 })
+
+    const second = await loadLedgerWindow(dir, { now: NOW, windowMs: WINDOW_MS })
+    assert.equal(second.diagnostics.mode, 'incremental')
+    assert.deepEqual(second.tokenTotals, first.tokenTotals, 'the live copy was marked consumed')
   })
 })

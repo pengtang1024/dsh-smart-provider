@@ -180,6 +180,15 @@ test('derivePosition accepts BOTH override shapes, merges with catalog tags, fil
   assert.deepEqual(derivePosition(model, []).tags, ['tool', 'general'])
 })
 
+test('legacy is an explicit opt-out, not a balanced preset', () => {
+  // It used to resolve to exactly `balanced` (auto + 4x.25) even though the UI
+  // promises the old route-priority + least-used comparator.
+  const legacy = resolveRoutingPolicy({ routing: { strategy: 'legacy' } })
+  assert.equal(legacy.legacy, true)
+  assert.notEqual(legacy.legacy, resolveRoutingPolicy({ routing: { strategy: 'balanced' } }).legacy)
+  assert.equal(resolveRoutingPolicy({ routing: { strategy: 'cost-first' } }).legacy, false)
+})
+
 test('reasoning-first is a hint, not a fix: the forced tier still relaxes and explains itself', () => {
   const policy = resolveRoutingPolicy({ routing: { strategy: 'reasoning-first' } })
   assert.equal(policy.tierPolicy, 'reasoning')
