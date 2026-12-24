@@ -1739,26 +1739,12 @@ const CUSTOM_MODELS = [];
       value, onChange: e => onChange(e.target.value), style: { ...S.input, ...S.select }, 'aria-label': ariaLabel,
     }, opts.map(o => h('option', { key: str(o.v ?? o), value: str(o.v ?? o) }, str(o.l ?? o))))
 
-    // ---- chain hop pure helpers (also evaluated by the regression gate) -----
-    // 下面三个纯函数由 ChainsTab 与 test/chain-editor.test.mjs 共用：测试在 vm
-    // 里真实求值它们做行为断言，而不是只 grep 源码。
-    // 1) 模型搜索：id / 名称大小写不敏感模糊匹配；空查询 = 不过滤。
-    const filterModelOptions = (opts, search) => {
-      const q = str(search).trim().toLowerCase()
-      if (!q) return arr(opts)
-      return arr(opts).filter(o => str(o?.v).toLowerCase().includes(q) || str(o?.l).toLowerCase().includes(q))
-    }
-    // 2) provider 收窄：选中 provider 有已知归属时才裁剪；目录里没有该 provider
-    //    的模型（pi 未加载 / group 缺失）时保持全量，绝不让下拉变空。
-    const narrowByProvider = (opts, provider) => {
-      const p = str(provider)
-      const list = arr(opts)
-      if (!p) return list
-      const owned = list.filter(o => str(o?.g) === p)
-      return owned.length ? owned : list
-    }
-    // 3) 一键生成顺序：modelPositions() 的全部 rows → 按 group 再按 id 确定性
-    //    排序，同 provider+model 只保留一次；空输入 = 空数组（不编造顺序）。
+    // ---- chain hop pure helper (also evaluated by the regression gate) ----
+    // ChainsTab 与 test/chain-editor.test.mjs 共用这一个纯函数：测试在 vm 里
+    // 真实求值它做行为断言，而不是只 grep 源码。其余旧的编辑/排序 helper 在
+    // 自动发现收敛后已无调用方，连同对应测试一起移除。
+    // modelPositions() 的全部 rows → 按 group 再按 id 确定性排序，
+    // 同 provider+model 只保留一次；空输入 = 空数组（不编造顺序）。
     const buildAllModelHops = rows => {
       const out = []
       const seen = new Set()
@@ -1775,25 +1761,6 @@ const CUSTOM_MODELS = [];
         ? (a.model < b.model ? -1 : a.model > b.model ? 1 : 0)
         : (a.provider < b.provider ? -1 : 1))
       return out
-    }
-    // 3b) 保底：当前选中的模型即使在过滤后仍留在下拉里，否则 select 的 value
-    //     找不到匹配项会显示成第一项，用户看到的和实际保存值不一致。
-    const withSelected = (opts, value, label) => {
-      const list = arr(opts)
-      const v = str(value)
-      if (!v || list.some(o => str(o?.v) === v)) return list
-      return [...list, { v, l: str(label) || v, g: '' }]
-    }
-    // 4) 拖动排序：把 from 位置的 hop 移到 to 位置；越界或原地 = 原顺序。
-    const reorderHops = (hops, from, to) => {
-      const list = [...arr(hops)]
-      const i = Number(from)
-      const j = Number(to)
-      if (!Number.isInteger(i) || !Number.isInteger(j)) return list
-      if (i < 0 || j < 0 || i >= list.length || j >= list.length || i === j) return list
-      const [moved] = list.splice(i, 1)
-      list.splice(j, 0, moved)
-      return list
     }
 
     // Automatic model discovery editor: the Host owns the catalog and ordering.

@@ -50,26 +50,22 @@ function chainsTabSource() {
 
 const chains = chainsTabSource()
 
-/** Evaluate the hop helpers exactly as client.js declares them. */
+/** Evaluate the live hop helper exactly as client.js declares it. */
 const helpers = (() => {
   const bundle = [
     'const arr = v => (Array.isArray(v) ? v : [])',
     'const str = v => (typeof v === "string" ? v : "")',
-    region('const filterModelOptions = (opts, search) => {'),
-    region('const narrowByProvider = (opts, provider) => {'),
     region('const buildAllModelHops = rows => {'),
-    region('const withSelected = (opts, value, label) => {'),
-    region('const reorderHops = (hops, from, to) => {'),
   ].join('\n')
   return vm.runInNewContext(
-    bundle + '\n;({ filterModelOptions, narrowByProvider, withSelected, buildAllModelHops, reorderHops })',
+    bundle + '\n;({ buildAllModelHops })',
   )
 })()
 
 /** Arrays built inside the vm carry the vm realm's prototype: copy them out. */
 const plain = v => JSON.parse(JSON.stringify(v ?? null))
 
-const { filterModelOptions, narrowByProvider, withSelected, buildAllModelHops, reorderHops } = helpers
+const { buildAllModelHops } = helpers
 
 const MODEL_OPTS = [
   { v: 'deepseek-v4.1-flash', l: 'DeepSeek V4.1 Flash', g: 'opencode-go' },
