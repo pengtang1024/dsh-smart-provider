@@ -1031,10 +1031,6 @@ const CUSTOM_MODELS = [];
       code: { fontFamily: 'var(--ds-font-family-code, monospace)', fontSize: 12, overflowWrap: 'anywhere' },
       err: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 },
       ok: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12 },
-      empty: {
-        color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', textAlign: 'center',
-        padding: '10px 12px', border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
-      },
       unsaved: {
         display: 'inline-block', fontSize: 11, lineHeight: '16px', padding: '1px 8px',
         color: 'var(--dsw-alias-state-warn-label)', background: 'var(--dsw-alias-bg-layer-2)',
@@ -1049,13 +1045,6 @@ const CUSTOM_MODELS = [];
       table: { width: '100%', borderCollapse: 'collapse', fontSize: 12 },
       th: { textAlign: 'left', borderBottom: '1px solid var(--dsw-alias-border-l2)', padding: '8px', color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-layer-2)', fontWeight: 500 },
       td: { borderBottom: '1px solid var(--dsw-alias-border-l1)', padding: '8px', verticalAlign: 'top' },
-      pill: extra => ({
-        display: 'inline-block', borderRadius: 'var(--dsw-radius-sm)', padding: '2px 8px', fontSize: 11,
-        // UNKNOWN / unreviewed is not an error: neutral badge, never red.
-        color: extra ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-secondary)',
-        background: extra ? 'var(--dsw-alias-bg-layer-2)' : 'var(--dsw-alias-bg-layer-1)',
-        border: '1px solid ' + (extra ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-border-l2)'),
-      }),
       // CF-3: conversation cost pill — colors are --dsw-alias-* only.
       costPill: {
         bar: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'var(--dsw-alias-label-primary)', fontSize: 12 },
@@ -1090,19 +1079,6 @@ const CUSTOM_MODELS = [];
       },
       heroTitle: { fontSize: 17, fontWeight: 600, color: 'var(--dsw-alias-label-primary)', lineHeight: '25px' },
       heroText: { fontSize: 13, color: 'var(--dsw-alias-label-secondary)', lineHeight: '22px' },
-      // 静态 star 引导链接：只用既有主题 token，不引入新颜色 / 硬编码颜色。
-      starLink: { color: 'var(--dsw-alias-label-tertiary)', textDecoration: 'underline', borderRadius: 'var(--dsw-radius-sm)', marginLeft: 6 },
-      choiceBtn: active => ({
-        cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, lineHeight: '20px',
-        padding: '11px 14px', borderRadius: 'var(--dsw-radius-md)', textAlign: 'left',
-        border: '1px solid ' + (active ? 'var(--dsw-alias-border-selected)' : 'var(--dsw-alias-border-l2)'),
-        color: 'var(--dsw-alias-label-primary)',
-        background: active ? 'var(--dsw-alias-interactive-bg-hover)' : 'var(--dsw-alias-bg-layer-1)',
-        boxShadow: active ? 'inset 0 0 0 1px var(--dsw-alias-border-selected)' : 'none',
-        display: 'flex', flexDirection: 'column', gap: 3, minWidth: 130,
-      }),
-      choiceTitle: { fontWeight: 600 },
-      choiceSub: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' },
       step: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', fontSize: 13, lineHeight: '20px' },
       stepNum: {
         flex: 'none', width: 22, height: 22, borderRadius: '50%',
@@ -1214,17 +1190,6 @@ const CUSTOM_MODELS = [];
       )
     }
 
-    // ---- overview ---------------------------------------------------------
-    // Honest, runtime-free status: this page reads ONLY the configForms
-    // snapshot (always reachable) plus static defaults. It never claims a
-    // runtime "on/off" state it cannot prove, and it never shows a permanent
-    // "checking…" spinner. It states what is CONFIGURED in plain language.
-    // Account declarations are a client-side overlay only: the Host owns the
-    // real billing evidence, so a declared multiplier/costModel can add a
-    // 'declared' free signal but never override probe/ledger hard evidence.
-    // Multiple accounts may list the same model id — any one declaring free
-    // (multiplier===0 / costModel==='free') wins. Read both the nested ranking
-    // field (canonical, lib/ranking.js) and the legacy flat alias.
     const accountDeclaredOf = config => {
       const out = {}
       for (const a of arr(config?.accounts)) {
@@ -1245,341 +1210,6 @@ const CUSTOM_MODELS = [];
       }
       return out
     }
-    function Overview({ t, localConfig, pi, availProjection, probeVerdicts, probeEnabled, probeDiag, onProbe, applyPreset, working, presetNotice, costService, onOpenCost, onOpenDefaultEffort, showDetails = true, detailsOnly = false }) {
-      const cfg = obj(localConfig)
-      const configuredChains = obj(cfg.chains)
-      const chainCount = Object.keys(configuredChains).length
-      // Unconfigured means the Host auto-discovers; never imply a user chain.
-      const chainsLabel = chainCount > 0 ? chainCount : t('status.autoDiscovery')
-      const accounts = arr(cfg.accounts).length
-      // 真值只认用户实际写入的 ranking 配置；缺省即"内置均衡默认"，
-      // 绝不把代码默认值 balanced 冒充成用户的选择（那是上一版的假状态）。
-      const rankingCfg = obj(cfg.ranking)
-      const hasRanking = Object.keys(rankingCfg).length > 0
-      const rankingOn = hasRanking && rankingCfg.enabled === true
-      const strategy = hasRanking ? (str(rankingCfg.strategy) || DEFAULT_RANKING_STRATEGY) : ''
-      const strategyName = STRATEGY_LABEL_KEYS[strategy] ? t(STRATEGY_LABEL_KEYS[strategy]) : strategy
-      // pi-ai 真实资源（只读，防空）。
-      const providerCount = arr(pi?.providers).length
-      const modelCount = arr(pi?.models).length
-      const piLoaded = pi?.loaded === true
-      // 首屏健康三态：null=加载中（骨架占位，固定高度无跳变）；false=读取失败（块内一句 + 上次成功时间 + 重试文字按钮）；
-      // 对象=真实快照。缺失值显示 —；区分空/零/读取失败。
-      const [health, setHealth] = useState(null)
-      const [healthLastOkAt, setHealthLastOkAt] = useState(null)
-      const [healthTick, setHealthTick] = useState(0)
-      useEffect(() => {
-        let alive = true
-        const load = async () => {
-          let next = false
-          try {
-            const res = await costService?.accountHealth?.()
-            if (res && res.ok) next = res.value ?? false
-          } catch { next = false }
-          if (alive) {
-            setHealth(next)
-            if (next !== false) setHealthLastOkAt(Date.now())
-          }
-        }
-        void load()
-        return () => { alive = false }
-      }, [costService, healthTick])
-      const healthAccounts = health && health !== false ? arr(health.accounts) : []
-      const coolingCount = healthAccounts.filter(a => {
-        const state = str(a?.state).toUpperCase()
-        return state === 'COOLING' || state === 'HALF_OPEN'
-      }).length
-      const healthText = health === null
-        ? t('overview.healthLoading')
-        : health === false
-          ? t('overview.healthNoChannel')
-          : health.enabled === false
-            ? t('overview.healthDisabled')
-            : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
-      const healthLastOkText = healthLastOkAt ? new Date(healthLastOkAt).toLocaleString() : '—'
-      const defaultEffortValue = effortOf(cfg)
-      const defaultEffortName = t(`virtualEffort.${defaultEffortValue}`) || defaultEffortValue || '—'
-      // 真值判定：有足够真实成功样本 -> HEALTHY(显示可用)；否则 UNKNOWN。
-      // 静态 unavailable 永不作为最终结论 —— "双源零成功"已被证伪。
-      const statusOf = id => {
-        const observed = obj(availProjection)[id]
-        const samples = Number(observed?.samples ?? 0)
-        if (samples >= AVAIL_HIGH_SAMPLES) return { key: 'healthy', ok: true, reviewed: true, samples }
-        if (samples > 0) return { key: 'unknown', ok: false, reviewed: false, samples }
-        return { key: 'unknown', ok: false, reviewed: false, samples: 0 }
-      }
-      // 账号声明覆盖层：用户填的 priceMultiplier=0 / costModel=free 必须进入
-      // 免费判据；declared 只是弱证据，probe metered / 正成本仍由契约函数否决。
-      const declared = accountDeclaredOf(cfg)
-      // task-106 "可能免费"宽松判据 —— 宁可多列不可漏，任一弱信号命中即入选。
-      // 证据：真实免费模型（账本/registry）名字/id 全含 free（hy4-flash-free /
-      // hy4flash-free / web-search-free / cat-jam-free / longcat-2.5-preview-free /
-      // step-5-preview-free），付费模型（deepseek-v4.1-flash / glm-5.3-flash）不含。
-      // 因此 id/name/group 含 free 为主判据，配合 seed + tier=free 投影。
-      // 不会塞满 176：付费模型三项都不含 free、不在 seed、tier 非 free → 不命中。
-      const isPossiblyFree = m => {
-        const id = str(m?.id ?? m), provider = str(m?.group)
-        // NF3: one contract for all three free checks. Host freeSignal tag
-        // (measured/declared/weak) wins; otherwise classify locally from the
-        // probe verdict + available weak signals. Unknown never blocks weak.
-        // Host tuple tag first; legacy top-level tag is the fallback.
-        const tagged = freeTagOf(obj(tupleScope(availProjection, id, provider))[id])
-        // Host 的 none 是付费硬证据，同样一票否决；只有标签缺失才本地弱判。
-        if (tagged) return tagged.free
-        return freeSignal({
-          provider, model: id, name: str(m?.name), group: provider,
-          probeVerdict: str(obj(probeVerdicts)[`${provider}/${id}`]),
-          priceTier: str(obj(availProjection)[id]?.tier),
-          priceMultiplier: obj(declared[id]).priceMultiplier,
-          costModel: str(obj(declared[id]).costModel),
-        }).free
-      }
-      // Exclude virtual smart副本: the same free model id appears twice in
-      // modelCatalog — a real group entry (keep) and a group==='smart' mirror
-      // (drop). Reuse VIRTUAL_PROVIDERS (defined below at module scope; this is
-      // a function body so it runs after all module consts are initialized).
-      // Smart Gateway itself stays visible above via pi.smartTag — visible ≠ listed.
-      // task-105: 去掉静态白名单过滤门槛。旧实现的硬编码 7 条 seed 白名单曾是
-      // 准入条件，用户在 DSH 新加的 provider/model 不在表里就被永久
-      // 滤掉——与"能发现"产品定调冲突。改为运行时数据驱动：pi.models 里所有
-      // 非虚拟模型都列出（虚拟 smart 副本仍过滤），可用性由双源投影如实标注。
-      // 无样本的新模型显示"资费未确认（未复核）"，不声称它免费/不可用。
-      const nonVirtualModels = arr(pi?.models)
-        .filter(m => !VIRTUAL_PROVIDERS.has(str(m?.group)))
-      // task-106 二次分区：宽松判据把"可能免费"的挑出来单独区，其余折叠。
-      const maybeFreeModels = nonVirtualModels.filter(isPossiblyFree)
-      const otherModels = nonVirtualModels.filter(m => !isPossiblyFree(m))
-      const choices = [
-        { id: 'balanced', title: t('preset.balanced'), sub: t('preset.balancedSub') },
-        { id: 'cost-first', title: t('preset.cost'), sub: t('preset.costSub') },
-        { id: 'speed-first', title: t('preset.speed'), sub: t('preset.speedSub') },
-        { id: 'legacy', title: t('preset.legacy'), sub: t('preset.legacySub') },
-      ]
-      // R2 首屏：状态一句话 + 四预设 + 默认强度一行。细节收进 R1 Layer1。
-      const heroTitle = rankingOn ? t('hero.configured') : t('hero.defaultTitle')
-      const heroExplain = rankingOn
-        ? fmt(t, 'hero.configuredExplain', { strategy: strategyName })
-        : t('hero.defaultExplain')
-      const statusText = health === null
-        ? t('overview.healthLoading')
-        : health === false
-          ? t('overview.healthNoChannel')
-          : health.enabled === false
-            ? t('overview.healthDisabled')
-            : fmt(t, 'overview.healthLine', { accounts: healthAccounts.length, cooling: coolingCount })
-      const statusBlock = health === null
-        ? h('div', { style: { ...S.muted, minHeight: 44, display: 'flex', alignItems: 'center' } }, statusText)
-        : health === false
-          ? h('div', { style: { ...S.err, minHeight: 44, display: 'flex', flexDirection: 'column', gap: 4, justifyContent: 'center' } },
-            h('div', null, statusText),
-            h('div', { style: { ...S.muted, fontSize: 12 } },
-              fmt(t, 'overview.errorLastOk', { time: healthLastOkText }),
-              ' · ',
-              h('button', {
-                type: 'button',
-                onClick: () => setHealthTick(n => n + 1),
-                style: { ...S.muted, cursor: 'pointer', padding: 0, border: 'none', background: 'none', textDecoration: 'underline', font: 'inherit', fontSize: 12 },
-              }, t('overview.healthRetry')),
-            ),
-          )
-          : h('button', {
-            type: 'button', onClick: () => onOpenCost?.(),
-            style: { ...S.muted, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, border: 'none', background: 'none', minHeight: 44, display: 'flex', alignItems: 'center' },
-          }, `${statusText} ›`)
-      const heroCard = h('div', { style: S.hero },
-        h('div', { style: S.heroTitle }, heroTitle),
-        h('div', { style: S.heroText }, heroExplain),
-        statusBlock,
-        h('div', { style: { ...S.muted, marginTop: 2 } },
-          `v${PLUGIN_VERSION} · `,
-          h('a', {
-            href: 'https://github.com/pengtang1024/dsh-smart-provider',
-            target: '_blank', rel: 'noopener noreferrer',
-            style: { ...S.muted, textDecoration: 'none' },
-          }, '⭐ ' + t('star.link')),
-        ),
-        h('div', { style: { ...S.heroText, marginTop: 2 } },
-          fmt(t, 'overview.factLine', { chains: chainsLabel, accounts, strategy: rankingOn ? strategyName : t('status.builtinDefault') }),
-        ),
-      )
-      const presetCard = h('div', { style: S.card },
-        h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('preset.pick')),
-        h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
-          choices.map(c => h('button', {
-            key: c.id, type: 'button', disabled: !!working,
-            style: S.choiceBtn(rankingOn && strategy === c.id),
-            onClick: () => applyPreset?.(c.id),
-          },
-            h('span', { style: S.choiceTitle }, c.title),
-            h('span', { style: S.choiceSub }, c.sub),
-          )),
-        ),
-        working ? h('div', { style: { ...S.muted, marginTop: 8 } }, t('preset.applying')) : null,
-        presetNotice ? h('div', { style: { ...(presetNotice.ok ? S.ok : S.err), marginTop: 8 } }, presetNotice.msg) : null,
-      )
-      const defaultEffortLine = h('div', { style: { ...S.card, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-        h('span', { style: S.muted }, fmt(t, 'overview.defaultEffortLine', { name: defaultEffortName || '—' })),
-        h('button', {
-          type: 'button',
-          onClick: () => onOpenDefaultEffort?.(),
-          style: { ...S.muted, cursor: 'pointer', padding: 0, border: 'none', background: 'none', textDecoration: 'underline', font: 'inherit' },
-        }, t('overview.change')),
-      )
-      const modelsDetail = h('details', { style: S.card },
-        h('summary', { style: S.summary },
-          piLoaded
-            ? fmt(t, 'pi.availableN', { models: modelCount, providers: providerCount })
-            : t('pi.available'),
-          fmt(t, 'pi.freeCount', { n: maybeFreeModels.length }),
-          probeEnabled && maybeFreeModels.length > 0
-            ? h('button', {
-              type: 'button', style: { ...S.btn },
-              onClick: e => { e.preventDefault(); onProbe?.(maybeFreeModels, true) },
-            }, t('pi.probeBtn'))
-            : null,
-        ),
-        h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 } },
-          !piLoaded
-            ? h('div', { style: S.muted }, t('pi.loading'))
-            : (providerCount === 0 && modelCount === 0)
-              ? h('div', { style: S.muted }, t('pi.empty'))
-              : h('div', null,
-                h(KV, { k: t('pi.providers'), v: providerCount }),
-                h(KV, { k: t('pi.models'), v: modelCount }),
-                providerCount > 0
-                  ? h('div', { style: { ...S.muted, marginTop: 4 } },
-                    fmt(t, 'pi.providerNames', {
-                      names: arr(pi.providers).map(p => {
-                        const id = str(p?.id)
-                        const name = str(p?.name) || id
-                        return id === 'smart' ? t('pi.smartTag') : name
-                      }).join('、'),
-                    }))
-                  : null,
-                h('details', { style: { marginTop: 6 } },
-                  h('summary', { style: { cursor: 'pointer', fontSize: 12 } }, t('pi.maybeFree')),
-                  h('div', { style: { marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 } },
-                    maybeFreeModels.length > 0
-                      ? maybeFreeModels.map(m => {
-                        const id = str(m?.id ?? m)
-                        const st = statusOf(id)
-                        const tagged = freeTagOf(obj(tupleScope(availProjection, id, str(m?.group)))[id])
-                        const probe = str(obj(probeVerdicts)[`${str(m?.group)}/${id}`])
-                        const confirmed = tagged?.level === 'measured' || probe === 'free'
-                        const label = confirmed ? t('pi.freeConfirmedTag') : t('pi.freePossibleTag')
-                        const samples = st.samples ?? 0
-                        const dataLabel = st.key === 'healthy' ? t('pi.availableTag')
-                          : samples > 0 ? t('pi.unknownTag') : t('health.stateUnknown')
-                        return h('span', { key: id, style: S.pill(st.key === 'healthy') },
-                          `${str(m?.name) || id} · ${label} · ${dataLabel}`)
-                      })
-                      : h('div', { style: S.muted }, t('pi.noMaybeFree')),
-                  ),
-                  h('div', { style: { ...S.muted, marginTop: 4, fontSize: 11 } }, t('pi.freeModelsHint')),
-                  otherModels.length > 0
-                    ? h('details', { style: { marginTop: 6 } },
-                      h('summary', { style: { ...S.summary, fontSize: 12, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' } },
-                        fmt(t, 'pi.otherModels', { n: otherModels.length })),
-                      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 } },
-                        otherModels.map(m => {
-                          const id = str(m?.id ?? m)
-                          return h('span', { key: id, style: S.pill(false) }, str(m?.name) || id)
-                        })),
-                    )
-                    : null,
-                  h('div', { style: { ...S.muted, marginTop: 2, fontSize: 11 } }, t('pi.otherProvidersHint')),
-                ),
-              ),
-          h(DiagDetails, {
-            t,
-            title: t('pi.diagnostics'),
-            failed: /ok=false|异常|未挂载|失败|err=/.test(str(probeDiag)),
-            lines: [
-              `pi: ${str(pi?.detail) || '—'}`,
-              probeDiag ? `probe: ${probeDiag}` : '',
-              `probeEnabled=${probeEnabled === true} verdicts=${Object.keys(obj(probeVerdicts)).length} samples=${Object.keys(obj(availProjection)).length}`,
-            ],
-          }),
-        ),
-      )
-      if (detailsOnly) return modelsDetail
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-        heroCard,
-        presetCard,
-        defaultEffortLine,
-        ...(showDetails ? [modelsDetail] : []),
-      )
-    }
-
-    // ---- cost-pill settings card (BX2) ------------------------------------
-    // The pill config existed in schema.js but no control ever wrote it, so a
-    // beginner could not turn it on. This card owns all three writes and is
-    // the regression gate for the pill contract; the first screen carries the
-    // two everyday controls, and the refresh interval has its own plain field
-    // in detail settings (see CostPillRefreshField). Internal values are the
-    // Host's real conversation slot names.
-    function CostPillSettingsCard({ t, config, revision, mutate, bare = false, active = true }) {
-      const enabled = config?.[COST_PILL_ENABLED_KEY] === true
-      const position = costPillPositionOf(config?.[COST_PILL_POSITION_KEY])
-      const refreshMs = costPillRefreshMsOf(config?.[COST_PILL_REFRESH_KEY])
-      const [draftMs, setDraftMs] = useState(String(refreshMs))
-      const [notice, setNotice] = useState(null)
-      useEffect(() => { setDraftMs(String(costPillRefreshMsOf(config?.[COST_PILL_REFRESH_KEY]))) }, [config?.[COST_PILL_REFRESH_KEY]])
-      const save = useCallback(async (path, value) => {
-        setNotice(null)
-        const res = await mutate([{ op: 'set', path, value }], revision)
-        setNotice(res?.ok === true
-          ? { ok: true, msg: t('action.saved') }
-          : { ok: false, msg: `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}` })
-      }, [mutate, revision, t])
-      const parsedMs = Number(draftMs)
-      // Empty is NOT "0": Number('') is 0, and 0 is the explicit opt-out. Clearing
-      // the field used to silently disable auto-refresh on blur.
-      const validMs = String(draftMs).trim() !== ''
-        && (parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000))
-      const refreshLabel = refreshMs === 0 ? t('costPill.autoRefresh') + ': off' : `${refreshMs} ms`
-      const body = h('div', { style: bare ? null : { marginTop: 8 } },
-        h('div', { style: { ...S.muted, marginBottom: 8 } }, t('costPill.cardHelp')),
-        h(Field, { label: t('costPill.enabled'), help: t('costPill.enabledHelp') },
-          h('input', {
-            type: 'checkbox', checked: enabled,
-            'aria-label': t('costPill.enabled'),
-            onChange: e => { void save([COST_PILL_ENABLED_KEY], e.target.checked) },
-          }),
-        ),
-        h(Field, { label: t('costPill.position'), help: t('costPill.positionHelp') },
-          select(COST_PILL_SLOTS.map(v => ({ v, l: t('costPill.pos.' + v) })), position,
-            value => { void save([COST_PILL_POSITION_KEY], value) }, t('costPill.position')),
-        ),
-        h(Field, { label: t('costPill.refreshMs'), help: t('costPill.refreshMsHelp') },
-          h('input', {
-            type: 'number', min: 1000, step: 1000,
-            value: draftMs, 'aria-label': t('costPill.refreshMs'),
-            onChange: e => setDraftMs(e.target.value),
-            onBlur: () => { if (validMs) void save([COST_PILL_REFRESH_KEY], parsedMs) },
-            onKeyDown: e => { if (e.key === 'Enter' && validMs) void save([COST_PILL_REFRESH_KEY], parsedMs) },
-            style: S.input,
-          }),
-        ),
-        !validMs ? h('div', { style: { ...S.err, marginLeft: 96 } }, t('costPill.refreshInvalid')) : null,
-        notice ? h('div', { style: { ...(notice.ok ? S.ok : S.err), marginTop: 6 } }, notice.msg) : null,
-      )
-      if (bare) {
-        return h('div', { style: S.card },
-          h('div', { style: { fontWeight: 500, marginBottom: 8 } },
-            `${t('costPill.cardTitle')} · ${enabled ? t('status.yes') : t('status.no')} · ${t('costPill.position')}: ${t('costPill.pos.' + position)} · ${refreshLabel}`,
-          ),
-          body,
-        )
-      }
-      return h('details', { style: S.card },
-        h('summary', { style: { cursor: 'pointer', fontWeight: 500 } },
-          `${t('costPill.cardTitle')} · ${enabled ? t('status.yes') : t('status.no')} · ${t('costPill.position')}: ${t('costPill.pos.' + position)} · ${refreshLabel}`,
-        ),
-        body,
-      )
-    }
-
     // The advanced settings group must stay a config list, not a copy of the
     // first-screen card. This field exposes the one remaining tuning knob —
     // the automatic refresh interval — through the same mutate path.
@@ -1589,7 +1219,7 @@ const CUSTOM_MODELS = [];
       const [notice, setNotice] = useState(null)
       useEffect(() => { setDraftMs(String(costPillRefreshMsOf(key))) }, [key])
       const parsedMs = Number(draftMs)
-      // Same rule as CostPillSettingsCard: empty keeps the current value.
+      // Empty keeps the current value.
       const validMs = String(draftMs).trim() !== ''
         && (parsedMs === 0 || (Number.isFinite(parsedMs) && parsedMs >= 1000))
       const save = useCallback(async value => {
@@ -1611,62 +1241,6 @@ const CUSTOM_MODELS = [];
         ),
         !validMs ? h('div', { style: { ...S.err, marginLeft: 96 } }, t('costPill.refreshInvalid')) : null,
         notice ? h('div', { style: { ...S.muted, marginTop: 6 } }, notice) : null,
-      )
-    }
-
-    // ---- default thinking effort (schema.js `defaultEffort`) ---------------
-    // SPEC §2/§7: effort is an independent config key, never a model-id suffix.
-    // auto = soft bias from the selected virtual model plus classifyTask's
-    // task signal; a manual level fully overrides it. Every option label is a
-    // virtualEffort.* locale key rendered through t() (no Chinese in en UI).
-    function DefaultEffortSettingsCard({ t, config, revision, mutate }) {
-      const value = effortOf(config)
-      const [notice, setNotice] = useState(null)
-      const save = useCallback(async next => {
-        setNotice(null)
-        const res = await mutate([{ op: 'set', path: [DEFAULT_EFFORT_KEY], value: next }], revision)
-        setNotice(res?.ok === true
-          ? { ok: true, msg: t('action.saved') }
-          : { ok: false, msg: `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}` })
-      }, [mutate, revision, t])
-      // auto 默认且推荐；手动档位仍可选但不鼓励（用户口径）。保持低噪声 select，不锁死。
-      const options = VIRTUAL_EFFORT_IDS.map(id => ({
-        v: id,
-        l: id === 'auto' ? (t('defaultEffort.autoOption') || t('virtualEffort.auto')) : t(`virtualEffort.${id}`),
-      }))
-      return h('div', { style: S.card },
-        h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('defaultEffort.title')),
-        h(Field, { label: t('defaultEffort.label'), help: t('defaultEffort.help') },
-          select(options, value, v => { void save(v) }, t('defaultEffort.label')),
-        ),
-        notice ? h('div', { style: { ...(notice.ok ? S.ok : S.err), marginTop: 6 } }, notice.msg) : null,
-      )
-    }
-
-    // ---- conversation model picker visibility (schema.js `hideOtherProviders`) ----
-    // The picker filter lives in the client catalog; this card is its only
-    // writer. Unlike chains/accounts it saves immediately: a display toggle has
-    // no draft worth guarding, and the catalog store re-reads the form.
-    function ModelPickerSettingsCard({ t, config, revision, mutate }) {
-      const hidden = hideOtherProvidersOf(config)
-      const [notice, setNotice] = useState(null)
-      const save = useCallback(async next => {
-        setNotice(null)
-        const res = await mutate([{ op: 'set', path: [HIDE_OTHER_PROVIDERS_KEY], value: next }], revision)
-        setNotice(res?.ok === true
-          ? { ok: true, msg: t('action.saved') }
-          : { ok: false, msg: `${t('error.saveFailed')}${res?.detail ? '（' + res.detail + '）' : ''}` })
-      }, [mutate, revision, t])
-      return h('div', { style: S.card },
-        h('div', { style: { ...S.sectionTitle, marginBottom: 8 } }, t('modelPicker.title')),
-        h(Field, { label: t('modelPicker.hideOthers'), help: t('modelPicker.hideOthersHelp') },
-          h('input', {
-            type: 'checkbox', checked: hidden,
-            'aria-label': t('modelPicker.hideOthers'),
-            onChange: e => { void save(e.target.checked) },
-          }),
-        ),
-        notice ? h('div', { style: { ...(notice.ok ? S.ok : S.err), marginTop: 6 } }, notice.msg) : null,
       )
     }
 
@@ -2753,23 +2327,6 @@ const CUSTOM_MODELS = [];
       )
     }
 
-    // ---- T3b: 账号健康 / 冷却面板 ------------------------------------------
-    // 数据源 = Host 实时注册表 smartProvider/accountHealth（服务对象就是已有的
-    // costService，不新建注入通道，也绝不把 smartProvider 写进 inject）。
-    // 诚实性纪律（本面板的验收核心）：
-    //   · 零样本 / 未知状态一律「暂无数据」+ 中性色，绝不显示「不可用」、绝不伪造绿；
-    //   · 健康层被配置关闭时明说关闭，不假装正常；
-    //   · 倒计时用组件内单一 setTimeout 每秒现算（不用 setInterval，避免泄漏），
-    //     卸载/隐藏时清理；保留快照时间 + 手动「重新读取」。
-    const HEALTH_SUCCESS_COLOR = 'var(--dsw-alias-state-success-primary)'
-    // 冷却/降级用警告色，**绝不用 error 红**。按卡上写法优先 --dsw-alias-state-warning-primary；
-    // 实测本构建（DSH NEXT app.asar）里该名定义数为 0，真正存在的是
-    // --dsw-alias-state-warn-primary（4 处定义），故链式兜底：
-    // warning-primary → warn-primary → label-secondary。任一级缺失都不会落红，
-    // 最差也只是退成中性灰，符合「不存在就用 label-secondary」的纪律。
-    const HEALTH_WARN_COLOR = 'var(--dsw-alias-state-warning-primary, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)))'
-    const HEALTH_NEUTRAL_COLOR = 'var(--dsw-alias-label-tertiary)'
-
     const fmtClock = ms => {
       const n = Number(ms)
       if (!Number.isFinite(n) || n <= 0) return '—'
@@ -2777,57 +2334,6 @@ const CUSTOM_MODELS = [];
       const pad = v => String(v).padStart(2, '0')
       return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
     }
-    // 剩余冷却格式化：<1s「即将到期」；<1h「29 分 12 秒」/「12 秒」；>=1h「1 小时 3 分」。
-    const fmtDuration = (t, ms) => {
-      const n = Number(ms)
-      if (!Number.isFinite(n) || n < 1000) return t('health.soon')
-      const total = Math.ceil(n / 1000)
-      const hours = Math.floor(total / 3600)
-      const mins = Math.floor((total % 3600) / 60)
-      const secs = total % 60
-      if (hours > 0) return fmt(t, 'health.durationHour', { h: hours, m: mins })
-      if (mins > 0) return fmt(t, 'health.durationMinute', { m: mins, s: secs })
-      return fmt(t, 'health.durationSecond', { s: secs })
-    }
-    // 账号状态文案：UNKNOWN / 缺失 / 畸形 一律「暂无数据」，绝不落到「不可用」。
-    const accountStateText = (t, state) => {
-      const k = str(state).toUpperCase()
-      if (k === 'ACTIVE') return t('health.stateActive')
-      if (k === 'COOLING') return t('health.stateCooling')
-      if (k === 'HALF_OPEN') return t('health.stateHalfOpen')
-      return t('health.stateUnknown')
-    }
-    // 只有 ACTIVE 用绿；COOLING / HALF_OPEN 用警告；UNKNOWN 及一切未知值用中性。
-    const accountStateColor = state => {
-      const k = str(state).toUpperCase()
-      if (k === 'ACTIVE') return HEALTH_SUCCESS_COLOR
-      if (k === 'COOLING' || k === 'HALF_OPEN') return HEALTH_WARN_COLOR
-      return HEALTH_NEUTRAL_COLOR
-    }
-    const routeHealthText = (t, health) => {
-      const k = str(health).toUpperCase()
-      if (k === 'HEALTHY') return t('health.healthHealthy')
-      if (k === 'DEGRADED') return t('health.healthDegraded')
-      if (k === 'DEPRECATED') return t('health.healthDeprecated')
-      return t('health.healthUnknown')
-    }
-    // 只有 HEALTHY 用绿；DEGRADED / DEPRECATED 用警告；UNKNOWN 及未知值用中性。
-    const routeHealthColor = health => {
-      const k = str(health).toUpperCase()
-      if (k === 'HEALTHY') return HEALTH_SUCCESS_COLOR
-      if (k === 'DEGRADED' || k === 'DEPRECATED') return HEALTH_WARN_COLOR
-      return HEALTH_NEUTRAL_COLOR
-    }
-    const tierText = (t, tier) => {
-      const k = str(tier).toLowerCase()
-      if (k === 'free') return t('health.tierFree')
-      if (k === 'metered') return t('health.tierMetered')
-      return t('health.tierUnknown')
-    }
-    // 免费标签白话文案：只认 freeSignal.level，不按模型名/档位猜。
-    // none 或没有标签一律「暂无数据」，弱信号绝不写成「已确认免费」。
-    // measured 再按证据来源加短后缀：价格表声明（不是调用实测）/ 探测 / 账单。
-    // 未知来源退回基础文案；weak / declared / none 三档文案保持不变。
     const FREE_MEASURED_SOURCE_KEY = {
       price: 'health.freeMeasuredPrice',
       probe: 'health.freeMeasuredProbe',
@@ -2851,602 +2357,6 @@ const CUSTOM_MODELS = [];
       if (str(tag.level) === 'weak') return t('health.freeWeak')
       return t('health.freeNone')
     }
-    // 投影按 modelId 索引；同一账号可对应多个模型，取证据最强的一档展示。
-    // HB2 residual: a lookup is STRICTLY (provider, modelId). Passing a bare
-    // modelId made tupleScope see an empty provider and read row.freeSignal —
-    // the strongest tag across ALL providers — whose measured rank outranked
-    // this tuple's own weak tag (workbuddy/hy4flash-free showed 已确认免费
-    // from an x-opencode-free zero-price row). Old Profiles without a `providers`
-    // map still read the legacy top-level tag through tupleScope's no-map branch.
-    const FREE_LEVEL_RANK = { measured: 3, declared: 2, weak: 1 }
-    // Evidence rank for ANY tag, free or not. A measured/declared/weak FREE tag
-    // outranks the rest; a measured PAID tag (level 'none' + a real source) is
-    // still real evidence and must reach freeTagText(); the Host's unknown-row
-    // sentinel {free:false, level:'none', source:'none'} carries no evidence.
-    const tagEvidenceRank = tag => {
-      if (!tag) return 0
-      if (tag.free === true) return FREE_LEVEL_RANK[str(tag.level)] ?? 1
-      if (str(tag.level) === 'none') {
-        const source = str(tag.source)
-        return source && source !== 'none' ? 1 : 0
-      }
-      return 0
-    }
-    // Strongest evidence-bearing tag across tuples, free OR measured-paid.
-    const bestTag = (projection, tuples) => {
-      let best = null
-      let bestRank = 0
-      for (const tuple of tuples) {
-        if (!tuple) continue
-        const provider = str(tuple.provider)
-        const modelId = str(tuple.modelId)
-        if (!modelId) continue
-        const tag = freeTagOf(obj(tupleScope(projection, modelId, provider))[modelId])
-        const rank = tagEvidenceRank(tag)
-        if (rank > bestRank) { best = tag; bestRank = rank }
-      }
-      return best
-    }
-    // Call-site helpers (pure, module-level so the contract is testable): the
-    // health tables must feed freeTagText() with the best tag, not only a free
-    // one — otherwise a measured-paid route is shown as "no data".
-    const accountHealthTag = (projection, row) => bestTag(projection,
-      arr(row?.models).map(modelId => ({ provider: str(row?.provider), modelId: str(modelId) })))
-    const routeHealthTag = (projection, row) => bestTag(projection, [{
-      provider: str(row?.provider), modelId: str(row?.modelId),
-    }])
-    // 零样本 = 暂无数据：字段缺失或 success+failure 全为 0 都算零样本，绝不写「0 / 0」。
-    const samplesInfo = samples => {
-      const s = obj(samples)
-      const ok = Number(s.success) || 0
-      const fail = Number(s.failure) || 0
-      return { ok, fail, total: ok + fail }
-    }
-    const samplesText = (t, samples) => {
-      const { ok, fail, total } = samplesInfo(samples)
-      return total === 0 ? t('health.noSamples') : `${ok} / ${fail}`
-    }
-    // 可信度阈值与 lib/availability.js CONFIDENCE 对齐：HIGH .95 / MEDIUM .7 / LOW .25。
-    const confText = (t, conf) => {
-      const n = Number(conf)
-      if (!Number.isFinite(n) || n <= 0) return t('health.confUnknown')
-      if (n >= 0.95) return t('health.confHigh')
-      if (n >= 0.7) return t('health.confMedium')
-      if (n >= 0.25) return t('health.confLow')
-      return t('health.confUnknown')
-    }
-    // hop: 前缀只作内部标识，显示层去掉；完整值放 title，长 id 靠 overflowWrap 断行。
-    const displayId = raw => {
-      const s = str(raw)
-      return s.startsWith('hop:') ? s.slice(4) : s
-    }
-    // 倒计时现算：优先 wire 上的 until - Date.now()；until 缺失退首次生成的 remainingMs 兜底。
-    const remainNow = row => {
-      const until = Number(row.until)
-      if (Number.isFinite(until) && until > 0) return Math.max(0, until - Date.now())
-      return Number(row.remainingMs) || 0
-    }
-    const implicitBadge = { ...S.muted, marginLeft: 6, fontSize: 10, padding: '1px 6px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-sm)' }
-    const idCell = { ...S.td, overflowWrap: 'anywhere' }
-
-    function AccountHealthPanel({ t, snapshot, diag, loading, onRefresh, availProjection, active = true }) {
-      const snap = obj(snapshot)
-      const accounts = arr(snap.accounts)
-      const routes = arr(snap.routes)
-      const snapAt = Number(snap.generatedAt)
-      // 资费证据来自 availProjection（Host freeSignal + 账本合并后的投影），
-      // 健康快照本身只带健康/冷却，不带任何资费字段。
-      // Account rows own one provider + several models: rank the exact tag of
-      // each (account.provider, model) tuple, never the bare model aggregate.
-      const freeForAccount = row => accountHealthTag(availProjection, row)
-      // Route rows own one (provider, modelId) tuple. Passing the bare modelId
-      // here was the residual bug: tupleScope saw an empty provider and read the
-      // strongest tag across all providers (x-opencode-free measured → workbuddy).
-      const freeForRoute = row => routeHealthTag(availProjection, row)
-      // 倒计时用组件内单一 setTimeout 每秒 tick 重绘（不用 setInterval）。
-      // tab 隐藏时暂停；卸载时 alive=false + clearTimeout + 摘监听，三重清理防泄漏。
-      // R1: layer 折叠时不挂载/不跑无意义 tick，由父层传 active 控制。
-      const [, setTick] = useState(0)
-      const aliveRef = useRef(true)
-      useEffect(() => {
-        if (!active) return
-        let alive = true
-        aliveRef.current = true
-        let timer = null
-        const schedule = () => {
-          if (!alive || (typeof document !== 'undefined' && document.hidden)) return
-          timer = setTimeout(() => {
-            if (!alive) return
-            setTick(v => v + 1)
-            schedule()
-          }, 1000)
-        }
-        const onVis = () => {
-          if (typeof document === 'undefined' || !alive) return
-          if (document.hidden) {
-            if (timer) { clearTimeout(timer); timer = null }
-          } else if (!timer) schedule()
-        }
-        schedule()
-        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
-        return () => {
-          alive = false
-          aliveRef.current = false
-          if (timer) clearTimeout(timer)
-          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
-        }
-      }, [active])
-
-      // 分支顺序即优先级：loading → 无通道 → 健康层关闭 → 无数据 → 两张表。
-      let body
-      if (loading) {
-        body = h('div', { style: S.muted }, t('health.loading'))
-      } else if (!snapshot) {
-        body = h('div', null,
-          h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-label-secondary)' } }, t('health.noChannel')),
-          // 内部串（accountHealth.callable/ok/err）收进折叠诊断，失败时默认展开。
-          h(DiagDetails, { t, lines: [`health: ${str(diag) || '—'}`], failed: true }),
-        )
-      } else if (snap.enabled === false) {
-        // 明说被关闭，不假装正常；中性色，不吓人也不冒充健康。
-        body = h('div', { style: { ...S.heroText, color: 'var(--dsw-alias-label-secondary)' } }, t('health.disabledExplain'))
-      } else if (accounts.length === 0 && routes.length === 0) {
-        // 健康层开着但确实没有数据 —— 绝不写成「不可用」。
-        body = h('div', { style: S.empty }, t('health.empty'))
-      } else {
-        // 常显只留摘要行；明细表整体折叠。冷却 / 降级时默认展开（远端 v2.6.2 HIG）。
-        const coolingCount = accounts.filter(a => ['COOLING', 'HALF_OPEN'].includes(str(a?.state).toUpperCase())).length
-        const degradedCount = routes.filter(r => ['DEGRADED', 'DEPRECATED'].includes(str(r?.health).toUpperCase())).length
-        const abnormal = coolingCount > 0 || degradedCount > 0
-        const summaryStyle = { color: abnormal ? HEALTH_WARN_COLOR : HEALTH_NEUTRAL_COLOR, fontSize: 12 }
-        const tableBlock = { marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--dsw-alias-border-l2)' }
-        body = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-          h('div', { style: { ...S.muted, marginBottom: 6 } }, t('health.billingHint')),
-          h('details', { style: S.card, open: abnormal },
-            h('summary', { style: { cursor: 'pointer', fontWeight: 500, color: coolingCount > 0 ? HEALTH_WARN_COLOR : undefined } },
-              fmt(t, 'health.accountSummary', { n: accounts.length, k: coolingCount })),
-            accounts.length === 0
-              ? h('div', { style: { ...S.empty, marginTop: 8 } }, t('health.empty'))
-              : h('div', { style: { ...S.tableScroll, ...tableBlock } },
-                h('table', { style: { ...S.table, minWidth: 500 } },
-                h('thead', null, h('tr', null,
-                  h('th', { style: S.th, scope: 'col' }, t('health.id')),
-                  h('th', { style: S.th, scope: 'col' }, t('health.state')),
-                  h('th', { style: S.th, scope: 'col' }, t('health.billing')),
-                  h('th', { style: { ...S.th, whiteSpace: 'nowrap' }, scope: 'col' }, t('health.samples')),
-                )),
-                h('tbody', null, accounts.map((a, i) => {
-                  const row = obj(a)
-                  const models = arr(row.models).filter(m => typeof m === 'string' && m)
-                  const state = str(row.state).toUpperCase()
-                  const reason = row.reason === null || row.reason === undefined ? '' : str(row.reason)
-                  const cooling = state === 'COOLING' || state === 'HALF_OPEN'
-                  const remain = cooling ? remainNow(row) : 0
-                  const fullId = str(row.id)
-                  const shownId = displayId(fullId) || '—'
-                  const provider = str(row.provider)
-                  // 隐式账号 id 即 hop:provider/model，displayId() 去前缀后已含 provider，
-                  // 不再重复；显式账号 id 是用户自定义名，内联 provider 才能看出路由归属。
-                  const inlineProvider = provider && !shownId.startsWith(provider + '/') ? provider : ''
-                  const detail = [
-                    t('health.provider') + ': ' + (str(row.provider) || '—'),
-                    models.length ? fmt(t, 'health.accountModels', { models: models.join(' · ') }) : null,
-                    cooling && remain > 0 ? fmt(t, 'health.accountRemain', { remain: fmtDuration(t, remain) }) : null,
-                    reason ? `${t('health.coolReason')}: ${reason}` : null,
-                    `${t('health.streak')}: ${Number(row.streak) || 0}`,
-                    `${t('health.usage')}: ${Number(row.usage) || 0}`,
-                    fmt(t, 'health.lastSeen', {
-                      ok: row.lastSuccessAt === null || row.lastSuccessAt === undefined ? t('health.never') : fmtClock(row.lastSuccessAt),
-                      fail: row.lastFailureAt === null || row.lastFailureAt === undefined ? t('health.never') : fmtClock(row.lastFailureAt),
-                    }),
-                  ].filter(Boolean).join(' · ')
-                  return h('tr', { key: `a:${fullId || i}`, title: detail },
-                    h('td', { style: idCell },
-                      h('div', { title: fullId || undefined },
-                        shownId,
-                        row.implicit === true ? h('span', { style: implicitBadge }, t('health.implicit')) : null,
-                        inlineProvider ? h('span', { style: S.muted }, ' · ' + inlineProvider) : null,
-                      ),
-                    ),
-                    h('td', { style: S.td },
-                      h('div', null,
-                        h('span', { style: S.badge(accountStateColor(row.state)) }, accountStateText(t, row.state)),
-                        cooling && remain > 0 ? h('span', { style: { ...summaryStyle, marginLeft: 6 } }, fmtDuration(t, remain)) : null,
-                      ),
-                    ),
-                    h('td', { style: S.td }, freeTagText(t, freeForAccount(row))),
-                    h('td', { style: { ...S.td, whiteSpace: 'nowrap' } }, samplesText(t, row.samples)),
-                  )
-                })),
-                ),
-              ),
-          ),
-          h('details', { style: S.card, open: abnormal },
-            h('summary', { style: { cursor: 'pointer', fontWeight: 500, color: degradedCount > 0 ? HEALTH_WARN_COLOR : undefined } },
-              fmt(t, 'health.routeSummary', { m: routes.length, j: degradedCount })),
-            routes.length === 0
-              ? h('div', { style: { ...S.empty, marginTop: 8 } }, t('health.empty'))
-              : h('div', { style: { ...S.tableScroll, ...tableBlock } },
-                h('table', { style: { ...S.table, minWidth: 480 } },
-                h('thead', null, h('tr', null,
-                  h('th', { style: S.th, scope: 'col' }, t('health.provider')),
-                  h('th', { style: S.th, scope: 'col' }, t('health.model')),
-                  h('th', { style: S.th, scope: 'col' }, t('health.health')),
-                  h('th', { style: S.th, scope: 'col' }, t('health.billing')),
-                )),
-                h('tbody', null, routes.map((r, i) => {
-                  const row = obj(r)
-                  const conf = Number(row.confidence)
-                  const detail = [
-                    t('health.tier') + ': ' + tierText(t, row.tier),
-                    `${t('health.confidence')}: ${confText(t, conf)}${Number.isFinite(conf) ? ' (' + conf.toFixed(2) + ')' : ''}`,
-                    `${t('health.samples')}: ${samplesText(t, row.samples)}`,
-                  ].join(' · ')
-                  return h('tr', { key: `r:${str(row.provider)}::${str(row.modelId)}:${i}`, title: detail },
-                    h('td', { style: S.td }, str(row.provider) || '—'),
-                    h('td', { style: S.td }, str(row.modelId) || '—'),
-                    h('td', { style: S.td },
-                      h('span', { style: S.badge(routeHealthColor(row.health)) }, routeHealthText(t, row.health)),
-                    ),
-                    h('td', { style: S.td }, freeTagText(t, freeForRoute(row))),
-                  )
-                })),
-                ),
-              ),
-          ),
-        )
-      }
-
-      return h('div', { style: S.card },
-        h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap', marginBottom: 8 } },
-          h('div', { style: { flex: 1, minWidth: 160 } },
-            h('div', { style: { fontWeight: 500 } }, t('health.title')),
-            h('div', { style: { ...S.muted, marginTop: 2 } }, t('health.plainExplain')),
-          ),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-            h('span', { style: S.muted }, fmt(t, 'health.snapshotAt', { time: snapshot && Number.isFinite(snapAt) && snapAt > 0 ? fmtClock(snapAt) : '—' })),
-            h('button', {
-              type: 'button',
-              style: { ...S.btn, opacity: loading ? 0.6 : 1, cursor: loading ? 'not-allowed' : undefined },
-              disabled: loading,
-              'aria-busy': loading ? 'true' : undefined,
-              onClick: () => {
-                if (loading) return
-                try { void onRefresh?.(() => aliveRef.current) } catch { /* 刷新失败由 diag 行自曝 */ }
-              },
-            }, t('health.refresh')),
-          ),
-        ),
-        body,
-      )
-    }
-
-    function CostHealthTab({ t, localConfig, remote, costService, costDiag, availProjection, active = true }) {
-      const cfg = obj(localConfig)
-      // 三个数据源各自三态（loading / ok / error）。刷新保留旧值、只更新新鲜度标记，
-      // 不把已有数字清空成 loading；失败保留 lastOkAt 供“上次成功时间”显示。
-      const [costState, setCostState] = useState({ status: 'loading' })
-      const [costLastOk, setCostLastOk] = useState(null) // { value, at }
-      const [costRefreshing, setCostRefreshing] = useState(false)
-      const [detailState, setDetailState] = useState({ status: 'loading' })
-      const [page, setPage] = useState(0)
-      const [reloadKey, setReloadKey] = useState(0)
-      const lastReloadKeyRef = useRef(0)
-      // T3b: 账号健康快照三态。loading 初值 true —— 首屏必须先显示「正在读取」，
-      // 绝不能在拿到数据前就渲染成空表（那会被误读成「没有账号 / 一切正常」）。
-      const [healthSnap, setHealthSnap] = useState(null)
-      const [healthDiag, setHealthDiag] = useState('')
-      const [healthLoading, setHealthLoading] = useState(true)
-      const [healthLastOkAt, setHealthLastOkAt] = useState(null)
-      const [healthRefreshing, setHealthRefreshing] = useState(false)
-      const [healthError, setHealthError] = useState(null)
-      const [detailOpen, setDetailOpen] = useState(false)
-      const [healthOpen, setHealthOpen] = useState(false)
-      const healthRefreshInFlightRef = useRef(false)
-      const loadHealth = useCallback(async (isAlive, isRefresh = false) => {
-        const live = typeof isAlive === 'function' ? isAlive : () => true
-        if (!live()) return
-        if (isRefresh) {
-          if (healthRefreshInFlightRef.current) return
-          healthRefreshInFlightRef.current = true
-          setHealthRefreshing(true)
-        } else { setHealthLoading(true); setHealthError(null) }
-        let d = `accountHealth.callable=${typeof costService?.accountHealth === 'function'}`
-        let next = null
-        let ok = false
-        let err = ''
-        try {
-          const res = await costService?.accountHealth?.()
-          d += ` accountHealth.ok=${res?.ok === true}`
-          if (res && res.ok) {
-            next = res.value ?? null
-            ok = true
-            d += ` enabled=${res.value?.enabled === true}`
-          } else {
-            err = String(res?.error?.code ?? res?.error?.message ?? 'no-channel')
-            d += ` accountHealth.err=${err}`
-          }
-        } catch (error) {
-          err = String(error?.message ?? error)
-          d += ` accountHealth.throw=${err}`
-        }
-        if (!live()) { if (isRefresh) healthRefreshInFlightRef.current = false; return }
-        if (ok) {
-          setHealthSnap(next)
-          setHealthLastOkAt(Date.now())
-          setHealthError(null)
-        } else if (!isRefresh) {
-          // 首次读取失败：诚实清空，不保留旧快照冒充当前状态。
-          setHealthSnap(null)
-          setHealthError(err || 'no-channel')
-        } else {
-          // refresh 失败保留旧 snap/lastOkAt，只更新错误与 freshness 标记。
-          setHealthError(err || 'no-channel')
-        }
-        setHealthDiag(d)
-        setHealthLoading(false)
-        setHealthRefreshing(false)
-        if (isRefresh) healthRefreshInFlightRef.current = false
-      }, [costService])
-      const isReloadRefresh = reloadKey !== lastReloadKeyRef.current
-      useEffect(() => {
-        if (!active) return
-        let alive = true
-        const isRefresh = isReloadRefresh || !!healthLastOkAt || !!healthSnap
-        void loadHealth(() => alive, isRefresh)
-        return () => { alive = false }
-      }, [active, loadHealth, reloadKey])
-      // 总花费 + 节省账本（成本服务）
-      useEffect(() => {
-        if (!active) return
-        let alive = true
-        const isRefresh = isReloadRefresh || !!costLastOk
-        const load = async () => {
-          if (isRefresh) setCostRefreshing(true)
-          else setCostState({ status: 'loading' })
-          try {
-            const res = await costService?.cost?.()
-            if (!alive) return
-            if (res && res.ok) {
-              const value = res.value ?? {}
-              setCostState({ status: 'ok', value })
-              setCostLastOk({ value, at: Date.now() })
-            } else {
-              setCostState({ status: 'error', reason: String(res?.error?.code ?? res?.error?.message ?? 'no-channel') })
-            }
-          } catch (error) {
-            if (alive) setCostState({ status: 'error', reason: String(error?.message ?? error) })
-          } finally {
-            if (alive) setCostRefreshing(false)
-          }
-        }
-        void load()
-        return () => { alive = false }
-      }, [active, costService, reloadKey])
-      // 逐笔明细（分页）
-      useEffect(() => {
-        if (!active) return
-        let alive = true
-        const isRefresh = isReloadRefresh || detailState.status === 'ok' || detailState.status === 'error'
-        const load = async () => {
-          if (!isRefresh) setDetailState({ status: 'loading' })
-          try {
-            const res = await costService?.costDetail?.({ offset: page * 50, limit: 50 })
-            if (!alive) return
-            if (res && res.ok && res.value) setDetailState({ status: 'ok', detail: res.value })
-            else setDetailState({ status: 'error', reason: String(res?.error?.code ?? res?.error?.message ?? 'no-channel') })
-          } catch (error) {
-            if (alive) setDetailState({ status: 'error', reason: String(error?.message ?? error) })
-          }
-        }
-        void load()
-        return () => { alive = false }
-      }, [active, costService, page, reloadKey])
-      useEffect(() => { lastReloadKeyRef.current = reloadKey }, [reloadKey])
-      const refresh = () => {
-        if (costRefreshing || healthRefreshing) return // single-flight：并发点击不重复触发
-        setReloadKey(k => k + 1)
-      }
-      // 三个结论数字的数据源：总花费/免费占比来自 cost()；可用账号数来自 accountHealth()。
-      const costOk = costState.status === 'ok' ? obj(costState.value) : null
-      const costDisplay = costState.status === 'ok' ? costOk : (costLastOk?.value ? obj(costLastOk.value) : null)
-      const records = Number(costOk?.records ?? costDisplay?.records ?? 0)
-      const totalUsd = Number(costOk?.estimatedCostUsd ?? costDisplay?.estimatedCostUsd ?? 0)
-      const freeCount = Number(costOk?.freeCount ?? costDisplay?.freeCount ?? 0)
-      const freeRatioValue = records > 0 ? `${Math.round((freeCount / records) * 100)}%` : '—'
-      const healthAccounts = arr(healthSnap?.accounts)
-      // 结论数字要回答「现在有几个账号能用」，而不是「最近一次请求恰好成功的账号数」：
-      // ACTIVE / HALF_OPEN（冷却到期、可再试一次）/ UNKNOWN（暂无样本但可调度）都能被
-      // 路由选中，只有 COOLING 真正被 isDispatchable() 挡在池外。旧口径只数 ACTIVE，
-      // 于是 4 个账号全部处于半开/冷却时会显示 0/4，看起来像整池不可用。
-      const healthAvailable = healthAccounts.filter(a => str(a?.state).toUpperCase() !== 'COOLING').length
-      const healthTotal = healthAccounts.length
-      const healthEnabled = !healthSnap ? null : healthSnap.enabled !== false
-      const healthHasData = !!healthSnap && healthEnabled !== false && (healthAccounts.length > 0 || arr(healthSnap?.routes).length > 0)
-      const healthNoData = !!healthSnap && healthEnabled !== false && !healthHasData
-      const failed = costState.status === 'error' || detailState.status === 'error'
-      useEffect(() => { if (failed) setDetailOpen(true) }, [failed])
-      const diagLines = [
-        `costService mount: ${str(costDiag) || '—'}`,
-        costState.status === 'error' ? `cost: ${str(costState.reason)}` : '',
-        detailState.status === 'error' ? `costDetail: ${str(detailState.reason)}` : '',
-        `healthDiag: ${str(healthDiag) || '—'}`,
-      ]
-      const anyRefreshing = costRefreshing || healthRefreshing
-      const StatSkeleton = () => h('div', {
-        'aria-hidden': true,
-        style: { height: 28, width: '72%', borderRadius: 'var(--dsw-radius-sm)', background: 'var(--dsw-alias-bg-layer-2)', margin: '4px 0' },
-      })
-      const StatCard = ({ label, status, value, reason, lastOkAt, onRetry }) => {
-        const isErr = status === 'error'
-        const isLoading = status === 'loading'
-        return h('div', {
-          style: {
-            flex: '1 1 160px', minWidth: 0, padding: '10px 12px',
-            border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
-            background: 'var(--dsw-alias-bg-layer-1)',
-          },
-        },
-          h('div', { style: { ...S.muted, marginBottom: 4 } }, label),
-          isLoading
-            ? h(StatSkeleton, null)
-            : h('div', {
-              style: {
-                fontSize: 22, fontWeight: 600, lineHeight: '28px', fontVariantNumeric: 'tabular-nums',
-                color: isErr ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-label-primary)',
-              },
-            }, (isErr && !lastOkAt) ? '—' : value),
-          isErr ? h('div', { style: { marginTop: 6 } },
-            h('div', { style: { ...S.muted, color: 'var(--dsw-alias-state-error-primary)' } },
-              fmt(t, 'cost.statReadFailed', { reason: str(reason) || '?' })),
-            lastOkAt ? h('div', { style: { ...S.muted, marginTop: 2 } },
-              fmt(t, 'cost.statLastOk', { time: fmtClock(lastOkAt) })) : null,
-            h('div', { style: { marginTop: 6 } },
-              h('button', { type: 'button', style: S.btn, onClick: onRetry }, t('action.retry'))),
-          ) : null,
-        )
-      }
-      const HealthStatCard = () => {
-        let status = 'ok'
-        let value = '—'
-        let reason = ''
-        let note = ''
-        // 先从已有快照计算展示值：刷新失败/进行中时保留旧值，只更新新鲜度标记。
-        if (healthSnap && healthEnabled === false) {
-          value = '—'
-          note = t('cost.statHealthDisabled')
-        } else if (healthNoData) {
-          value = '—'
-          note = t('cost.statHealthEmpty')
-        } else if (healthSnap) {
-          value = fmt(t, 'cost.healthAccountsValue', { available: healthAvailable, total: healthTotal })
-        }
-        if (healthLoading && !healthSnap && !healthLastOkAt) {
-          status = 'loading'
-        } else if (healthError) {
-          status = 'error'
-          reason = str(healthError)
-          if (!healthSnap) note = t('cost.statHealthNoChannel')
-        } else if (!healthSnap && !healthLoading) {
-          status = 'error'
-          reason = str(healthDiag) || 'no-channel'
-          note = t('cost.statHealthNoChannel')
-        } else if (healthSnap || healthNoData) {
-          status = 'ok'
-        } else {
-          status = 'loading'
-        }
-        const isErr = status === 'error'
-        const isLoading = status === 'loading'
-        return h('div', {
-          style: {
-            flex: '1 1 160px', minWidth: 0, padding: '10px 12px',
-            border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)',
-            background: 'var(--dsw-alias-bg-layer-1)',
-          },
-        },
-          h('div', { style: { ...S.muted, marginBottom: 4 } }, t('cost.statHealthAccounts')),
-          isLoading
-            ? h(StatSkeleton, null)
-            : h('div', {
-              style: {
-                fontSize: 22, fontWeight: 600, lineHeight: '28px', fontVariantNumeric: 'tabular-nums',
-                color: isErr ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-label-primary)',
-              },
-            }, (isErr && !healthLastOkAt) ? '—' : value),
-          note && !isErr && !isLoading ? h('div', { style: { ...S.muted, marginTop: 6 } }, note) : null,
-          isErr ? h('div', { style: { marginTop: 6 } },
-            h('div', { style: { ...S.muted, color: 'var(--dsw-alias-state-error-primary)' } },
-              note || fmt(t, 'cost.statReadFailed', { reason: str(reason) || '?' })),
-            healthLastOkAt ? h('div', { style: { ...S.muted, marginTop: 2 } },
-              fmt(t, 'cost.statLastOk', { time: fmtClock(healthLastOkAt) })) : null,
-            h('div', { style: { marginTop: 6 } },
-              h('button', { type: 'button', style: S.btn, onClick: refresh }, t('action.retry'))),
-          ) : null,
-        )
-      }
-      const costErrorReason = costState.status === 'error' ? costState.reason : ''
-      return h('div', { style: S.layerStack },
-        h('div', { style: S.hero },
-          h('div', { style: S.heroTitle }, t('cost.title')),
-          h('div', { style: S.heroText }, t('cost.plainExplain')),
-        ),
-        h('div', { style: S.card },
-          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' } },
-            h('span', { style: S.sectionTitle }, t('cost.overviewTitle')),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              h('span', {
-                style: { ...S.muted, visibility: anyRefreshing ? 'visible' : 'hidden' },
-                'aria-live': 'polite',
-              }, t('cost.refreshing')),
-              h('button', {
-                type: 'button',
-                style: { ...S.btn, opacity: anyRefreshing ? 0.6 : 1, cursor: anyRefreshing ? 'not-allowed' : undefined },
-                disabled: anyRefreshing,
-                'aria-busy': anyRefreshing ? 'true' : undefined,
-                onClick: refresh,
-              }, t('action.refresh')),
-            ),
-          ),
-          h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
-            h(StatCard, {
-              label: t('cost.statTotal'),
-              status: costState.status,
-              value: `$${totalUsd.toFixed(2)}`,
-              reason: costErrorReason,
-              lastOkAt: costLastOk?.at,
-              onRetry: refresh,
-            }),
-            h(StatCard, {
-              label: t('cost.statFreeRatio'),
-              status: costState.status,
-              value: freeRatioValue,
-              reason: costErrorReason,
-              lastOkAt: costLastOk?.at,
-              onRetry: refresh,
-            }),
-            h(HealthStatCard, null),
-          ),
-          costState.status === 'ok' && records === 0
-            ? h('div', { style: { ...S.muted, marginTop: 8 } }, t('cost.detailNone'))
-            : null,
-        ),
-        h('details', {
-          style: S.layer, open: detailOpen,
-          onToggle: e => setDetailOpen(e.currentTarget.open === true),
-        },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true' }, '▸'),
-            h('span', null, fmt(t, 'cost.detailBlock', { n: records })),
-          ),
-          h('div', { style: S.layerBody },
-            h(CostDetailBlocks, { t, state: detailState, page, setPage, onRetry: refresh }),
-          ),
-        ),
-        h('details', {
-          style: S.layer, open: healthOpen,
-          onToggle: e => setHealthOpen(e.currentTarget.open === true),
-        },
-          h('summary', { style: S.layerSummary },
-            h('span', { style: S.layerChevron, 'data-layer-chevron': 'true' }, '▸'),
-            h('span', null, t('cost.layerHealth')),
-          ),
-          h('div', { style: S.layerBody },
-            h(AccountHealthPanel, {
-              t,
-              snapshot: healthSnap,
-              diag: healthDiag,
-              loading: healthLoading || healthRefreshing,
-              onRefresh: () => { void loadHealth(() => true, true) },
-              availProjection,
-              active: active && healthOpen,
-            }),
-          ),
-        ),
-        h(DiagDetails, { t, lines: diagLines, failed }),
-      )
-    }
-
     // ---- section root -----------------------------------------------------
     // 详细设置按配置域组织：每组只放可改的设置控件，状态/健康/统计等只读内容
     // 一律不在这里出现（首屏「统计」页已提供等价能力）。不再有 Tab 导航与跨面板
@@ -4862,12 +3772,12 @@ const CUSTOM_MODELS = [];
       'pure.stateReady': '{accounts} 个账号就绪', 'pure.stateCooling': '{accounts} 个账号 · {cooling} 个冷却中',
       'pure.loading': '正在读取账本…', 'pure.callsLine': '{calls} 次调用 · 免费 {free}%', 'pure.since': '自 {day}', 'pure.statsDetail': '统计详情', 'pure.providerBreakdown': '按提供商', 'pure.calls': '次数', 'pure.avgPrice': '均价', 'pure.free': '免费', 'pure.paid': '付费', 'pure.failed': '失败', 'pure.status': '状态', 'pure.noRows': '暂无数据', 'pure.cooldown': '冷却剩余', 'pure.lastOk': '最近成功', 'pure.detailLoading': '正在读取明细…', 'pure.model': '模型',
       'action.save': '保存', 'action.saved': '已保存，立即生效（无需重启）',
-      'action.refresh': '刷新', 'action.retry': '重试', 'action.confirmDelete': '确认删除？',
+      'action.retry': '重试', 'action.confirmDelete': '确认删除？',
       'card.unsaved': '● 未保存',
       'diag.title': '诊断信息（默认折叠，出错时才展开）',
       'tab.unsavedGuard': '有未保存的修改，仍要切换？',
       'tab.switchAnyway': '切换（丢弃修改）', 'tab.stayHere': '留在此页',
-      'tab.stayHere': '留在本页', 'status.yes': '是', 'status.no': '否',
+      'tab.stayHere': '留在本页',
       'advanced.title': '⚙ 详细设置（想调得更细再点开，都是下拉和按钮，不用写代码）',
       'action.delete': '删除', 'action.addHop': '＋ 添加备用项', 'action.addChain': '＋ 添加一组模型', 'action.addAccount': '＋ 添加一个账号',
       'chains.modelLabel': '这个模型：',
@@ -4901,41 +3811,14 @@ const CUSTOM_MODELS = [];
       'account.moreModels': '还有 {n} 个没显示，用上面的搜索找',
       'ranking.tierHigh': '优先用高级账号', 'ranking.tierLow': '先消耗备用账号',
       'ranking.priorityHard': '严格按顺序（先高级别）', 'ranking.prioritySoft': '只作为同分时参考',
-      'hero.configured': '智能路由正在按你的设置选模型',
-      'hero.configuredExplain': '已按「{strategy}」方式择优，不行就自动换下一个。',
-      'hero.defaultTitle': '智能路由正在使用内置均衡策略',
-      'hero.defaultExplain': '你还没选过策略，当前按内置的均衡方式运行：按任务挑候选模型、再在候选里均衡选择。想更省钱或更快，点下面的按钮切换即可。',
-      'pi.available': '你在 DSH 里已经配好的模型',
-      'pi.availableN': '已识别的模型（{models} 个模型 / {providers} 个提供商）',
-      'pi.diagnostics': '诊断信息（自检与探测反馈）',
-      'overview.healthLoading': '正在读取账号健康…',
-      'overview.healthNoChannel': '读不到账号健康（没有数据通道）—— 点这里去「花费与健康」看诊断',
       'overview.healthDisabled': '健康层未启用——账号健康数据不参与路由；可在「花费与健康」里开启。',
-      'overview.healthLine': '账号 {accounts} 个 · 冷却中 {cooling} 个 —— 点这里查看账号健康',
-      'overview.healthRetry': '重试', 'overview.errorLastOk': '上次成功：{time}', 'overview.defaultEffortLine': '默认强度：{name}', 'overview.change': '更改',
-      'overview.factLine': '链路 {chains} · 账号 {accounts} · {strategy}',
-      'status.builtinDefault': '内置均衡默认', 'status.autoDiscovery': '自动发现',
-      'star.link': 'Star on GitHub',
-      'pi.loading': '正在读取你已配置的模型…',
-      'pi.empty': '暂时没读到已配置的模型，可在「设置 → 模型」页添加。',
-      'pi.providers': '提供商数', 'pi.models': '可用模型数',
-      'pi.providerNames': '已识别：{names}',
-      'pi.smartTag': 'Smart Gateway（智能路由，非独立模型提供商）',
-      'pi.maybeFree': '可能免费的模型（宽松收录，宁可多列不漏）：',
-      'pi.freeCount': '可能免费 {n} 个',
+      'pi.models': '可用模型数',
       'pi.probeBtn': '手动重探这些模型（已自动探过一次，强制刷新结果）',
-      'pi.noMaybeFree': '当前未发现可能免费的模型',
-      'pi.otherModels': '其他已登记模型 {n} 个（点开查看）',
-      'pi.availableTag': '可用（已复核）', 'pi.unknownTag': '资费未确认',
-      'pi.freeConfirmedTag': '已确认免费', 'pi.freePossibleTag': '可能免费（未实测）',
-      'pi.freeModelsHint': '状态来自真实使用记录：有足够成功样本才显示"可用"，其余显示"资费未确认"（不是"不可用"）。无论状态如何都保留在列表里。',
-      'pi.otherProvidersHint': 'Trae / Qoder / WorkBuddy 等插件的免费模型与可用性由各自插件管理，这里不标注。',
       'preset.pick': '你想让它怎么选？点一下就好（随时可改）',
-      'preset.balanced': '⚖ 均衡', 'preset.balancedSub': '省心又省钱，大多数人选这个',
-      'preset.cost': '💰 更省钱', 'preset.costSub': '尽量用便宜的模型',
-      'preset.speed': '⚡ 更快', 'preset.speedSub': '优先用响应快的模型',
-      'preset.legacy': '🧩 兼容', 'preset.legacySub': '保持旧行为，完全按原逻辑选路',
-      'preset.applying': '正在保存你的选择…',
+      'preset.balanced': '⚖ 均衡',
+      'preset.cost': '💰 更省钱',
+      'preset.speed': '⚡ 更快',
+      'preset.legacy': '🧩 兼容',
       'preset.applied': '已切换为「{name}」，立即生效',
       'virtualModel.balanced': '均衡', 'virtualModel.cost': '省钱',
       'virtualModel.speed': '效率', 'virtualModel.smart': '智能',
@@ -4975,8 +3858,8 @@ const CUSTOM_MODELS = [];
       'advancedParams.saveFailed': '保存失败，请重试',
       'virtualEffort.auto': '自动', 'virtualEffort.off': '关闭', 'virtualEffort.low': '低',
       'virtualEffort.medium': '中', 'virtualEffort.high': '高', 'virtualEffort.max': '极高',
-      'defaultEffort.title': '虚拟模型思考强度', 'defaultEffort.label': '默认强度',
-      'defaultEffort.autoOption': '自动（推荐）', 'defaultEffort.help': '推荐保持自动，由系统按所选虚拟模型与任务内容动态决定；手动档（关闭/低/中/高/极高）仍可选，但会覆盖自动判断。',
+      'defaultEffort.label': '默认强度',
+      'defaultEffort.autoOption': '自动（推荐）',
       'chains.cardTitle': '链路（模型的备用顺序）',
       'chains.discoveryTitle': '自动发现模型', 'chains.discoveryExplain': '系统默认发现并自动排序；取消勾选表示排除这个模型。', 'chains.discoveryLoading': '正在读取模型目录…', 'chains.discoveryUnavailable': '模型目录暂时不可用，未写入任何猜测结果。', 'chains.discoveryEmpty': '暂时没有发现可用模型。', 'chains.discoveryCount': '已发现 {n} 个模型', 'chains.modelToggle': '启用模型 {model}', 'chains.resetAll': '重置为全部启用', 'chains.resetDone': '已重置：恢复全部自动发现模型', 'chains.legacyNotice': '检测到旧的手工链路；保存或重置后将切换为自动发现。',
             'chains.biasHint': '省钱/速度等偏置由上方「账号池 + 择优」里的排名策略控制，这里只排备用顺序。',
@@ -5048,23 +3931,10 @@ const CUSTOM_MODELS = [];
       'routing.source.auto': '自动推导', 'routing.source.user': '用户手填', 'routing.source.mixed': '混合',
       'routing.tag.reasoning': '深度思考', 'routing.tag.multimodal': '多模态',
       'routing.tag.tool': '工具型', 'routing.tag.longctx': '长文本', 'routing.tag.general': '通用',
-      'cost.title': '花费与健康',
-      'cost.plainExplain': '花费来自后台真实记账，这里只显示真实数字。',
       'cost.detailLoading': '正在读取明细…',
       'cost.detailTitle': '逐笔明细（共 {n} 条记录，最近的在前）',
       'cost.expandAll': '展开全部 {n} 笔',
-      'cost.overviewTitle': '概览',
       'cost.overviewLine': '{total} · {n} 笔 · 节省 {savings}',
-      'cost.statTotal': '总花费',
-      'cost.statFreeRatio': '免费占比',
-       'cost.statHealthAccounts': '可用账号数',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': '上次成功：{time}',
-      'cost.statReadFailed': '读取失败：{reason}',
-      'cost.refreshing': '刷新中…',
-      'cost.statHealthDisabled': '健康层已关闭',
-      'cost.statHealthNoChannel': '未拿到健康通道',
-      'cost.statHealthEmpty': '暂无账号数据',
       'cost.loading': '正在读取花费…', 'cost.loadFailed': '读取花费失败：{reason}',
       'cost.detailBlock': '详细数据（共 {n} 条记录）',
       'cost.detailNone': '还没有调用记录',
@@ -5080,39 +3950,22 @@ const CUSTOM_MODELS = [];
       'cost.savingsValue': '约 {usd}（估算）',
       'cost.noComparable': '无可比价',
       'health.title': '账号健康 / 冷却', 'health.id': '账号', 'health.provider': '路由',
-      'health.accountSummary': '账号池 {n} · 冷却 {k}', 'health.routeSummary': '路由 {m} · 降级 {j}',
-      'health.accountModels': '模型：{models}', 'health.accountRemain': '剩余冷却 {remain}',
-      'health.health': '健康', 'health.coolReason': '冷却原因', 'health.usage': '尝试次数', 'health.empty': '暂无数据。',
-      'health.plainExplain': '数据来自后台实时注册表；无样本显示「暂无数据」，不假装健康。',
-      'health.loading': '正在读取账号健康…',
-      'health.noChannel': '当前设置页还没拿到账号健康数据通道，暂时无法显示真实状态（后台可能已有记录）。下面的诊断信息可帮助定位。',
-      'health.disabledExplain': '健康层当前是关闭的：配置里 health:false、health.enabled:false 或 ranking.health.enabled:false 任意一处关掉都会停用。关闭期间不做健康判断，这里如实说明，不会假装一切正常。',
       'health.state': '状态', 'health.stateUnknown': '暂无数据', 'health.stateActive': '健康',
-      'health.stateCooling': '冷却中', 'health.stateHalfOpen': '半开待验证', 'health.streak': '连续失败', 'health.samples': '成功 / 失败',
-      'health.implicit': '（自动派生）', 'health.model': '模型', 'health.tier': '计费档',
-      'health.billing': '资费', 'health.billingHint': '免费标签分实测 / 声明 / 未实测；零样本显示「暂无数据」，不会把弱信号说成已确认。',
+      'health.stateCooling': '冷却中', 'health.stateHalfOpen': '半开待验证',
       'health.freeDeclared': '声明免费（倍率 0）',
       'health.freeWeak': '可能免费（未实测）', 'health.freeNone': '暂无数据',
-      'health.confidence': '可信度',
-      'health.snapshotAt': '快照时间 {time}', 'health.refresh': '重新读取',
-      'health.refreshing': '读取中…', 'health.noSamples': '暂无样本',
-      'health.confHigh': '高', 'health.confMedium': '中', 'health.confLow': '低', 'health.confUnknown': '未知',
-      'health.lastSeen': '最近成功 {ok} · 最近失败 {fail}', 'health.never': '无',
-      'health.soon': '即将到期',
-      'health.durationHour': '{h} 小时 {m} 分', 'health.durationMinute': '{m} 分 {s} 秒',
-      'health.durationSecond': '{s} 秒',
-      'health.tierFree': '免费', 'health.tierMetered': '计费', 'health.tierUnknown': '未知',
+      'health.refreshing': '读取中…',
       'health.healthHealthy': '健康', 'health.healthDegraded': '降级',
       'health.healthDeprecated': '已弃用', 'health.healthUnknown': '暂无数据',
       'error.saveFailed': '保存失败，请重试。',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
-      'costPill.cardTitle': '对话页消耗显示', 'costPill.cardHelp': '开启后回对话页看输入框旁的预估金额；清理统计只重置起点，历史账本保留。无需重启。',
-      'modelPicker.title': '对话模型下拉框', 'modelPicker.hideOthers': '只显示 Smart 提供商', 'modelPicker.hideOthersHelp': '开启后，对话输入框与 /model 弹窗的模型列表只列出 Smart；其它提供商仍照常配置、参与路由与统计。默认关闭。',
-      'costPill.enabled': '显示预估总额', 'costPill.enabledHelp': '默认关闭；勾选后回对话页看输入框旁的累计估算成本（位置见下方）。',
-      'costPill.position': '显示位置', 'costPill.positionHelp': '选择对话页挂载点；默认输入框右侧紧凑位。',
+      'costPill.cardTitle': '对话页消耗显示',
+      'modelPicker.hideOthers': '只显示 Smart 提供商',
+      'costPill.enabled': '显示预估总额',
+      'costPill.position': '显示位置',
       'costPill.pos.conversation.input.right': '输入框右侧（紧凑）', 'costPill.pos.conversation.session.header.utilities': '会话标题栏工具区', 'costPill.pos.conversation.input.dock': '输入框上方条目',
       'costPill.refreshMs': '自动刷新间隔（毫秒）', 'costPill.refreshMsHelp': '默认 60000 毫秒；填 0 表示不自动刷新，手动刷新按钮常驻。有效最小 1000 毫秒。', 'costPill.refreshInvalid': '请填 0 或不小于 1000 的毫秒数。',
-      'costPill.monitor': '监控', 'costPill.autoRefresh': '定时刷新', 'costPill.refreshNow': '立即刷新', 'costPill.compactHint': '点击查看统计与刷新',
+      'costPill.monitor': '监控', 'costPill.refreshNow': '立即刷新', 'costPill.compactHint': '点击查看统计与刷新',
       'costPill.since': '统计起点：{since}', 'costPill.noSince': '统计起点：全部历史',
       'statsReset.title': '统计数据回收', 'statsReset.help': '只回收统计数据占用，不影响路由、能力与健康判断。', 'statsReset.preview': '预览可归档分片', 'statsReset.cacheOnly': '仅清理缓存', 'statsReset.previewLine': '可归档 {files} 个分片 · 约 {bytes} 字节 · 保留期 {floor} 天', 'statsReset.doneLine': '已处理 {files} 个文件 · 释放 {bytes} 字节', 'statsReset.failedLine': '回收未完成：{error}', 'statsReset.confirm': '确认回收', 'statsReset.impact': '归档前会校验，失败不影响正在进行的请求。',
       'costPill.clear': '从现在重新统计', 'costPill.clearConfirm': '只设置新统计起点，不删除成本账本。确定继续？',
@@ -5138,7 +3991,6 @@ const CUSTOM_MODELS = [];
       'routing.summaryReadFailed': '读取失败 · 当前状态无法确认',
       'routing.summaryDiscovering': '自动发现中 · 正在确认回退链路',
       'cost.layerDetail': '详细数据',
-      'cost.layerHealth': '账号健康与计费',
       'ranking.w.cost': '成本',
       'ranking.w.speed': '速度',
       'ranking.w.tier': '等级',
@@ -5171,12 +4023,12 @@ const en = {
       'pure.stateReady': '{accounts} accounts ready', 'pure.stateCooling': '{accounts} accounts · {cooling} cooling',
       'pure.loading': 'Reading your ledger…', 'pure.callsLine': '{calls} calls · {free}% free', 'pure.since': 'since {day}', 'pure.statsDetail': 'Stats detail', 'pure.providerBreakdown': 'By provider', 'pure.calls': 'Calls', 'pure.avgPrice': 'Avg price', 'pure.free': 'Free', 'pure.paid': 'Paid', 'pure.failed': 'Failed', 'pure.status': 'Status', 'pure.noRows': 'No data yet', 'pure.cooldown': 'Cooldown', 'pure.lastOk': 'Last success', 'pure.detailLoading': 'Reading details…', 'pure.model': 'Model',
       'action.save': 'Save', 'action.saved': 'Saved — live without restart',
-      'action.refresh': 'Refresh', 'action.retry': 'Retry', 'action.confirmDelete': 'Confirm delete?',
+      'action.retry': 'Retry', 'action.confirmDelete': 'Confirm delete?',
       'card.unsaved': '● Unsaved',
       'diag.title': 'Diagnostics (collapsed unless something failed)',
       'tab.unsavedGuard': 'You have unsaved changes — switch anyway?',
       'tab.switchAnyway': 'Switch (discard changes)', 'tab.stayHere': 'Stay here',
-      'tab.stayHere': 'Stay on this page', 'status.yes': 'Yes', 'status.no': 'No',
+      'tab.stayHere': 'Stay on this page',
       'advanced.title': '⚙ Details (fine-tune here — all dropdowns and buttons, no code)',
       'action.delete': 'Remove', 'action.addHop': '+ Add fallback', 'action.addChain': '+ Add a model group', 'action.addAccount': '+ Add an account',
       'chains.modelLabel': 'This model:',
@@ -5210,41 +4062,14 @@ const en = {
       'account.moreModels': '{n} more hidden — use the search above',
       'ranking.tierHigh': 'Prefer higher-tier accounts', 'ranking.tierLow': 'Burn backups first',
       'ranking.priorityHard': 'Strict order (higher tier first)', 'ranking.prioritySoft': 'Only as a tie-breaker',
-      'hero.configured': 'Smart routing is using your saved setting',
-      'hero.configuredExplain': 'Picking with the "{strategy}" style — switching automatically if a model fails.',
-      'hero.defaultTitle': 'Smart routing uses the built-in balanced default',
-      'hero.defaultExplain': 'You have not chosen a strategy yet, so the built-in balanced default applies: pick candidate models by task, then balance within them. Tap a button to switch.',
-      'pi.available': 'Models you already configured in DSH',
-      'pi.availableN': 'Models recognised ({models} models / {providers} providers)',
-      'pi.diagnostics': 'Diagnostics (self-check and probe feedback)',
-      'overview.healthLoading': 'Reading account health…',
-      'overview.healthNoChannel': 'Account health unavailable (no data channel) — open Cost & health for diagnostics',
       'overview.healthDisabled': 'Health layer is off — account health is not used for routing; enable it in Cost & health.',
-      'overview.healthLine': '{accounts} accounts · {cooling} cooling down — open account health',
-      'overview.healthRetry': 'Retry', 'overview.errorLastOk': 'Last success: {time}', 'overview.defaultEffortLine': 'Default strength: {name}', 'overview.change': 'Change',
-      'overview.factLine': '{chains} chains · {accounts} accounts · {strategy}',
-      'status.builtinDefault': 'built-in balanced default', 'status.autoDiscovery': 'auto-discovery',
-      'star.link': 'Star on GitHub',
-      'pi.loading': 'Reading your configured models…',
-      'pi.empty': 'No configured models found yet — add one on Settings → Models.',
-      'pi.providers': 'Providers', 'pi.models': 'Available models',
-      'pi.providerNames': 'Found: {names}',
-      'pi.smartTag': 'Smart Gateway (smart routing, not a standalone model provider)',
-      'pi.maybeFree': 'Possibly free models (broad match — better to over-list than miss):',
-      'pi.freeCount': '{n} possibly free',
+      'pi.models': 'Available models',
       'pi.probeBtn': 'Re-probe these models (auto-checked once; force refresh)',
-      'pi.noMaybeFree': 'No possibly-free models found',
-      'pi.otherModels': 'Other registered models ({n}) — expand to view',
-      'pi.availableTag': 'available (verified)', 'pi.unknownTag': 'billing unconfirmed',
-      'pi.freeConfirmedTag': 'confirmed free', 'pi.freePossibleTag': 'possibly free (unverified)',
-      'pi.freeModelsHint': 'Status comes from real usage: "available" only with enough success samples; otherwise "billing unconfirmed" (not "unavailable"). All entries stay listed regardless.',
-      'pi.otherProvidersHint': 'Free models and availability from Trae / Qoder / WorkBuddy and other plugins are managed by those plugins, not marked here.',
       'preset.pick': 'How should it choose? Tap one (change anytime)',
-      'preset.balanced': '⚖ Balanced', 'preset.balancedSub': 'Reliable and thrifty — good for most people',
-      'preset.cost': '💰 Save money', 'preset.costSub': 'Prefer the cheapest models',
-      'preset.speed': '⚡ Be fast', 'preset.speedSub': 'Prefer the quickest models',
-      'preset.legacy': '🧩 Legacy', 'preset.legacySub': 'Keep the old behavior and original routing logic',
-      'preset.applying': 'Saving your choice…',
+      'preset.balanced': '⚖ Balanced',
+      'preset.cost': '💰 Save money',
+      'preset.speed': '⚡ Be fast',
+      'preset.legacy': '🧩 Legacy',
       'preset.applied': 'Switched to "{name}" — live now',
       'virtualModel.balanced': 'Balanced', 'virtualModel.cost': 'Economy',
       'virtualModel.speed': 'Efficient', 'virtualModel.smart': 'Smart',
@@ -5284,8 +4109,8 @@ const en = {
       'advancedParams.saveFailed': 'Save failed, please retry',
       'virtualEffort.auto': 'Auto', 'virtualEffort.off': 'Off', 'virtualEffort.low': 'Low',
       'virtualEffort.medium': 'Medium', 'virtualEffort.high': 'High', 'virtualEffort.max': 'Max',
-      'defaultEffort.title': 'Virtual model reasoning effort', 'defaultEffort.label': 'Default effort',
-      'defaultEffort.autoOption': 'Auto (Recommended)', 'defaultEffort.help': 'Recommended: keep Auto so the system decides dynamically from the selected virtual model and task content. Manual levels (Off/Low/Medium/High/Max) remain selectable but override automatic judgment.',
+      'defaultEffort.label': 'Default effort',
+      'defaultEffort.autoOption': 'Auto (Recommended)',
       'chains.cardTitle': 'Chains (model fallback order)',
       'chains.discoveryTitle': 'Discovered models', 'chains.discoveryExplain': 'Models are discovered and ordered automatically. Uncheck a model to exclude it.', 'chains.discoveryLoading': 'Reading the model catalog…', 'chains.discoveryUnavailable': 'The model catalog is unavailable right now; nothing was guessed.', 'chains.discoveryEmpty': 'No usable model discovered yet.', 'chains.discoveryCount': '{n} model(s) discovered', 'chains.modelToggle': 'Enable model {model}', 'chains.resetAll': 'Reset to all enabled', 'chains.resetDone': 'Reset: every discovered model is enabled again', 'chains.legacyNotice': 'A legacy manual chain is configured; saving or resetting switches to automatic discovery.',
             'chains.biasHint': 'Cost/speed bias is controlled by the ranking strategy in “Account pool + selection” above; this list is only the fallback order.',
@@ -5357,23 +4182,10 @@ const en = {
       'routing.source.auto': 'Auto-derived', 'routing.source.user': 'Manual', 'routing.source.mixed': 'Mixed',
       'routing.tag.reasoning': 'Reasoning', 'routing.tag.multimodal': 'Multimodal',
       'routing.tag.tool': 'Tool', 'routing.tag.longctx': 'Long context', 'routing.tag.general': 'General',
-      'cost.title': 'Cost & health',
-      'cost.plainExplain': 'Spend comes from the real Host ledger — no invented numbers.',
       'cost.detailLoading': 'Loading detail…',
       'cost.detailTitle': 'Per-call detail ({n} records, newest first)',
       'cost.expandAll': 'Show all {n} calls',
-      'cost.overviewTitle': 'Overview',
       'cost.overviewLine': '{total} · {n} calls · saved {savings}',
-      'cost.statTotal': 'Total spend',
-      'cost.statFreeRatio': 'Free ratio',
-       'cost.statHealthAccounts': 'Available accounts',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': 'Last success: {time}',
-      'cost.statReadFailed': 'Read failed: {reason}',
-      'cost.refreshing': 'Refreshing…',
-      'cost.statHealthDisabled': 'Health layer is off',
-      'cost.statHealthNoChannel': 'Health channel unavailable',
-      'cost.statHealthEmpty': 'No account data',
       'cost.loading': 'Reading spend…', 'cost.loadFailed': 'Could not read spend: {reason}',
       'cost.detailBlock': 'Detailed data ({n} records)',
       'cost.detailNone': 'No calls recorded yet',
@@ -5389,39 +4201,22 @@ const en = {
       'cost.savingsValue': '~{usd} (estimated)',
       'cost.noComparable': 'No comparable price',
       'health.title': 'Account health / cooldown', 'health.id': 'Account', 'health.provider': 'Route',
-      'health.accountSummary': 'Accounts {n} · cooling {k}', 'health.routeSummary': 'Routes {m} · degraded {j}',
-      'health.accountModels': 'Models: {models}', 'health.accountRemain': 'Cooldown left {remain}',
-      'health.health': 'Health', 'health.coolReason': 'Cool reason', 'health.usage': 'Attempts', 'health.empty': 'No data yet.',
-      'health.plainExplain': 'From the live registry; zero samples read "No data yet" — never a fake green.',
-      'health.loading': 'Reading account health…',
-      'health.noChannel': 'The settings page has no account-health channel yet, so real state cannot be shown (the Host may already have records). Diagnostics below help locate it.',
-      'health.disabledExplain': 'The health layer is switched off: any one of health:false, health.enabled:false or ranking.health.enabled:false disables it. While off, no health judgement is made — stated plainly here instead of pretending everything is fine.',
       'health.state': 'State', 'health.stateUnknown': 'No data yet', 'health.stateActive': 'Healthy',
-      'health.stateCooling': 'Cooling down', 'health.stateHalfOpen': 'Half-open, awaiting check', 'health.streak': 'Fail streak', 'health.samples': 'Success / failure',
-      'health.implicit': '(auto-derived)', 'health.model': 'Model', 'health.tier': 'Billing tier',
-      'health.billing': 'Pricing', 'health.billingHint': 'Free labels are measured / declared / untested; zero samples read \"No data yet\" and weak signals are never called confirmed.',
+      'health.stateCooling': 'Cooling down', 'health.stateHalfOpen': 'Half-open, awaiting check',
       'health.freeDeclared': 'Declared free (multiplier 0)',
       'health.freeWeak': 'Possibly free (untested)', 'health.freeNone': 'No data yet',
-      'health.confidence': 'Confidence',
-      'health.snapshotAt': 'Snapshot {time}', 'health.refresh': 'Read again',
-      'health.refreshing': 'Reading…', 'health.noSamples': 'No samples yet',
-      'health.confHigh': 'High', 'health.confMedium': 'Medium', 'health.confLow': 'Low', 'health.confUnknown': 'Unknown',
-      'health.lastSeen': 'Last success {ok} · last failure {fail}', 'health.never': 'none',
-      'health.soon': 'expiring soon',
-      'health.durationHour': '{h} h {m} min', 'health.durationMinute': '{m} min {s} s',
-      'health.durationSecond': '{s} s',
-      'health.tierFree': 'Free', 'health.tierMetered': 'Metered', 'health.tierUnknown': 'Unknown',
+      'health.refreshing': 'Reading…',
       'health.healthHealthy': 'Healthy', 'health.healthDegraded': 'Degraded',
       'health.healthDeprecated': 'Deprecated', 'health.healthUnknown': 'No data yet',
       'error.saveFailed': 'Save failed, please retry.',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
-      'costPill.cardTitle': 'Conversation cost display', 'costPill.cardHelp': 'Turn it on, then look beside the input box in the conversation for the estimate. Clearing statistics only resets the start marker; the full ledger is kept. No restart needed.',
-      'modelPicker.title': 'Conversation model picker', 'modelPicker.hideOthers': 'Show only the Smart provider', 'modelPicker.hideOthersHelp': 'When on, the composer and /model popup list only Smart models. Other providers stay configured and keep routing and cost accounting. Off by default.',
-      'costPill.enabled': 'Show estimated total', 'costPill.enabledHelp': 'Off by default; once checked, look beside the conversation input for the accumulated estimate (position below).',
-      'costPill.position': 'Display position', 'costPill.positionHelp': 'Conversation slot for the pill; compact input-right by default.',
+      'costPill.cardTitle': 'Conversation cost display',
+      'modelPicker.hideOthers': 'Show only the Smart provider',
+      'costPill.enabled': 'Show estimated total',
+      'costPill.position': 'Display position',
       'costPill.pos.conversation.input.right': 'Input right (compact)', 'costPill.pos.conversation.session.header.utilities': 'Session header utilities', 'costPill.pos.conversation.input.dock': 'Input dock',
       'costPill.refreshMs': 'Auto-refresh interval (ms)', 'costPill.refreshMsHelp': 'Default 60000 ms; enter 0 to disable auto-refresh. Manual refresh stays available. Valid minimum 1000 ms.', 'costPill.refreshInvalid': 'Enter 0 or at least 1000 ms.',
-      'costPill.monitor': 'Monitor', 'costPill.autoRefresh': 'Auto-refresh', 'costPill.refreshNow': 'Refresh now', 'costPill.compactHint': 'Click for details and refresh',
+      'costPill.monitor': 'Monitor', 'costPill.refreshNow': 'Refresh now', 'costPill.compactHint': 'Click for details and refresh',
       'costPill.since': 'Statistics start: {since}', 'costPill.noSince': 'Statistics start: all history',
       'statsReset.title': 'Reclaim statistics data', 'statsReset.help': 'Reclaims statistics storage only; routing, capabilities and health are untouched.', 'statsReset.preview': 'Preview archivable shards', 'statsReset.cacheOnly': 'Clear caches only', 'statsReset.previewLine': '{files} shard(s), about {bytes} bytes, retention floor {floor} day(s)', 'statsReset.doneLine': 'Processed {files} file(s), reclaimed {bytes} bytes', 'statsReset.failedLine': 'Reclaim incomplete: {error}', 'statsReset.confirm': 'Confirm reclaim', 'statsReset.impact': 'Each archive is verified first; failures never affect in-flight requests.',
       'costPill.clear': 'Restart statistics from now', 'costPill.clearConfirm': 'This only sets a new start marker; the cost ledger is never deleted. Continue?',
@@ -5447,7 +4242,6 @@ const en = {
       'routing.summaryReadFailed': 'Read failed · current routing cannot be confirmed',
       'routing.summaryDiscovering': 'Discovering · confirming fallback chain',
       'cost.layerDetail': 'Detailed data',
-      'cost.layerHealth': 'Account health & billing',
       'ranking.w.cost': 'Cost',
       'ranking.w.speed': 'Speed',
       'ranking.w.tier': 'Tier',
@@ -5481,7 +4275,6 @@ const de = {
       'pure.loading': 'Konto wird gelesen…', 'pure.callsLine': '{calls} Aufrufe · {free} % kostenlos', 'pure.since': 'seit {day}', 'pure.statsDetail': 'Statistikdetails', 'pure.providerBreakdown': 'Nach Anbieter', 'pure.calls': 'Aufrufe', 'pure.avgPrice': 'Ø-Preis', 'pure.free': 'Kostenlos', 'pure.paid': 'Bezahlt', 'pure.failed': 'Fehlgeschlagen', 'pure.status': 'Status', 'pure.noRows': 'Noch keine Daten', 'pure.cooldown': 'Abklingzeit', 'pure.lastOk': 'Letzter Erfolg', 'pure.detailLoading': 'Details werden geladen…', 'pure.model': 'Modell',
       'action.save': 'Speichern',
       'action.saved': 'Gespeichert – sofort aktiv, kein Neustart nötig',
-      'action.refresh': 'Aktualisieren',
       'action.retry': 'Erneut versuchen',
       'action.confirmDelete': 'Wirklich löschen?',
       'card.unsaved': '● Ungespeichert',
@@ -5489,8 +4282,6 @@ const de = {
       'tab.unsavedGuard': 'Sie haben ungespeicherte Änderungen – trotzdem wechseln?',
       'tab.switchAnyway': 'Wechseln (Änderungen verwerfen)', 'tab.stayHere': 'Hier bleiben',
       'tab.stayHere': 'Auf dieser Seite bleiben',
-      'status.yes': 'Ja',
-      'status.no': 'Nein',
       'advanced.title': '⚙ Detaileinstellungen (hier feinjustieren – alles Dropdowns und Schaltflächen, kein Code)',
       'action.addChain': '+ Modellgruppe hinzufügen',
 'action.delete': 'Entfernen',
@@ -5551,47 +4342,14 @@ const de = {
       'ranking.tierLow': 'Backups zuerst verbrauchen',
       'ranking.priorityHard': 'Strenge Reihenfolge (höhere Stufe zuerst)',
       'ranking.prioritySoft': 'Nur als Entscheidungshilfe bei Gleichstand',
-      'hero.configured': 'Smart-Routing verwendet Ihre gespeicherte Einstellung',
-      'hero.configuredExplain': 'Auswahl nach dem Stil „{strategy}“ – bei Ausfall eines Modells wird automatisch gewechselt.',
-      'hero.defaultTitle': 'Smart-Routing verwendet den integrierten Standard (ausgewogen)',
-      'hero.defaultExplain': 'Sie haben noch keine Strategie gewählt, daher gilt der integrierte Ausgleichsstandard: Kandidatenmodelle werden nach Aufgabe gewählt und dann untereinander ausgeglichen. Mit einem Button wechseln Sie die Strategie.',
-      'pi.available': 'Modelle, die Sie bereits in DSH konfiguriert haben',
-      'pi.availableN': 'Erkannte Modelle ({models} Modelle / {providers} Anbieter)',
-      'pi.diagnostics': 'Diagnose (Selbstprüfung und Proben-Feedback)',
-      'overview.healthLoading': 'Kontozustand wird gelesen…',
-      'overview.healthNoChannel': 'Kontozustand nicht verfügbar (kein Datenkanal) – öffnen Sie „Kosten & Zustand“ für Diagnose',
       'overview.healthDisabled': 'Gesundheitsebene ist aus – Kontozustand wird nicht fürs Routing genutzt; in „Kosten & Zustand“ aktivierbar.',
-      'overview.healthLine': '{accounts} Konten · {cooling} in Abkühlung – Kontozustand öffnen',
-      'overview.healthRetry': 'Erneut versuchen', 'overview.errorLastOk': 'Letzter Erfolg: {time}', 'overview.defaultEffortLine': 'Standardstärke: {name}', 'overview.change': 'Ändern',
-      'overview.factLine': '{chains} Ketten · {accounts} Konten · {strategy}',
-      'status.builtinDefault': 'integrierter Ausgleichsstandard', 'status.autoDiscovery': 'automatische Erkennung',
-      'star.link': 'GitHub-Stern vergeben',
-      'pi.loading': 'Ihre konfigurierten Modelle werden gelesen…',
-      'pi.empty': 'Noch keine konfigurierten Modelle gefunden – fügen Sie eines unter Einstellungen → Modelle hinzu.',
-      'pi.providers': 'Anbieter',
       'pi.models': 'Verfügbare Modelle',
-      'pi.providerNames': 'Gefunden: {names}',
-      'pi.smartTag': 'Smart Gateway (Smart-Routing, kein eigenständiger Modell-Anbieter)',
-      'pi.maybeFree': 'Möglicherweise kostenlose Modelle (breite Suche – lieber zu viele als zu wenige):',
-      'pi.freeCount': '{n} möglicherweise kostenlos',
       'pi.probeBtn': 'Diese Modelle erneut prüfen (einmal automatisch geprüft; aktualisieren)',
-      'pi.noMaybeFree': 'Keine möglicherweise kostenlosen Modelle gefunden',
-      'pi.otherModels': 'Weitere registrierte Modelle ({n}) – aufklappen zum Ansehen',
-      'pi.availableTag': 'verfügbar (geprüft)',
-      'pi.unknownTag': 'Abrechnung unbestätigt',
-      'pi.freeConfirmedTag': 'nachweislich kostenlos',
-      'pi.freePossibleTag': 'möglicherweise kostenlos (ungeprüft)',
-      'pi.freeModelsHint': 'Der Status stammt aus echten Nutzungsdaten: „verfügbar“ nur bei ausreichend erfolgreichen Versuchen, sonst „Abrechnung unbestätigt“ (nicht „nicht verfügbar“). Alle Einträge bleiben unabhängig vom Status gelistet.',
-      'pi.otherProvidersHint': 'Kostenlose Modelle und Verfügbarkeit von Trae / Qoder / WorkBuddy und anderen Plugins werden von diesen Plugins verwaltet und hier nicht markiert.',
       'preset.pick': 'Wie soll ausgewählt werden? Einfach antippen (jederzeit änderbar)',
       'preset.balanced': '⚖ Ausgewogen',
-      'preset.balancedSub': 'Zuverlässig und sparsam – für die meisten geeignet',
       'preset.cost': '💰 Geld sparen',
-      'preset.costSub': 'Günstigste Modelle bevorzugen',
       'preset.speed': '⚡ Schnell sein',
-      'preset.speedSub': 'Schnellste Modelle bevorzugen',
-      'preset.legacy': '🧩 Kompatibel', 'preset.legacySub': 'Altes Verhalten und ursprüngliche Routing-Logik beibehalten',
-      'preset.applying': 'Ihre Auswahl wird gespeichert…',
+      'preset.legacy': '🧩 Kompatibel',
       'preset.applied': 'Auf „{name}“ umgestellt – sofort aktiv',
       'virtualModel.balanced': 'Ausgewogen', 'virtualModel.cost': 'Sparsam',
       'virtualModel.speed': 'Effizient', 'virtualModel.smart': 'Intelligent',
@@ -5631,8 +4389,8 @@ const de = {
       'advancedParams.saveFailed': 'Speichern fehlgeschlagen, bitte erneut versuchen',
       'virtualEffort.auto': 'Automatisch', 'virtualEffort.off': 'Aus', 'virtualEffort.low': 'Niedrig',
       'virtualEffort.medium': 'Mittel', 'virtualEffort.high': 'Hoch', 'virtualEffort.max': 'Maximal',
-      'defaultEffort.title': 'Denkaufwand des virtuellen Modells', 'defaultEffort.label': 'Standardaufwand',
-      'defaultEffort.autoOption': 'Automatisch (Empfohlen)', 'defaultEffort.help': 'Empfohlen: Automatisch belassen, damit das System dynamisch anhand des gewaehlten virtuellen Modells und des Aufgabeninhalts entscheidet. Manuelle Stufen (Aus/Niedrig/Mittel/Hoch/Maximal) bleiben waehlbar, ueberschreiben aber die automatische Entscheidung.',
+      'defaultEffort.label': 'Standardaufwand',
+      'defaultEffort.autoOption': 'Automatisch (Empfohlen)',
       'chains.cardTitle': 'Ketten (Reihenfolge der Modell-Fallbacks)',
       'chains.discoveryTitle': 'Erkannte Modelle', 'chains.discoveryExplain': 'Modelle werden automatisch erkannt und sortiert. Häkchen entfernen, um ein Modell auszuschließen.', 'chains.discoveryLoading': 'Modellkatalog wird gelesen…', 'chains.discoveryUnavailable': 'Der Modellkatalog ist derzeit nicht verfügbar; es wurde nichts erfunden.', 'chains.discoveryEmpty': 'Noch kein nutzbares Modell erkannt.', 'chains.discoveryCount': '{n} Modell(e) erkannt', 'chains.modelToggle': 'Modell {model} aktivieren', 'chains.resetAll': 'Alle wieder aktivieren', 'chains.resetDone': 'Zurückgesetzt: alle erkannten Modelle sind wieder aktiv', 'chains.legacyNotice': 'Eine alte manuelle Kette ist konfiguriert; Speichern oder Zurücksetzen schaltet auf automatische Erkennung um.',
             'chains.biasHint': 'Kosten-/Geschwindigkeits-Präferenz wird über die Ranking-Strategie in „Kontopool + Auswahl“ oben gesteuert; hier wird nur die Fallback-Reihenfolge festgelegt.',
@@ -5711,23 +4469,10 @@ const de = {
       'routing.source.auto': 'Automatisch abgeleitet', 'routing.source.user': 'Manuell', 'routing.source.mixed': 'Gemischt',
       'routing.tag.reasoning': 'Denken', 'routing.tag.multimodal': 'Multimodal',
       'routing.tag.tool': 'Werkzeug', 'routing.tag.longctx': 'Langer Kontext', 'routing.tag.general': 'Allgemein',
-      'cost.title': 'Kosten & Zustand',
-      'cost.plainExplain': 'Die Ausgaben stammen aus dem echten Host-Ledger – keine erfundenen Zahlen.',
       'cost.detailLoading': 'Details werden geladen…',
       'cost.detailTitle': 'Details pro Aufruf ({n} Einträge, neueste zuerst)',
       'cost.expandAll': 'Alle {n} Aufrufe anzeigen',
-      'cost.overviewTitle': 'Übersicht',
       'cost.overviewLine': '{total} · {n} Aufrufe · gespart {savings}',
-      'cost.statTotal': 'Gesamtausgaben',
-      'cost.statFreeRatio': 'Kostenlos-Anteil',
-       'cost.statHealthAccounts': 'Verfügbare Konten',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': 'Letzter Erfolg: {time}',
-      'cost.statReadFailed': 'Lesen fehlgeschlagen: {reason}',
-      'cost.refreshing': 'Aktualisiere…',
-      'cost.statHealthDisabled': 'Gesundheitsschicht deaktiviert',
-      'cost.statHealthNoChannel': 'Gesundheitskanal nicht verfügbar',
-      'cost.statHealthEmpty': 'Keine Kontodaten',
       'cost.loading': 'Ausgaben werden gelesen…',
       'cost.loadFailed': 'Ausgaben konnten nicht gelesen werden: {reason}',
       'cost.detailBlock': 'Detaillierte Daten ({n} Einträge)',
@@ -5748,63 +4493,24 @@ const de = {
       'health.title': 'Kontozustand / Abkühlung',
       'health.id': 'Konto',
       'health.provider': 'Route',
-      'health.accountSummary': 'Konten {n} · in Abkühlung {k}',
-      'health.routeSummary': 'Routen {m} · herabgestuft {j}',
-      'health.accountModels': 'Modelle: {models}',
-      'health.accountRemain': 'Abkühlung noch {remain}',
-      'health.health': 'Zustand',
-      'health.coolReason': 'Grund der Abkühlung',
-      'health.usage': 'Versuche',
-      'health.empty': 'Noch keine Daten.',
-      'health.plainExplain': 'Aus der aktuellen Registry; keine Stichproben bedeuten „Noch keine Daten“ – niemals ein falsches Grün.',
-      'health.loading': 'Kontozustand wird gelesen…',
-      'health.noChannel': 'Der Einstellungsseite fehlt noch der Datenkanal für den Kontozustand, daher kann der echte Zustand nicht angezeigt werden (der Host hat möglicherweise bereits Einträge). Die Diagnose unten hilft bei der Fehlersuche.',
-      'health.disabledExplain': 'Die Zustandsebene ist ausgeschaltet: health:false, health.enabled:false oder ranking.health.enabled:false genügt jeweils. Währenddessen wird keine Zustandsbewertung vorgenommen – das wird hier ausdrücklich gesagt, statt so zu tun, als sei alles in Ordnung.',
       'health.state': 'Zustand',
       'health.stateUnknown': 'Noch keine Daten',
       'health.stateActive': 'Gesund',
       'health.stateCooling': 'In Abkühlung',
       'health.stateHalfOpen': 'Halboffen, Prüfung ausstehend',
-      'health.streak': 'Fehlerserie',
-      'health.samples': 'Erfolg / Fehler',
-      'health.implicit': '(automatisch abgeleitet)',
-      'health.model': 'Modell',
-      'health.tier': 'Abrechnungsstufe',
-      'health.billing': 'Preisgestaltung',
-      'health.billingHint': 'Kostenlos-Kennzeichnungen sind gemessen / deklariert / ungeprüft; keine Stichproben bedeuten „Noch keine Daten“, und schwache Hinweise werden nie als bestätigt ausgegeben.',
       'health.freeDeclared': 'Deklariert kostenlos (Faktor 0)',
       'health.freeWeak': 'Möglicherweise kostenlos (ungeprüft)',
       'health.freeNone': 'Noch keine Daten',
-      'health.confidence': 'Konfidenz',
-      'health.snapshotAt': 'Momentaufnahme {time}',
-      'health.refresh': 'Erneut lesen',
       'health.refreshing': 'Wird gelesen…',
-      'health.noSamples': 'Noch keine Stichproben',
-      'health.confHigh': 'Hoch',
-      'health.confMedium': 'Mittel',
-      'health.confLow': 'Niedrig',
-      'health.confUnknown': 'Unbekannt',
-      'health.lastSeen': 'Letzter Erfolg {ok} · letzter Fehler {fail}',
-      'health.never': 'keine',
-      'health.soon': 'läuft bald ab',
-      'health.durationHour': '{h} Std. {m} Min.',
-      'health.durationMinute': '{m} Min. {s} Sek.',
-      'health.durationSecond': '{s} Sek.',
-      'health.tierFree': 'Kostenlos',
-      'health.tierMetered': 'Verbrauchsabhängig',
-      'health.tierUnknown': 'Unbekannt',
       'health.healthHealthy': 'Gesund',
       'health.healthDegraded': 'Herabgestuft',
       'health.healthDeprecated': 'Veraltet',
       'health.healthUnknown': 'Noch keine Daten',
       'error.saveFailed': 'Speichern fehlgeschlagen, bitte erneut versuchen.',
       'costPill.cardTitle': 'Kostenanzeige im Gespräch',
-      'modelPicker.title': 'Modellauswahl im Gespräch', 'modelPicker.hideOthers': 'Nur den Smart-Anbieter anzeigen', 'modelPicker.hideOthersHelp': 'Wenn aktiv, listen Eingabefeld und /model-Popup nur Smart-Modelle. Andere Anbieter bleiben konfiguriert und nehmen weiter an Routing und Kostenabrechnung teil. Standardmäßig aus.',
-      'costPill.cardHelp': 'Aktivieren Sie die Anzeige und sehen Sie die Schätzung neben dem Eingabefeld im Gespräch. Das Zurücksetzen der Statistik setzt nur den Startmarkierer zurück; das vollständige Ledger bleibt erhalten. Kein Neustart nötig.',
+      'modelPicker.hideOthers': 'Nur den Smart-Anbieter anzeigen',
       'costPill.enabled': 'Geschätzte Gesamtsumme anzeigen',
-      'costPill.enabledHelp': 'Standardmäßig aus; nach dem Aktivieren sehen Sie die aufgelaufene Schätzung neben der Eingabe (Position unten wählbar).',
       'costPill.position': 'Anzeigeposition',
-      'costPill.positionHelp': 'Gesprächs-Slot für die Anzeige; standardmäßig kompakt rechts neben der Eingabe.',
       'costPill.pos.conversation.input.right': 'Rechts der Eingabe (kompakt)',
       'costPill.pos.conversation.session.header.utilities': 'Symbole in der Sitzungskopfzeile',
       'costPill.pos.conversation.input.dock': 'Eingabe-Dock (vollbreit)',
@@ -5812,7 +4518,6 @@ const de = {
       'costPill.refreshMsHelp': 'Standard 60000 ms; 0 eingeben, um die automatische Aktualisierung zu deaktivieren. Manuelles Aktualisieren bleibt möglich. Mindestens 1000 ms gültig.',
       'costPill.refreshInvalid': '0 oder mindestens 1000 ms eingeben.',
       'costPill.monitor': 'Überwachung',
-      'costPill.autoRefresh': 'Automatisch aktualisieren',
       'costPill.refreshNow': 'Jetzt aktualisieren', 'costPill.compactHint': 'Klicken für Details und Aktualisierung',
       'costPill.since': 'Statistikbeginn: {since}',
       'costPill.noSince': 'Statistikbeginn: gesamter Verlauf',
@@ -5841,7 +4546,6 @@ const de = {
       'routing.summaryReadFailed': 'Lesefehler · aktueller Routing-Status nicht bestätigt',
       'routing.summaryDiscovering': 'Automatische Erkennung · Fallback-Kette wird geprüft',
       'cost.layerDetail': 'Detaildaten',
-      'cost.layerHealth': 'Kontostatus & Abrechnung',
       'ranking.w.cost': 'Kosten',
       'ranking.w.speed': 'Geschwindigkeit',
       'ranking.w.tier': 'Stufe',
@@ -5875,7 +4579,6 @@ const es = {
       'pure.loading': 'Leyendo el registro…', 'pure.callsLine': '{calls} llamadas · {free}% gratis', 'pure.since': 'desde {day}', 'pure.statsDetail': 'Detalle de estadísticas', 'pure.providerBreakdown': 'Por proveedor', 'pure.calls': 'Llamadas', 'pure.avgPrice': 'Precio medio', 'pure.free': 'Gratis', 'pure.paid': 'De pago', 'pure.failed': 'Fallidas', 'pure.status': 'Estado', 'pure.noRows': 'Aún no hay datos', 'pure.cooldown': 'Enfriamiento', 'pure.lastOk': 'Último éxito', 'pure.detailLoading': 'Cargando detalles…', 'pure.model': 'Modelo',
       'action.save': 'Guardar',
       'action.saved': 'Guardado: activo al instante, sin reiniciar',
-      'action.refresh': 'Actualizar',
       'action.retry': 'Reintentar',
       'action.confirmDelete': '¿Eliminar de verdad?',
       'card.unsaved': '● Sin guardar',
@@ -5883,8 +4586,6 @@ const es = {
       'tab.unsavedGuard': 'Tienes cambios sin guardar. ¿Cambiar de página de todos modos?',
       'tab.switchAnyway': 'Cambiar (descartar cambios)', 'tab.stayHere': 'Quedarme aquí',
       'tab.stayHere': 'Quedarse aquí',
-      'status.yes': 'Sí',
-      'status.no': 'No',
       'advanced.title': '⚙ Ajustes detallados (ajusta aquí: todo son menús y botones, sin código)',
 'action.delete': 'Eliminar',
       'action.addChain': '+ Añadir grupo de modelos',
@@ -5945,47 +4646,14 @@ const es = {
       'ranking.tierLow': 'Consumir primero los respaldos',
       'ranking.priorityHard': 'Orden estricto (primero el nivel superior)',
       'ranking.prioritySoft': 'Solo como desempate',
-      'hero.configured': 'El enrutamiento inteligente usa tu ajuste guardado',
-      'hero.configuredExplain': 'Elige con el estilo «{strategy}»: si un modelo falla, cambia automáticamente.',
-      'hero.defaultTitle': 'El enrutamiento inteligente usa el equilibrado integrado',
-      'hero.defaultExplain': 'Aún no has elegido una estrategia, así que se aplica el equilibrado integrado: selecciona candidatos según la tarea y equilíbralos. Pulsa un botón para cambiar.',
-      'pi.available': 'Modelos que ya configuraste en DSH',
-      'pi.availableN': 'Modelos reconocidos ({models} modelos / {providers} proveedores)',
-      'pi.diagnostics': 'Diagnóstico (autocomprobación y resultados de sondeo)',
-      'overview.healthLoading': 'Leyendo el estado de las cuentas…',
-      'overview.healthNoChannel': 'Estado de cuentas no disponible (sin canal de datos): abre «Coste y estado» para diagnosticar',
       'overview.healthDisabled': 'La capa de salud está desactivada: no se usa para el enrutado; actívala en «Coste y estado».',
-      'overview.healthLine': '{accounts} cuentas · {cooling} en enfriamiento: abrir estado de cuentas',
-      'overview.healthRetry': 'Reintentar', 'overview.errorLastOk': 'Último éxito: {time}', 'overview.defaultEffortLine': 'Fuerza predeterminada: {name}', 'overview.change': 'Cambiar',
-      'overview.factLine': '{chains} cadenas · {accounts} cuentas · {strategy}',
-      'status.builtinDefault': 'equilibrado integrado', 'status.autoDiscovery': 'detección automática',
-      'star.link': 'Dar una estrella en GitHub',
-      'pi.loading': 'Leyendo tus modelos configurados…',
-      'pi.empty': 'Aún no hay modelos configurados: añade uno en Ajustes → Modelos.',
-      'pi.providers': 'Proveedores',
       'pi.models': 'Modelos disponibles',
-      'pi.providerNames': 'Encontrados: {names}',
-      'pi.smartTag': 'Smart Gateway (enrutamiento inteligente, no un proveedor de modelos independiente)',
-      'pi.maybeFree': 'Modelos posiblemente gratuitos (búsqueda amplia: mejor incluir de más que olvidar):',
-      'pi.freeCount': '{n} posiblemente gratis',
       'pi.probeBtn': 'Volver a sondear estos modelos (ya se comprobaron una vez; forzar actualización)',
-      'pi.noMaybeFree': 'No se encontraron modelos posiblemente gratuitos',
-      'pi.otherModels': 'Otros modelos registrados ({n}): despliega para verlos',
-      'pi.availableTag': 'disponible (verificado)',
-      'pi.unknownTag': 'facturación sin confirmar',
-      'pi.freeConfirmedTag': 'gratis confirmado',
-      'pi.freePossibleTag': 'posiblemente gratis (sin verificar)',
-      'pi.freeModelsHint': 'El estado procede del uso real: «disponible» solo con suficientes muestras correctas; si no, «facturación sin confirmar» (no «no disponible»). Todas las entradas se mantienen en la lista.',
-      'pi.otherProvidersHint': 'Los modelos gratuitos y su disponibilidad de Trae / Qoder / WorkBuddy y otros plugins los gestionan esos plugins; no se marcan aquí.',
       'preset.pick': '¿Cómo quieres que elija? Pulsa uno (puedes cambiarlo cuando quieras)',
       'preset.balanced': '⚖ Equilibrado',
-      'preset.balancedSub': 'Fiable y económico: va bien para la mayoría',
       'preset.cost': '💰 Ahorrar',
-      'preset.costSub': 'Preferir los modelos más baratos',
       'preset.speed': '⚡ Ir rápido',
-      'preset.speedSub': 'Preferir los modelos más rápidos',
-      'preset.legacy': '🧩 Compatible', 'preset.legacySub': 'Mantener el comportamiento anterior y la lógica original',
-      'preset.applying': 'Guardando tu elección…',
+      'preset.legacy': '🧩 Compatible',
       'preset.applied': 'Cambiado a «{name}»: activo ahora',
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Económico',
       'virtualModel.speed': 'Eficiente', 'virtualModel.smart': 'Inteligente',
@@ -6025,8 +4693,8 @@ const es = {
       'advancedParams.saveFailed': 'No se pudo guardar; vuelve a intentarlo',
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desactivado', 'virtualEffort.low': 'Bajo',
       'virtualEffort.medium': 'Medio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
-      'defaultEffort.title': 'Nivel de razonamiento del modelo virtual', 'defaultEffort.label': 'Nivel predeterminado',
-      'defaultEffort.autoOption': 'Automático (Recomendado)', 'defaultEffort.help': 'Recomendado: mantener Automático para que el sistema decida dinámicamente según el modelo virtual elegido y el contenido de la tarea. Los niveles manuales (Desactivado/Bajo/Medio/Alto/Máximo) siguen disponibles, pero sustituyen la decisión automática.',
+      'defaultEffort.label': 'Nivel predeterminado',
+      'defaultEffort.autoOption': 'Automático (Recomendado)',
       'chains.cardTitle': 'Cadenas (orden de respaldo de modelos)',
       'chains.discoveryTitle': 'Modelos detectados', 'chains.discoveryExplain': 'Los modelos se detectan y ordenan automáticamente. Desmarca un modelo para excluirlo.', 'chains.discoveryLoading': 'Leyendo el catálogo de modelos…', 'chains.discoveryUnavailable': 'El catálogo de modelos no está disponible ahora; no se inventó nada.', 'chains.discoveryEmpty': 'Aún no se ha detectado ningún modelo utilizable.', 'chains.discoveryCount': '{n} modelo(s) detectado(s)', 'chains.modelToggle': 'Activar el modelo {model}', 'chains.resetAll': 'Restablecer todo activado', 'chains.resetDone': 'Restablecido: todos los modelos detectados vuelven a estar activos', 'chains.legacyNotice': 'Hay una cadena manual antigua configurada; guardar o restablecer cambia a la detección automática.',
             'chains.biasHint': 'El sesgo de coste/velocidad se controla con la estrategia de clasificación en «Grupo de cuentas + selección» más arriba; aquí solo se define el orden de respaldo.',
@@ -6105,23 +4773,10 @@ const es = {
       'routing.source.auto': 'Derivado automáticamente', 'routing.source.user': 'Manual', 'routing.source.mixed': 'Mixto',
       'routing.tag.reasoning': 'Razonamiento', 'routing.tag.multimodal': 'Multimodal',
       'routing.tag.tool': 'Herramienta', 'routing.tag.longctx': 'Contexto largo', 'routing.tag.general': 'General',
-      'cost.title': 'Coste y estado',
-      'cost.plainExplain': 'El gasto viene del registro real del Host: no hay cifras inventadas.',
       'cost.detailLoading': 'Cargando detalles…',
       'cost.detailTitle': 'Detalle por llamada ({n} registros, más recientes primero)',
       'cost.expandAll': 'Mostrar las {n} llamadas',
-      'cost.overviewTitle': 'Resumen',
       'cost.overviewLine': '{total} · {n} llamadas · ahorrado {savings}',
-      'cost.statTotal': 'Gasto total',
-      'cost.statFreeRatio': 'Proporción gratuita',
-       'cost.statHealthAccounts': 'Cuentas disponibles',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': 'Último éxito: {time}',
-      'cost.statReadFailed': 'Lectura fallida: {reason}',
-      'cost.refreshing': 'Actualizando…',
-      'cost.statHealthDisabled': 'Capa de salud desactivada',
-      'cost.statHealthNoChannel': 'Canal de salud no disponible',
-      'cost.statHealthEmpty': 'Sin datos de cuentas',
       'cost.loading': 'Leyendo el gasto…',
       'cost.loadFailed': 'No se pudo leer el gasto: {reason}',
       'cost.detailBlock': 'Datos detallados ({n} registros)',
@@ -6142,63 +4797,24 @@ const es = {
       'health.title': 'Estado de cuentas / enfriamiento',
       'health.id': 'Cuenta',
       'health.provider': 'Ruta',
-      'health.accountSummary': 'Cuentas {n} · en enfriamiento {k}',
-      'health.routeSummary': 'Rutas {m} · degradadas {j}',
-      'health.accountModels': 'Modelos: {models}',
-      'health.accountRemain': 'Enfriamiento restante {remain}',
-      'health.health': 'Estado',
-      'health.coolReason': 'Motivo de enfriamiento',
-      'health.usage': 'Intentos',
-      'health.empty': 'Aún no hay datos.',
-      'health.plainExplain': 'Del registro activo: sin muestras significa «Aún no hay datos», nunca un verde falso.',
-      'health.loading': 'Leyendo el estado de las cuentas…',
-      'health.noChannel': 'La página de ajustes aún no tiene canal de estado de cuentas, así que no se puede mostrar el estado real (el Host puede tener registros). El diagnóstico de abajo ayuda a localizarlo.',
-      'health.disabledExplain': 'La capa de estado está desactivada: basta health:false, health.enabled:false o ranking.health.enabled:false. Mientras esté off no se emite ningún juicio de estado; se dice claramente aquí en lugar de fingir que todo va bien.',
       'health.state': 'Estado',
       'health.stateUnknown': 'Aún no hay datos',
       'health.stateActive': 'Saludable',
       'health.stateCooling': 'En enfriamiento',
       'health.stateHalfOpen': 'Semicerrado, a la espera de comprobación',
-      'health.streak': 'Racha de fallos',
-      'health.samples': 'Aciertos / fallos',
-      'health.implicit': '(derivado automáticamente)',
-      'health.model': 'Modelo',
-      'health.tier': 'Nivel de facturación',
-      'health.billing': 'Precios',
-      'health.billingHint': 'Las etiquetas de gratuidad son medidas / declaradas / sin probar; sin muestras se lee «Aún no hay datos» y nunca se llama confirmado a una señal débil.',
       'health.freeDeclared': 'Declarado gratis (multiplicador 0)',
       'health.freeWeak': 'Posiblemente gratis (sin probar)',
       'health.freeNone': 'Aún no hay datos',
-      'health.confidence': 'Confianza',
-      'health.snapshotAt': 'Instantánea {time}',
-      'health.refresh': 'Leer de nuevo',
       'health.refreshing': 'Leyendo…',
-      'health.noSamples': 'Aún no hay muestras',
-      'health.confHigh': 'Alta',
-      'health.confMedium': 'Media',
-      'health.confLow': 'Baja',
-      'health.confUnknown': 'Desconocida',
-      'health.lastSeen': 'Último acierto {ok} · último fallo {fail}',
-      'health.never': 'ninguno',
-      'health.soon': 'caduca pronto',
-      'health.durationHour': '{h} h {m} min',
-      'health.durationMinute': '{m} min {s} s',
-      'health.durationSecond': '{s} s',
-      'health.tierFree': 'Gratis',
-      'health.tierMetered': 'Por consumo',
-      'health.tierUnknown': 'Desconocido',
       'health.healthHealthy': 'Saludable',
       'health.healthDegraded': 'Degradado',
       'health.healthDeprecated': 'Obsoleto',
       'health.healthUnknown': 'Aún no hay datos',
       'error.saveFailed': 'No se pudo guardar; inténtalo de nuevo.',
       'costPill.cardTitle': 'Visualización de coste en la conversación',
-      'modelPicker.title': 'Selector de modelo de la conversación', 'modelPicker.hideOthers': 'Mostrar solo el proveedor Smart', 'modelPicker.hideOthersHelp': 'Si se activa, el cuadro de entrada y la ventana /model solo listan modelos Smart. Los demás proveedores siguen configurados y participando en el enrutado y el coste. Desactivado por defecto.',
-      'costPill.cardHelp': 'Actívala y mira junto al cuadro de entrada de la conversación para ver la estimación. Reiniciar las estadísticas solo restablece el marcador de inicio; el registro completo se conserva. Sin reinicio.',
+      'modelPicker.hideOthers': 'Mostrar solo el proveedor Smart',
       'costPill.enabled': 'Mostrar total estimado',
-      'costPill.enabledHelp': 'Desactivado por defecto; al activarlo verás el total acumulado junto a la entrada (posición más abajo).',
       'costPill.position': 'Posición de visualización',
-      'costPill.positionHelp': 'Espacio de la conversación donde se muestra; por defecto compacto a la derecha de la entrada.',
       'costPill.pos.conversation.input.right': 'Derecha de la entrada (compacto)',
       'costPill.pos.conversation.session.header.utilities': 'Utilidades de la cabecera de sesión',
       'costPill.pos.conversation.input.dock': 'Dock de entrada (ancho completo)',
@@ -6206,7 +4822,6 @@ const es = {
       'costPill.refreshMsHelp': 'Por defecto 60000 ms; introduce 0 para desactivar la actualización automática. La actualización manual sigue disponible. Mínimo válido: 1000 ms.',
       'costPill.refreshInvalid': 'Introduce 0 o al menos 1000 ms.',
       'costPill.monitor': 'Supervisión',
-      'costPill.autoRefresh': 'Actualización automática',
       'costPill.refreshNow': 'Actualizar ahora', 'costPill.compactHint': 'Haz clic para ver detalles y actualizar',
       'costPill.since': 'Inicio de estadísticas: {since}',
       'costPill.noSince': 'Inicio de estadísticas: todo el historial',
@@ -6235,7 +4850,6 @@ const es = {
       'routing.summaryReadFailed': 'Error de lectura · no se puede confirmar el enrutamiento actual',
       'routing.summaryDiscovering': 'Descubriendo automáticamente · confirmando la cadena de respaldo',
       'cost.layerDetail': 'Datos detallados',
-      'cost.layerHealth': 'Salud de cuentas y facturación',
       'ranking.w.cost': 'Costo',
       'ranking.w.speed': 'Velocidad',
       'ranking.w.tier': 'Nivel',
@@ -6268,12 +4882,12 @@ const es = {
       'pure.stateReady': '{accounts} comptes prêts', 'pure.stateCooling': '{accounts} comptes · {cooling} en refroidissement',
       'pure.loading': 'Lecture du journal…', 'pure.callsLine': '{calls} appels · {free} % gratuits', 'pure.since': 'depuis {day}', 'pure.statsDetail': 'Détail des statistiques', 'pure.providerBreakdown': 'Par fournisseur', 'pure.calls': 'Appels', 'pure.avgPrice': 'Prix moyen', 'pure.free': 'Gratuit', 'pure.paid': 'Payant', 'pure.failed': 'Échecs', 'pure.status': 'Statut', 'pure.noRows': 'Aucune donnée', 'pure.cooldown': 'Refroidissement', 'pure.lastOk': 'Dernier succès', 'pure.detailLoading': 'Chargement des détails…', 'pure.model': 'Modèle',
       'action.save': 'Enregistrer', 'action.saved': 'Enregistré — actif immédiatement, sans redémarrage',
-      'action.refresh': 'Actualiser', 'action.retry': 'Réessayer', 'action.confirmDelete': 'Confirmer la suppression ?',
+      'action.retry': 'Réessayer', 'action.confirmDelete': 'Confirmer la suppression ?',
       'card.unsaved': '● Non enregistré',
       'diag.title': 'Diagnostics (repliés par défaut, dépliés uniquement en cas d’erreur)',
       'tab.unsavedGuard': 'Vous avez des modifications non enregistrées — changer quand même ?',
       'tab.switchAnyway': 'Changer (abandonner les modifications)', 'tab.stayHere': 'Rester ici',
-      'tab.stayHere': 'Rester sur cette page', 'status.yes': 'Oui', 'status.no': 'Non',
+      'tab.stayHere': 'Rester sur cette page',
       'advanced.title': '⚙ Paramètres détaillés (affinez ici — uniquement des listes déroulantes et des boutons, aucun code)',
       'action.delete': 'Supprimer', 'action.addHop': '+ Ajouter un repli', 'action.addChain': '+ Ajouter un groupe de modèles', 'action.addAccount': '+ Ajouter un compte',
       'chains.modelLabel': 'Ce modèle :',
@@ -6307,41 +4921,14 @@ const es = {
       'account.moreModels': '{n} autres masqués — utilisez la recherche ci-dessus',
       'ranking.tierHigh': 'Privilégier les comptes de niveau supérieur', 'ranking.tierLow': 'Consommer d’abord les comptes de secours',
       'ranking.priorityHard': 'Ordre strict (niveau supérieur d’abord)', 'ranking.prioritySoft': 'Uniquement comme critère de départage',
-      'hero.configured': 'Le routage intelligent utilise votre enregistrement',
-      'hero.configuredExplain': 'Sélection selon le style « {strategy} » — bascule automatiquement si un modèle échoue.',
-      'hero.defaultTitle': 'Le routage intelligent utilise l’option équilibrée intégrée',
-      'hero.defaultExplain': 'Vous n’avez pas encore choisi de stratégie : l’option équilibrée intégrée s’applique — les modèles candidats sont choisis selon la tâche, puis équilibrés entre eux. Cliquez sur un bouton pour changer.',
-      'pi.available': 'Modèles déjà configurés dans DSH',
-      'pi.availableN': 'Modèles reconnus ({models} modèles / {providers} fournisseurs)',
-      'pi.diagnostics': 'Diagnostics (auto-vérification et retours des sondes)',
-      'overview.healthLoading': 'Lecture de l’état des comptes…',
-      'overview.healthNoChannel': 'État des comptes indisponible (aucun canal de données) — ouvrez « Coûts et santé » pour le diagnostic',
       'overview.healthDisabled': 'La couche santé est désactivée — elle n’est pas utilisée pour le routage ; activez-la dans « Coûts et santé ».',
-      'overview.healthLine': '{accounts} comptes · {cooling} en refroidissement — ouvrir l’état des comptes',
-      'overview.healthRetry': 'Réessayer', 'overview.errorLastOk': 'Dernier succès : {time}', 'overview.defaultEffortLine': 'Intensité par défaut : {name}', 'overview.change': 'Modifier',
-      'overview.factLine': '{chains} chaînes · {accounts} comptes · {strategy}',
-      'status.builtinDefault': 'option équilibrée intégrée', 'status.autoDiscovery': 'détection automatique',
-      'star.link': 'Star sur GitHub',
-      'pi.loading': 'Lecture de vos modèles configurés…',
-      'pi.empty': 'Aucun modèle configuré pour le moment — ajoutez-en un dans Paramètres → Modèles.',
-      'pi.providers': 'Fournisseurs', 'pi.models': 'Modèles disponibles',
-      'pi.providerNames': 'Trouvés : {names}',
-      'pi.smartTag': 'Smart Gateway (routage intelligent, pas un fournisseur de modèles indépendant)',
-      'pi.maybeFree': 'Modèles potentiellement gratuits (critères larges — mieux vaut trop en lister que d’en manquer) :',
-      'pi.freeCount': '{n} potentiellement gratuits',
+      'pi.models': 'Modèles disponibles',
       'pi.probeBtn': 'Relancer la détection de ces modèles (déjà sondés une fois ; forcer l’actualisation)',
-      'pi.noMaybeFree': 'Aucun modèle potentiellement gratuit trouvé',
-      'pi.otherModels': 'Autres modèles enregistrés ({n}) — déplier pour consulter',
-      'pi.availableTag': 'disponible (vérifié)', 'pi.unknownTag': 'facturation non confirmée',
-      'pi.freeConfirmedTag': 'gratuit confirmé', 'pi.freePossibleTag': 'potentiellement gratuit (non vérifié)',
-      'pi.freeModelsHint': 'Le statut provient d’utilisations réelles : « disponible » uniquement avec suffisamment de réussites, sinon « facturation non confirmée » (et non « indisponible »). Toutes les entrées restent listées quel que soit le statut.',
-      'pi.otherProvidersHint': 'Les modèles gratuits et la disponibilité de Trae / Qoder / WorkBuddy et autres plugins sont gérés par ces plugins et ne sont pas indiqués ici.',
       'preset.pick': 'Comment doit-il choisir ? Cliquez sur une option (modifiable à tout moment)',
-      'preset.balanced': '⚖ Équilibré', 'preset.balancedSub': 'Fiable et économique — convient à la plupart des utilisateurs',
-      'preset.cost': '💰 Économiser', 'preset.costSub': 'Privilégier les modèles les moins chers',
-      'preset.speed': '⚡ Aller vite', 'preset.speedSub': 'Privilégier les modèles les plus rapides',
-      'preset.legacy': '🧩 Compatible', 'preset.legacySub': "Conserver l'ancien comportement et la logique d'origine",
-      'preset.applying': 'Enregistrement de votre choix…',
+      'preset.balanced': '⚖ Équilibré',
+      'preset.cost': '💰 Économiser',
+      'preset.speed': '⚡ Aller vite',
+      'preset.legacy': '🧩 Compatible',
       'preset.applied': 'Passé à « {name} » — actif immédiatement',
       'virtualModel.balanced': 'Équilibré', 'virtualModel.cost': 'Économique',
       'virtualModel.speed': 'Efficace', 'virtualModel.smart': 'Intelligent',
@@ -6381,8 +4968,8 @@ const es = {
       'advancedParams.saveFailed': 'Échec de l’enregistrement, réessayez',
       'virtualEffort.auto': 'Automatique', 'virtualEffort.off': 'Désactivé', 'virtualEffort.low': 'Faible',
       'virtualEffort.medium': 'Moyen', 'virtualEffort.high': 'Élevé', 'virtualEffort.max': 'Maximal',
-      'defaultEffort.title': 'Niveau de raisonnement du modèle virtuel', 'defaultEffort.label': 'Niveau par défaut',
-      'defaultEffort.autoOption': 'Automatique (Recommandé)', 'defaultEffort.help': 'Recommandé : garder Automatique pour que le système décide dynamiquement selon le modèle virtuel choisi et le contenu de la tâche. Les niveaux manuels (Désactivé/Faible/Moyen/Élevé/Maximal) restent disponibles, mais remplacent la décision automatique.',
+      'defaultEffort.label': 'Niveau par défaut',
+      'defaultEffort.autoOption': 'Automatique (Recommandé)',
       'chains.cardTitle': 'Chaînes (ordre de repli des modèles)',
       'chains.discoveryTitle': 'Modèles détectés', 'chains.discoveryExplain': 'Les modèles sont détectés et triés automatiquement. Décochez un modèle pour l’exclure.', 'chains.discoveryLoading': 'Lecture du catalogue de modèles…', 'chains.discoveryUnavailable': 'Le catalogue de modèles est indisponible pour le moment ; rien n’a été inventé.', 'chains.discoveryEmpty': 'Aucun modèle utilisable détecté pour l’instant.', 'chains.discoveryCount': '{n} modèle(s) détecté(s)', 'chains.modelToggle': 'Activer le modèle {model}', 'chains.resetAll': 'Tout réactiver', 'chains.resetDone': 'Réinitialisé : tous les modèles détectés sont de nouveau actifs', 'chains.legacyNotice': 'Une ancienne chaîne manuelle est configurée ; enregistrer ou réinitialiser bascule sur la détection automatique.',
             'chains.biasHint': 'Les préférences coût/vitesse sont contrôlées par la stratégie de classement dans « Pool de comptes + sélection » ci-dessus ; cette liste définit uniquement l’ordre de repli.',
@@ -6454,23 +5041,10 @@ const es = {
       'routing.source.auto': 'Dérivé automatiquement', 'routing.source.user': 'Manuel', 'routing.source.mixed': 'Mixte',
       'routing.tag.reasoning': 'Raisonnement', 'routing.tag.multimodal': 'Multimodal',
       'routing.tag.tool': 'Outil', 'routing.tag.longctx': 'Contexte long', 'routing.tag.general': 'Général',
-      'cost.title': 'Coûts et santé',
-      'cost.plainExplain': 'Les dépenses proviennent du registre réel de l’hôte — aucun chiffre inventé.',
       'cost.detailLoading': 'Chargement du détail…',
       'cost.detailTitle': 'Détail par appel ({n} enregistrements, du plus récent au plus ancien)',
       'cost.expandAll': 'Afficher les {n} appels',
-      'cost.overviewTitle': 'Aperçu',
       'cost.overviewLine': '{total} · {n} appels · {savings} économisés',
-      'cost.statTotal': 'Dépense totale',
-      'cost.statFreeRatio': 'Part gratuite',
-       'cost.statHealthAccounts': 'Comptes disponibles',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': 'Dernier succès : {time}',
-      'cost.statReadFailed': 'Échec de lecture : {reason}',
-      'cost.refreshing': 'Actualisation…',
-      'cost.statHealthDisabled': 'Couche santé désactivée',
-      'cost.statHealthNoChannel': 'Canal santé indisponible',
-      'cost.statHealthEmpty': 'Aucune donnée de compte',
       'cost.loading': 'Lecture des dépenses…', 'cost.loadFailed': 'Impossible de lire les dépenses : {reason}',
       'cost.detailBlock': 'Données détaillées ({n} enregistrements)',
       'cost.detailNone': 'Aucun appel enregistré pour le moment',
@@ -6486,39 +5060,22 @@ const es = {
       'cost.savingsValue': '~{usd} (estimé)',
       'cost.noComparable': 'Aucun prix comparable',
       'health.title': 'État des comptes / refroidissement', 'health.id': 'Compte', 'health.provider': 'Route',
-      'health.accountSummary': 'Comptes {n} · en refroidissement {k}', 'health.routeSummary': 'Routes {m} · dégradées {j}',
-      'health.accountModels': 'Modèles : {models}', 'health.accountRemain': 'Refroidissement restant {remain}',
-      'health.health': 'État', 'health.coolReason': 'Motif de refroidissement', 'health.usage': 'Tentatives', 'health.empty': 'Aucune donnée pour le moment.',
-      'health.plainExplain': 'Données du registre en direct ; zéro échantillon affiche « Aucune donnée pour le moment » — jamais un faux vert.',
-      'health.loading': 'Lecture de l’état des comptes…',
-      'health.noChannel': 'La page de paramètres ne dispose pas encore d’un canal pour l’état des comptes ; l’état réel ne peut donc pas être affiché (l’hôte peut déjà avoir des données). Le diagnostic ci-dessous aide à le localiser.',
-      'health.disabledExplain': 'La couche d’état est désactivée : health:false, health.enabled:false ou ranking.health.enabled:false suffit. Tant qu’elle est inactive, aucune évaluation n’est faite — c’est indiqué ici clairement plutôt que de prétendre que tout va bien.',
       'health.state': 'État', 'health.stateUnknown': 'Aucune donnée pour le moment', 'health.stateActive': 'Sain',
-      'health.stateCooling': 'En refroidissement', 'health.stateHalfOpen': 'À moitié ouvert, vérification en attente', 'health.streak': 'Série d’échecs', 'health.samples': 'Réussites / échecs',
-      'health.implicit': '(dérivé automatiquement)', 'health.model': 'Modèle', 'health.tier': 'Niveau de facturation',
-      'health.billing': 'Tarification', 'health.billingHint': 'Les mentions gratuites sont mesurées / déclarées / non testées ; zéro échantillon affiche « Aucune donnée pour le moment » et les signaux faibles ne sont jamais présentés comme confirmés.',
+      'health.stateCooling': 'En refroidissement', 'health.stateHalfOpen': 'À moitié ouvert, vérification en attente',
       'health.freeDeclared': 'Déclaré gratuit (multiplicateur 0)',
       'health.freeWeak': 'Potentiellement gratuit (non testé)', 'health.freeNone': 'Aucune donnée pour le moment',
-      'health.confidence': 'Confiance',
-      'health.snapshotAt': 'Instantané {time}', 'health.refresh': 'Relire',
-      'health.refreshing': 'Lecture…', 'health.noSamples': 'Aucun échantillon pour le moment',
-      'health.confHigh': 'Élevée', 'health.confMedium': 'Moyenne', 'health.confLow': 'Faible', 'health.confUnknown': 'Inconnue',
-      'health.lastSeen': 'Dernière réussite {ok} · dernier échec {fail}', 'health.never': 'aucune',
-      'health.soon': 'expire bientôt',
-      'health.durationHour': '{h} h {m} min', 'health.durationMinute': '{m} min {s} s',
-      'health.durationSecond': '{s} s',
-      'health.tierFree': 'Gratuit', 'health.tierMetered': 'À l’usage', 'health.tierUnknown': 'Inconnu',
+      'health.refreshing': 'Lecture…',
       'health.healthHealthy': 'Sain', 'health.healthDegraded': 'Dégradé',
       'health.healthDeprecated': 'Obsolète', 'health.healthUnknown': 'Aucune donnée pour le moment',
       'error.saveFailed': 'Échec de l’enregistrement, veuillez réessayer.',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
-      'costPill.cardTitle': 'Affichage des coûts dans la conversation', 'costPill.cardHelp': 'Activez l’affichage, puis consultez l’estimation à côté du champ de saisie dans la conversation. Réinitialiser les statistiques ne fait que replacer le repère de début ; le registre complet est conservé. Aucun redémarrage nécessaire.',
-      'modelPicker.title': 'Sélecteur de modèle de la conversation', 'modelPicker.hideOthers': 'Afficher uniquement le fournisseur Smart', 'modelPicker.hideOthersHelp': 'Activé, le champ de saisie et la fenêtre /model ne listent que les modèles Smart. Les autres fournisseurs restent configurés et continuent de participer au routage et à la facturation. Désactivé par défaut.',
-      'costPill.enabled': 'Afficher le total estimé', 'costPill.enabledHelp': 'Désactivé par défaut ; une fois activé, l’estimation cumulée apparaît à côté du champ de saisie (position configurable ci-dessous).',
-      'costPill.position': 'Position d’affichage', 'costPill.positionHelp': 'Emplacement dans la conversation ; compact à droite de la saisie par défaut.',
+      'costPill.cardTitle': 'Affichage des coûts dans la conversation',
+      'modelPicker.hideOthers': 'Afficher uniquement le fournisseur Smart',
+      'costPill.enabled': 'Afficher le total estimé',
+      'costPill.position': 'Position d’affichage',
       'costPill.pos.conversation.input.right': 'À droite de la saisie (compact)', 'costPill.pos.conversation.session.header.utilities': 'Outils de l’en-tête de session', 'costPill.pos.conversation.input.dock': 'Zone de saisie (pleine largeur)',
       'costPill.refreshMs': 'Intervalle d’actualisation automatique (ms)', 'costPill.refreshMsHelp': '60000 ms par défaut ; saisissez 0 pour désactiver l’actualisation automatique. L’actualisation manuelle reste disponible. Minimum valide : 1000 ms.', 'costPill.refreshInvalid': 'Saisissez 0 ou au moins 1000 ms.',
-      'costPill.monitor': 'Surveillance', 'costPill.autoRefresh': 'Actualisation automatique', 'costPill.refreshNow': 'Actualiser maintenant', 'costPill.compactHint': 'Cliquez pour les détails et actualiser',
+      'costPill.monitor': 'Surveillance', 'costPill.refreshNow': 'Actualiser maintenant', 'costPill.compactHint': 'Cliquez pour les détails et actualiser',
       'costPill.since': 'Début des statistiques : {since}', 'costPill.noSince': 'Début des statistiques : historique complet',
       'statsReset.title': 'Récupérer les données de statistiques', 'statsReset.help': 'Récupère uniquement l’espace des statistiques ; routage, capacités et santé intacts.', 'statsReset.preview': 'Voir les segments archivable', 'statsReset.cacheOnly': 'Vider seulement les caches', 'statsReset.previewLine': '{files} segment(s), environ {bytes} octets, rétention {floor} jour(s)', 'statsReset.doneLine': '{files} fichier(s) traités, {bytes} octets libérés', 'statsReset.failedLine': 'Récupération incomplète : {error}', 'statsReset.confirm': 'Confirmer la récupération', 'statsReset.impact': 'Chaque archive est vérifiée d’abord ; un échec n’affecte jamais les requêtes en cours.',
       'costPill.clear': 'Redémarrer les statistiques maintenant', 'costPill.clearConfirm': 'Cela ne définit qu’un nouveau repère de début ; le registre des coûts n’est jamais supprimé. Continuer ?',
@@ -6544,7 +5101,6 @@ const es = {
       'routing.summaryReadFailed': 'Échec de lecture · routage actuel non confirmé',
       'routing.summaryDiscovering': 'Découverte automatique · confirmation de la chaîne de repli',
       'cost.layerDetail': 'Données détaillées',
-      'cost.layerHealth': 'Santé des comptes et facturation',
       'ranking.w.cost': 'Coût',
       'ranking.w.speed': 'Rapidité',
       'ranking.w.tier': 'Niveau',
@@ -6577,12 +5133,12 @@ const es = {
       'pure.stateReady': '{accounts} contas prontas', 'pure.stateCooling': '{accounts} contas · {cooling} em resfriamento',
       'pure.loading': 'Lendo o registro…', 'pure.callsLine': '{calls} chamadas · {free}% grátis', 'pure.since': 'desde {day}', 'pure.statsDetail': 'Detalhes das estatísticas', 'pure.providerBreakdown': 'Por provedor', 'pure.calls': 'Chamadas', 'pure.avgPrice': 'Preço médio', 'pure.free': 'Grátis', 'pure.paid': 'Pago', 'pure.failed': 'Falhas', 'pure.status': 'Status', 'pure.noRows': 'Ainda sem dados', 'pure.cooldown': 'Resfriamento', 'pure.lastOk': 'Último sucesso', 'pure.detailLoading': 'Lendo detalhes…', 'pure.model': 'Modelo',
       'action.save': 'Salvar', 'action.saved': 'Salvo — ativo imediatamente, sem reinício',
-      'action.refresh': 'Atualizar', 'action.retry': 'Tentar novamente', 'action.confirmDelete': 'Confirmar exclusão?',
+      'action.retry': 'Tentar novamente', 'action.confirmDelete': 'Confirmar exclusão?',
       'card.unsaved': '● Não salvo',
       'diag.title': 'Diagnóstico (recolhido por padrão, expandido apenas em caso de erro)',
       'tab.unsavedGuard': 'Você tem alterações não salvas — trocar mesmo assim?',
       'tab.switchAnyway': 'Trocar (descartar alterações)', 'tab.stayHere': 'Ficar aqui',
-      'tab.stayHere': 'Permanecer nesta página', 'status.yes': 'Sim', 'status.no': 'Não',
+      'tab.stayHere': 'Permanecer nesta página',
       'advanced.title': '⚙ Configurações avançadas (ajuste aqui — apenas listas suspensas e botões, sem código)',
       'action.delete': 'Remover', 'action.addHop': '+ Adicionar alternativa', 'action.addAccount': '+ Adicionar conta',
       'action.addChain': '+ Adicionar grupo de modelos',
@@ -6617,41 +5173,14 @@ const es = {
       'account.moreModels': '{n} ocultos — use a busca acima',
       'ranking.tierHigh': 'Preferir contas de nível superior', 'ranking.tierLow': 'Consumir reservas primeiro',
       'ranking.priorityHard': 'Ordem rigorosa (nível superior primeiro)', 'ranking.prioritySoft': 'Apenas como critério de desempate',
-      'hero.configured': 'O roteamento inteligente está usando sua configuração salva',
-      'hero.configuredExplain': 'Seleção segundo o estilo "{strategy}" — troca automaticamente se um modelo falhar.',
-      'hero.defaultTitle': 'O roteamento inteligente usa o padrão equilibrado integrado',
-      'hero.defaultExplain': 'Você ainda não escolheu uma estratégia: o padrão equilibrado integrado é aplicado — modelos candidatos são escolhidos pela tarefa e então equilibrados entre si. Clique em um botão para trocar.',
-      'pi.available': 'Modelos que você já configurou no DSH',
-      'pi.availableN': 'Modelos reconhecidos ({models} modelos / {providers} provedores)',
-      'pi.diagnostics': 'Diagnóstico (autoverificação e retornos das sondas)',
-      'overview.healthLoading': 'Lendo o estado das contas…',
-      'overview.healthNoChannel': 'Estado das contas indisponível (sem canal de dados) — abra Custos e saúde para diagnosticar',
       'overview.healthDisabled': 'A camada de saúde está desativada — não é usada no encaminhamento; ative-a em Custos e saúde.',
-      'overview.healthLine': '{accounts} contas · {cooling} em resfriamento — abrir estado das contas',
-      'overview.healthRetry': 'Tentar novamente', 'overview.errorLastOk': 'Último sucesso: {time}', 'overview.defaultEffortLine': 'Intensidade padrão: {name}', 'overview.change': 'Alterar',
-      'overview.factLine': '{chains} cadeias · {accounts} contas · {strategy}',
-      'status.builtinDefault': 'padrão equilibrado integrado', 'status.autoDiscovery': 'detecção automática',
-      'star.link': 'Star no GitHub',
-      'pi.loading': 'Lendo seus modelos configurados…',
-      'pi.empty': 'Nenhum modelo configurado encontrado — adicione um em Configurações → Modelos.',
-      'pi.providers': 'Provedores', 'pi.models': 'Modelos disponíveis',
-      'pi.providerNames': 'Encontrados: {names}',
-      'pi.smartTag': 'Smart Gateway (roteamento inteligente, não é um provedor de modelos independente)',
-      'pi.maybeFree': 'Modelos possivelmente gratuitos (critérios amplos — antes listar demais do que deixar passar):',
-      'pi.freeCount': '{n} possivelmente gratuitos',
+      'pi.models': 'Modelos disponíveis',
       'pi.probeBtn': 'Sondar novamente estes modelos (já sondados uma vez; forçar atualização)',
-      'pi.noMaybeFree': 'Nenhum modelo possivelmente gratuito encontrado',
-      'pi.otherModels': 'Outros modelos registrados ({n}) — expandir para ver',
-      'pi.availableTag': 'disponível (verificado)', 'pi.unknownTag': 'cobrança não confirmada',
-      'pi.freeConfirmedTag': 'gratuito confirmado', 'pi.freePossibleTag': 'possivelmente gratuito (não verificado)',
-      'pi.freeModelsHint': 'O status vem de uso real: "disponível" apenas com sucessos suficientes; caso contrário, "cobrança não confirmada" (não "indisponível"). Todas as entradas permanecem listadas, independentemente do status.',
-      'pi.otherProvidersHint': 'Modelos gratuitos e disponibilidade de Trae / Qoder / WorkBuddy e outros plugins são gerenciados por esses plugins e não são marcados aqui.',
       'preset.pick': 'Como ele deve escolher? Clique em uma opção (alterável a qualquer momento)',
-      'preset.balanced': '⚖ Equilibrado', 'preset.balancedSub': 'Confiável e econômico — adequado para a maioria',
-      'preset.cost': '💰 Economizar', 'preset.costSub': 'Preferir os modelos mais baratos',
-      'preset.speed': '⚡ Ser rápido', 'preset.speedSub': 'Preferir os modelos mais rápidos',
-      'preset.legacy': '🧩 Compatível', 'preset.legacySub': 'Manter o comportamento antigo e a lógica original',
-      'preset.applying': 'Salvando sua escolha…',
+      'preset.balanced': '⚖ Equilibrado',
+      'preset.cost': '💰 Economizar',
+      'preset.speed': '⚡ Ser rápido',
+      'preset.legacy': '🧩 Compatível',
       'preset.applied': 'Alterado para "{name}" — ativo imediatamente',
       'virtualModel.balanced': 'Equilibrado', 'virtualModel.cost': 'Econômico',
       'virtualModel.speed': 'Eficiente', 'virtualModel.smart': 'Inteligente',
@@ -6691,8 +5220,8 @@ const es = {
       'advancedParams.saveFailed': 'Falha ao guardar, tente novamente',
       'virtualEffort.auto': 'Automático', 'virtualEffort.off': 'Desativado', 'virtualEffort.low': 'Baixo',
       'virtualEffort.medium': 'Médio', 'virtualEffort.high': 'Alto', 'virtualEffort.max': 'Máximo',
-      'defaultEffort.title': 'Nível de raciocínio do modelo virtual', 'defaultEffort.label': 'Nível padrão',
-      'defaultEffort.autoOption': 'Automático (Recomendado)', 'defaultEffort.help': 'Recomendado: manter Automático para que o sistema decida dinamicamente pelo modelo virtual escolhido e pelo conteúdo da tarefa. Os níveis manuais (Desativado/Baixo/Médio/Alto/Máximo) continuam disponíveis, mas substituem a decisão automática.',
+      'defaultEffort.label': 'Nível padrão',
+      'defaultEffort.autoOption': 'Automático (Recomendado)',
       'chains.cardTitle': 'Cadeias (ordem de alternância dos modelos)',
       'chains.discoveryTitle': 'Modelos descobertos', 'chains.discoveryExplain': 'Os modelos são descobertos e ordenados automaticamente. Desmarque um modelo para excluí-lo.', 'chains.discoveryLoading': 'Lendo o catálogo de modelos…', 'chains.discoveryUnavailable': 'O catálogo de modelos está indisponível agora; nada foi inventado.', 'chains.discoveryEmpty': 'Nenhum modelo utilizável descoberto ainda.', 'chains.discoveryCount': '{n} modelo(s) descoberto(s)', 'chains.modelToggle': 'Ativar o modelo {model}', 'chains.resetAll': 'Restaurar tudo ativado', 'chains.resetDone': 'Restaurado: todos os modelos descobertos voltaram a estar ativos', 'chains.legacyNotice': 'Há uma cadeia manual antiga configurada; salvar ou restaurar muda para a descoberta automática.',
             'chains.biasHint': 'A preferência de custo/velocidade é controlada pela estratégia de classificação em “Pool de contas + seleção” acima; aqui apenas se define a ordem de alternância.',
@@ -6764,23 +5293,10 @@ const es = {
       'routing.source.auto': 'Derivado automaticamente', 'routing.source.user': 'Manual', 'routing.source.mixed': 'Misto',
       'routing.tag.reasoning': 'Raciocínio', 'routing.tag.multimodal': 'Multimodal',
       'routing.tag.tool': 'Ferramenta', 'routing.tag.longctx': 'Contexto longo', 'routing.tag.general': 'Geral',
-      'cost.title': 'Custos e saúde',
-      'cost.plainExplain': 'Os gastos vêm do registro real do Host — nenhum número inventado.',
       'cost.detailLoading': 'Carregando detalhes…',
       'cost.detailTitle': 'Detalhe por chamada ({n} registros, mais recentes primeiro)',
       'cost.expandAll': 'Mostrar todas as {n} chamadas',
-      'cost.overviewTitle': 'Visão geral',
       'cost.overviewLine': '{total} · {n} chamadas · economizados {savings}',
-      'cost.statTotal': 'Gasto total',
-      'cost.statFreeRatio': 'Proporção gratuita',
-       'cost.statHealthAccounts': 'Contas disponíveis',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': 'Último sucesso: {time}',
-      'cost.statReadFailed': 'Falha na leitura: {reason}',
-      'cost.refreshing': 'Atualizando…',
-      'cost.statHealthDisabled': 'Camada de saúde desativada',
-      'cost.statHealthNoChannel': 'Canal de saúde indisponível',
-      'cost.statHealthEmpty': 'Sem dados de conta',
       'cost.loading': 'Lendo gastos…', 'cost.loadFailed': 'Não foi possível ler os gastos: {reason}',
       'cost.detailBlock': 'Dados detalhados ({n} registros)',
       'cost.detailNone': 'Nenhuma chamada registrada ainda',
@@ -6796,39 +5312,22 @@ const es = {
       'cost.savingsValue': '~{usd} (estimado)',
       'cost.noComparable': 'Sem preço comparável',
       'health.title': 'Saúde das contas / resfriamento', 'health.id': 'Conta', 'health.provider': 'Rota',
-      'health.accountSummary': 'Contas {n} · em resfriamento {k}', 'health.routeSummary': 'Rotas {m} · degradadas {j}',
-      'health.accountModels': 'Modelos: {models}', 'health.accountRemain': 'Resfriamento restante {remain}',
-      'health.health': 'Saúde', 'health.coolReason': 'Motivo do resfriamento', 'health.usage': 'Tentativas', 'health.empty': 'Ainda sem dados.',
-      'health.plainExplain': 'Dados do registro em tempo real; zero amostras exibem "Ainda sem dados" — nunca um falso verde.',
-      'health.loading': 'Lendo o estado das contas…',
-      'health.noChannel': 'A página de configurações ainda não tem um canal para o estado das contas; por isso o estado real não pode ser exibido (o Host pode já ter registros). O diagnóstico abaixo ajuda a localizá-lo.',
-      'health.disabledExplain': 'A camada de saúde está desativada: health:false, health.enabled:false ou ranking.health.enabled:false é suficiente. Enquanto desativada, nenhuma avaliação é feita — isso é dito explicitamente aqui, em vez de fingir que tudo está bem.',
       'health.state': 'Estado', 'health.stateUnknown': 'Ainda sem dados', 'health.stateActive': 'Saudável',
-      'health.stateCooling': 'Em resfriamento', 'health.stateHalfOpen': 'Meio aberto, aguardando verificação', 'health.streak': 'Sequência de falhas', 'health.samples': 'Sucessos / falhas',
-      'health.implicit': '(derivado automaticamente)', 'health.model': 'Modelo', 'health.tier': 'Nível de cobrança',
-      'health.billing': 'Preços', 'health.billingHint': 'Os rótulos de gratuito são medidos / declarados / não testados; zero amostras exibem "Ainda sem dados" e sinais fracos nunca são apresentados como confirmados.',
+      'health.stateCooling': 'Em resfriamento', 'health.stateHalfOpen': 'Meio aberto, aguardando verificação',
       'health.freeDeclared': 'Declarado gratuito (multiplicador 0)',
       'health.freeWeak': 'Possivelmente gratuito (não testado)', 'health.freeNone': 'Ainda sem dados',
-      'health.confidence': 'Confiança',
-      'health.snapshotAt': 'Instantâneo {time}', 'health.refresh': 'Ler novamente',
-      'health.refreshing': 'Lendo…', 'health.noSamples': 'Ainda sem amostras',
-      'health.confHigh': 'Alta', 'health.confMedium': 'Média', 'health.confLow': 'Baixa', 'health.confUnknown': 'Desconhecida',
-      'health.lastSeen': 'Último sucesso {ok} · última falha {fail}', 'health.never': 'nenhuma',
-      'health.soon': 'expirando em breve',
-      'health.durationHour': '{h} h {m} min', 'health.durationMinute': '{m} min {s} s',
-      'health.durationSecond': '{s} s',
-      'health.tierFree': 'Gratuito', 'health.tierMetered': 'Por uso', 'health.tierUnknown': 'Desconhecido',
+      'health.refreshing': 'Lendo…',
       'health.healthHealthy': 'Saudável', 'health.healthDegraded': 'Degradado',
       'health.healthDeprecated': 'Obsoleto', 'health.healthUnknown': 'Ainda sem dados',
       'error.saveFailed': 'Falha ao salvar, tente novamente.',
       // CF-2/BX2: conversation cost-pill config labels + first-screen settings card.
-      'costPill.cardTitle': 'Exibição de custos na conversa', 'costPill.cardHelp': 'Ative a exibição e veja a estimativa ao lado do campo de entrada na conversa. Limpar as estatísticas apenas redefine o marcador de início; o registro completo é mantido. Sem reinício.',
-      'modelPicker.title': 'Seletor de modelo da conversa', 'modelPicker.hideOthers': 'Mostrar apenas o provedor Smart', 'modelPicker.hideOthersHelp': 'Ativado, o campo de entrada e a janela /model listam apenas modelos Smart. Os demais provedores continuam configurados e participando do roteamento e do custo. Desativado por padrão.',
-      'costPill.enabled': 'Mostrar total estimado', 'costPill.enabledHelp': 'Desativado por padrão; após ativar, veja o total acumulado ao lado da entrada (posição configurável abaixo).',
-      'costPill.position': 'Posição de exibição', 'costPill.positionHelp': 'Slot da conversa para o indicador; compacto à direita da entrada por padrão.',
+      'costPill.cardTitle': 'Exibição de custos na conversa',
+      'modelPicker.hideOthers': 'Mostrar apenas o provedor Smart',
+      'costPill.enabled': 'Mostrar total estimado',
+      'costPill.position': 'Posição de exibição',
       'costPill.pos.conversation.input.right': 'À direita da entrada (compacto)', 'costPill.pos.conversation.session.header.utilities': 'Utilitários do cabeçalho da sessão', 'costPill.pos.conversation.input.dock': 'Área de entrada (largura total)',
       'costPill.refreshMs': 'Intervalo de atualização automática (ms)', 'costPill.refreshMsHelp': 'Padrão 60000 ms; informe 0 para desativar a atualização automática. A atualização manual continua disponível. Mínimo válido: 1000 ms.', 'costPill.refreshInvalid': 'Informe 0 ou pelo menos 1000 ms.',
-      'costPill.monitor': 'Monitoramento', 'costPill.autoRefresh': 'Atualização automática', 'costPill.refreshNow': 'Atualizar agora', 'costPill.compactHint': 'Clique para ver detalhes e atualizar',
+      'costPill.monitor': 'Monitoramento', 'costPill.refreshNow': 'Atualizar agora', 'costPill.compactHint': 'Clique para ver detalhes e atualizar',
       'costPill.since': 'Início das estatísticas: {since}', 'costPill.noSince': 'Início das estatísticas: histórico completo',
       'statsReset.title': 'Recuperar dados de estatísticas', 'statsReset.help': 'Recupera apenas o espaço das estatísticas; roteamento, capacidades e saúde intactos.', 'statsReset.preview': 'Ver fragmentos arquiváveis', 'statsReset.cacheOnly': 'Apenas limpar caches', 'statsReset.previewLine': '{files} fragmento(s), cerca de {bytes} bytes, retenção {floor} dia(s)', 'statsReset.doneLine': '{files} arquivo(s) processados, {bytes} bytes liberados', 'statsReset.failedLine': 'Recuperação incompleta: {error}', 'statsReset.confirm': 'Confirmar recuperação', 'statsReset.impact': 'Cada arquivo é verificado primeiro; falhas nunca afetam requisições em andamento.',
       'costPill.clear': 'Reiniciar estatísticas agora', 'costPill.clearConfirm': 'Isso apenas define um novo marcador de início; o registro de custos nunca é apagado. Continuar?',
@@ -6854,7 +5353,6 @@ const es = {
       'routing.summaryReadFailed': 'Falha de leitura · roteamento atual não confirmado',
       'routing.summaryDiscovering': 'Descoberta automática · confirmando a cadeia de fallback',
       'cost.layerDetail': 'Dados detalhados',
-      'cost.layerHealth': 'Saúde das contas e faturamento',
       'ranking.w.cost': 'Custo',
       'ranking.w.speed': 'Velocidade',
       'ranking.w.tier': 'Nível',
@@ -6888,7 +5386,6 @@ const ru = {
       'pure.loading': 'Читаем журнал…', 'pure.callsLine': '{calls} вызовов · {free}% бесплатно', 'pure.since': 'с {day}', 'pure.statsDetail': 'Детали статистики', 'pure.providerBreakdown': 'По провайдерам', 'pure.calls': 'Вызовы', 'pure.avgPrice': 'Средняя цена', 'pure.free': 'Бесплатно', 'pure.paid': 'Платно', 'pure.failed': 'Ошибки', 'pure.status': 'Статус', 'pure.noRows': 'Данных пока нет', 'pure.cooldown': 'Восстановление', 'pure.lastOk': 'Последний успех', 'pure.detailLoading': 'Загружаем детали…', 'pure.model': 'Модель',
       'action.save': 'Сохранить',
       'action.saved': 'Сохранено — применяется сразу, без перезапуска',
-      'action.refresh': 'Обновить',
       'action.retry': 'Повторить',
       'action.confirmDelete': 'Подтвердить удаление?',
       'card.unsaved': '● Не сохранено',
@@ -6896,8 +5393,6 @@ const ru = {
       'tab.unsavedGuard': 'У вас есть несохранённые изменения — всё равно переключить?',
       'tab.switchAnyway': 'Переключить (отменить изменения)', 'tab.stayHere': 'Остаться здесь',
       'tab.stayHere': 'Остаться на этой странице',
-      'status.yes': 'Да',
-      'status.no': 'Нет',
       'advanced.title': '⚙ Подробные настройки (настраивайте здесь — только списки и кнопки, без кода)',
       'action.addChain': '+ Добавить группу моделей',
 'action.delete': 'Удалить',
@@ -6958,47 +5453,14 @@ const ru = {
       'ranking.tierLow': 'Сначала расходовать резервные аккаунты',
       'ranking.priorityHard': 'Строгий порядок (сначала высокий уровень)',
       'ranking.prioritySoft': 'Только как дополнительный критерий',
-      'hero.configured': 'Умная маршрутизация использует вашу сохранённую настройку',
-      'hero.configuredExplain': 'Выбор в стиле «{strategy}» — автоматическое переключение при отказе модели.',
-      'hero.defaultTitle': 'Умная маршрутизация использует встроенный сбалансированный режим по умолчанию',
-      'hero.defaultExplain': 'Вы ещё не выбрали стратегию, поэтому действует встроенный сбалансированный режим: кандидаты выбираются по задаче, затем балансируются между собой. Нажмите кнопку, чтобы переключиться.',
-      'pi.available': 'Модели, уже настроенные вами в DSH',
-      'pi.availableN': 'Распознано моделей ({models} моделей / {providers} провайдеров)',
-      'pi.diagnostics': 'Диагностика (самопроверка и результаты зондирования)',
-      'overview.healthLoading': 'Чтение состояния аккаунтов…',
-      'overview.healthNoChannel': 'Состояние аккаунтов недоступно (нет канала данных) — откройте «Расходы и состояние» для диагностики',
       'overview.healthDisabled': 'Слой здоровья отключён — он не используется при маршрутизации; включите его в «Расходы и состояние».',
-      'overview.healthLine': '{accounts} аккаунтов · {cooling} на охлаждении — открыть состояние аккаунтов',
-      'overview.healthRetry': 'Повторить', 'overview.errorLastOk': 'Последний успех: {time}', 'overview.defaultEffortLine': 'Сила по умолчанию: {name}', 'overview.change': 'Изменить',
-      'overview.factLine': '{chains} цепочек · {accounts} аккаунтов · {strategy}',
-      'status.builtinDefault': 'встроенный сбалансированный режим', 'status.autoDiscovery': 'автообнаружение',
-      'star.link': 'Поставить звезду на GitHub',
-      'pi.loading': 'Чтение ваших настроенных моделей…',
-      'pi.empty': 'Настроенные модели пока не найдены — добавьте одну в «Настройки → Модели».',
-      'pi.providers': 'Провайдеры',
       'pi.models': 'Доступные модели',
-      'pi.providerNames': 'Найдено: {names}',
-      'pi.smartTag': 'Smart Gateway (умная маршрутизация, не отдельный провайдер моделей)',
-      'pi.maybeFree': 'Возможно бесплатные модели (широкий поиск — лучше включить лишнее, чем упустить):',
-      'pi.freeCount': '{n} возможно бесплатных',
       'pi.probeBtn': 'Повторно проверить эти модели (автопроверка уже выполнялась; принудительное обновление)',
-      'pi.noMaybeFree': 'Возможно бесплатные модели не найдены',
-      'pi.otherModels': 'Другие зарегистрированные модели ({n}) — разверните для просмотра',
-      'pi.availableTag': 'доступна (проверено)',
-      'pi.unknownTag': 'тарификация не подтверждена',
-      'pi.freeConfirmedTag': 'бесплатно подтверждено',
-      'pi.freePossibleTag': 'возможно бесплатно (не проверено)',
-      'pi.freeModelsHint': 'Статус основан на реальном использовании: «доступна» только при sufficient числе успешных вызовов, иначе «тарификация не подтверждена» (не «недоступна»). Все записи остаются в списке независимо от статуса.',
-      'pi.otherProvidersHint': 'Бесплатные модели и доступность от Trae / Qoder / WorkBuddy и других плагинов управляются этими плагинами, здесь они не отмечаются.',
       'preset.pick': 'Как выбирать? Нажмите один вариант (можно изменить в любой момент)',
       'preset.balanced': '⚖ Сбалансированный',
-      'preset.balancedSub': 'Надёжно и экономно — подходит большинству пользователей',
       'preset.cost': '💰 Экономить',
-      'preset.costSub': 'Предпочитать самые дешёвые модели',
       'preset.speed': '⚡ Быстрее',
-      'preset.speedSub': 'Предпочитать самые быстрые модели',
-      'preset.legacy': '🧩 Совместимый', 'preset.legacySub': 'Сохранить прежнее поведение и исходную логику',
-      'preset.applying': 'Сохранение вашего выбора…',
+      'preset.legacy': '🧩 Совместимый',
       'preset.applied': 'Переключено на «{name}» — применяется сразу',
       'virtualModel.balanced': 'Сбалансированный', 'virtualModel.cost': 'Экономичный',
       'virtualModel.speed': 'Эффективный', 'virtualModel.smart': 'Интеллектуальный',
@@ -7038,8 +5500,8 @@ const ru = {
       'advancedParams.saveFailed': 'Не удалось сохранить, повторите',
       'virtualEffort.auto': 'Авто', 'virtualEffort.off': 'Выключено', 'virtualEffort.low': 'Низкий',
       'virtualEffort.medium': 'Средний', 'virtualEffort.high': 'Высокий', 'virtualEffort.max': 'Максимальный',
-      'defaultEffort.title': 'Уровень рассуждений виртуальной модели', 'defaultEffort.label': 'Уровень по умолчанию',
-      'defaultEffort.autoOption': 'Авто (Рекомендуется)', 'defaultEffort.help': 'Рекомендуется: оставить Авто, чтобы система динамически выбирала уровень по виртуальной модели и содержимому задачи. Ручные уровни (Выключено/Низкий/Средний/Высокий/Максимальный) остаются доступными, но переопределяют автоматический выбор.',
+      'defaultEffort.label': 'Уровень по умолчанию',
+      'defaultEffort.autoOption': 'Авто (Рекомендуется)',
       'chains.cardTitle': 'Цепочки (порядок резервирования моделей)',
       'chains.discoveryTitle': 'Найденные модели', 'chains.discoveryExplain': 'Модели находятся и сортируются автоматически. Снимите флажок, чтобы исключить модель.', 'chains.discoveryLoading': 'Чтение каталога моделей…', 'chains.discoveryUnavailable': 'Каталог моделей сейчас недоступен; ничего не выдумано.', 'chains.discoveryEmpty': 'Пока не найдено ни одной пригодной модели.', 'chains.discoveryCount': 'Найдено моделей: {n}', 'chains.modelToggle': 'Включить модель {model}', 'chains.resetAll': 'Включить всё заново', 'chains.resetDone': 'Сброшено: все найденные модели снова включены', 'chains.legacyNotice': 'Настроена старая ручная цепочка; сохранение или сброс переключит на автообнаружение.',
             'chains.biasHint': 'Смещение по стоимости/скорости задаётся стратегией ранжирования в разделе «Пул аккаунтов + выбор» выше; здесь указывается только порядок резервирования.',
@@ -7118,23 +5580,10 @@ const ru = {
       'routing.source.auto': 'Автоматически выведено', 'routing.source.user': 'Вручную', 'routing.source.mixed': 'Смешанный',
       'routing.tag.reasoning': 'Рассуждение', 'routing.tag.multimodal': 'Мультимодальность',
       'routing.tag.tool': 'Инструменты', 'routing.tag.longctx': 'Длинный контекст', 'routing.tag.general': 'Общий',
-      'cost.title': 'Расходы и состояние',
-      'cost.plainExplain': 'Расходы берутся из реального журнала Host — без выдуманных чисел.',
       'cost.detailLoading': 'Загрузка деталей…',
       'cost.detailTitle': 'Подробности по вызовам ({n} записей, сначала самые новые)',
       'cost.expandAll': 'Показать все вызовы ({n})',
-      'cost.overviewTitle': 'Обзор',
       'cost.overviewLine': '{total} · {n} вызовов · экономия {savings}',
-      'cost.statTotal': 'Общие расходы',
-      'cost.statFreeRatio': 'Доля бесплатных',
-       'cost.statHealthAccounts': 'Доступные аккаунты',
-      'cost.healthAccountsValue': '{available}/{total}',
-      'cost.statLastOk': 'Последний успех: {time}',
-      'cost.statReadFailed': 'Ошибка чтения: {reason}',
-      'cost.refreshing': 'Обновление…',
-      'cost.statHealthDisabled': 'Слой здоровья отключён',
-      'cost.statHealthNoChannel': 'Канал здоровья недоступен',
-      'cost.statHealthEmpty': 'Нет данных аккаунтов',
       'cost.loading': 'Чтение расходов…',
       'cost.loadFailed': 'Не удалось прочитать расходы: {reason}',
       'cost.detailBlock': 'Подробные данные ({n} записей)',
@@ -7155,63 +5604,24 @@ const ru = {
       'health.title': 'Состояние аккаунтов / охлаждение',
       'health.id': 'Аккаунт',
       'health.provider': 'Маршрут',
-      'health.accountSummary': 'Аккаунтов {n} · на охлаждении {k}',
-      'health.routeSummary': 'Маршрутов {m} · деградировало {j}',
-      'health.accountModels': 'Модели: {models}',
-      'health.accountRemain': 'Охлаждение осталось {remain}',
-      'health.health': 'Состояние',
-      'health.coolReason': 'Причина охлаждения',
-      'health.usage': 'Попытки',
-      'health.empty': 'Данных пока нет.',
-      'health.plainExplain': 'Из активного реестра; ноль образцов читается как «Данных пока нет» — никогда не поддельный зелёный.',
-      'health.loading': 'Чтение состояния аккаунтов…',
-      'health.noChannel': 'На странице настроек пока нет канала состояния аккаунтов, поэтому реальное состояние не может быть показано (у Host могут быть записи). Диагностика ниже помогает его найти.',
-      'health.disabledExplain': 'Слой состояния отключён: достаточно health:false, health.enabled:false или ranking.health.enabled:false. Пока он выключен, оценка состояния не производится — это прямо указано здесь, а не притворяется, что всё хорошо.',
       'health.state': 'Состояние',
       'health.stateUnknown': 'Данных пока нет',
       'health.stateActive': 'В норме',
       'health.stateCooling': 'Охлаждается',
       'health.stateHalfOpen': 'Полуоткрыто, ожидает проверки',
-      'health.streak': 'Серия неудач',
-      'health.samples': 'Успехи / неудачи',
-      'health.implicit': '(определено автоматически)',
-      'health.model': 'Модель',
-      'health.tier': 'Уровень тарификации',
-      'health.billing': 'Ценообразование',
-      'health.billingHint': 'Метки «бесплатно» бывают измеренные / заявленные / непроверенные; ноль образцов читается как «Данных пока нет», а слабые сигналы никогда не называются подтверждёнными.',
       'health.freeDeclared': 'Заявлено бесплатным (множитель 0)',
       'health.freeWeak': 'Возможно бесплатно (не проверено)',
       'health.freeNone': 'Данных пока нет',
-      'health.confidence': 'Уверенность',
-      'health.snapshotAt': 'Снимок {time}',
-      'health.refresh': 'Прочитать снова',
       'health.refreshing': 'Чтение…',
-      'health.noSamples': 'Образцов пока нет',
-      'health.confHigh': 'Высокая',
-      'health.confMedium': 'Средняя',
-      'health.confLow': 'Низкая',
-      'health.confUnknown': 'Неизвестная',
-      'health.lastSeen': 'Последний успех {ok} · последняя неудача {fail}',
-      'health.never': 'нет',
-      'health.soon': 'истекает скоро',
-      'health.durationHour': '{h} ч {m} мин',
-      'health.durationMinute': '{m} мин {s} с',
-      'health.durationSecond': '{s} с',
-      'health.tierFree': 'Бесплатно',
-      'health.tierMetered': 'По токенам',
-      'health.tierUnknown': 'Неизвестно',
       'health.healthHealthy': 'В норме',
       'health.healthDegraded': 'Деградировано',
       'health.healthDeprecated': 'Устарело',
       'health.healthUnknown': 'Данных пока нет',
       'error.saveFailed': 'Не удалось сохранить, попробуйте снова.',
       'costPill.cardTitle': 'Отображение расходов в чате',
-      'modelPicker.title': 'Выбор модели в чате', 'modelPicker.hideOthers': 'Показывать только провайдера Smart', 'modelPicker.hideOthersHelp': 'Когда включено, поле ввода и окно /model показывают только модели Smart. Остальные провайдеры остаются настроенными и продолжают участвовать в маршрутизации и учёте расходов. По умолчанию выключено.',
-      'costPill.cardHelp': 'Включите его, затем смотрите оценку рядом с полем ввода в чате. Очистка статистики только сбрасывает отметку начала; полный журнал сохраняется. Перезапуск не требуется.',
+      'modelPicker.hideOthers': 'Показывать только провайдера Smart',
       'costPill.enabled': 'Показывать оценочную сумму',
-      'costPill.enabledHelp': 'По умолчанию выключено; после включения накопленная оценка отображается рядом с полем ввода в чате (положение ниже).',
       'costPill.position': 'Положение отображения',
-      'costPill.positionHelp': 'Место в чате для индикатора; по умолчанию компактно справа от поля ввода.',
       'costPill.pos.conversation.input.right': 'Справа от поля ввода (компактно)',
       'costPill.pos.conversation.session.header.utilities': 'Утилиты в заголовке сессии',
       'costPill.pos.conversation.input.dock': 'Область ввода',
@@ -7219,7 +5629,6 @@ const ru = {
       'costPill.refreshMsHelp': 'По умолчанию 60000 мс; введите 0, чтобы отключить автообновление. Ручное обновление остаётся доступным. Минимальное допустимое значение — 1000 мс.',
       'costPill.refreshInvalid': 'Введите 0 или не менее 1000 мс.',
       'costPill.monitor': 'Мониторинг',
-      'costPill.autoRefresh': 'Автообновление',
       'costPill.refreshNow': 'Обновить сейчас', 'costPill.compactHint': 'Нажмите для деталей и обновления',
       'costPill.since': 'Начало статистики: {since}',
       'costPill.noSince': 'Начало статистики: вся история',
@@ -7248,7 +5657,6 @@ const ru = {
       'routing.summaryReadFailed': 'Ошибка чтения · текущая маршрутизация не подтверждена',
       'routing.summaryDiscovering': 'Автообнаружение · проверка резервной цепочки',
       'cost.layerDetail': 'Подробные данные',
-      'cost.layerHealth': 'Состояние аккаунтов и биллинг',
       'ranking.w.cost': 'Стоимость',
       'ranking.w.speed': 'Скорость',
       'ranking.w.tier': 'Уровень',

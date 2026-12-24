@@ -11,11 +11,8 @@
   },
   "costPill": {
     "cardTitle": "Affichage des coûts dans la conversation",
-    "cardHelp": "Activez l’affichage, puis consultez l’estimation à côté du champ de saisie dans la conversation. Réinitialiser les statistiques ne fait que replacer le repère de début ; le registre complet est conservé. Aucun redémarrage nécessaire.",
     "enabled": "Afficher le total estimé",
-    "enabledHelp": "Désactivé par défaut ; une fois activé, l’estimation cumulée apparaît à côté du champ de saisie (position configurable ci-dessous).",
     "position": "Position d’affichage",
-    "positionHelp": "Emplacement dans la conversation ; compact à droite de la saisie par défaut.",
     "pos": {
       "conversation.input.right": "À droite de la saisie (compact)",
       "conversation.session.header.utilities": "Outils de l’en-tête de session",
@@ -25,7 +22,6 @@
     "refreshMsHelp": "60000 ms par défaut ; saisissez 0 pour désactiver l’actualisation automatique. L’actualisation manuelle reste disponible. Minimum valide : 1000 ms.",
     "refreshInvalid": "Saisissez 0 ou au moins 1000 ms.",
     "monitor": "Surveillance",
-    "autoRefresh": "Actualisation automatique",
     "refreshNow": "Actualiser maintenant",
     "compactHint": "Cliquez pour les détails et actualiser",
     "since": "Début des statistiques : {since}",

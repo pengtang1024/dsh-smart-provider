@@ -11,11 +11,8 @@
   },
   "costPill": {
     "cardTitle": "对话页消耗显示",
-    "cardHelp": "开启后回对话页看输入框旁的预估金额；清理统计只重置起点，历史账本保留。无需重启。",
     "enabled": "显示预估总额",
-    "enabledHelp": "默认关闭；勾选后回对话页看输入框旁的累计估算成本（位置见下方）。",
     "position": "显示位置",
-    "positionHelp": "选择对话页挂载点；默认输入框右侧紧凑位。",
     "pos": {
       "conversation.input.right": "输入框右侧（紧凑）",
       "conversation.session.header.utilities": "会话标题栏工具区",
@@ -25,7 +22,6 @@
     "refreshMsHelp": "默认 60000 毫秒；填 0 表示不自动刷新，手动刷新按钮常驻。有效最小 1000 毫秒。",
     "refreshInvalid": "请填 0 或不小于 1000 的毫秒数。",
     "monitor": "监控",
-    "autoRefresh": "定时刷新",
     "refreshNow": "立即刷新",
     "compactHint": "点击查看统计与刷新",
     "since": "统计起点：{since}",

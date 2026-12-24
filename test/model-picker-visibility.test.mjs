@@ -150,10 +150,10 @@ test('installModelPickerVisibility filters the shared catalog store and restores
   assert.equal(state.value, afterDispose, 'a disposed patch must stop filtering')
 })
 
-test('the settings card is the only writer; detail settings no longer duplicate it', () => {
-  assert.match(client, /function ModelPickerSettingsCard\(\{ t, config, revision, mutate \}\)/)
-  assert.match(client, /mutate\(\[\{ op: 'set', path: \[HIDE_OTHER_PROVIDERS_KEY\], value: next \}\], revision\)/)
-  // 3.4.1 起该开关由极简首屏承载；3.5.0 的详细设置是纯配置清单，不再复刻首屏卡片。
+test('the pure config list writes the key and detail settings carry no card', () => {
+  assert.match(client, /save\(\[HIDE_OTHER_PROVIDERS_KEY\], [^)]+\)/,
+    'the pure config list must write hideOtherProviders')
+  assert.doesNotMatch(client, /\bfunction ModelPickerSettingsCard\(/, 'the retired settings card must be gone')
   const secStart = client.indexOf('function SmartSettingsSection(')
   const secEnd = client.indexOf('function SmartSectionIcon(', secStart)
   assert.doesNotMatch(client.slice(secStart, secEnd), /h\(ModelPickerSettingsCard,/)
@@ -165,7 +165,7 @@ test('the client mounts the filter over modelDirectories', () => {
 })
 
 test('all seven locale dictionaries carry the picker copy', () => {
-  for (const key of ['modelPicker.title', 'modelPicker.hideOthers', 'modelPicker.hideOthersHelp']) {
+  for (const key of ['modelPicker.hideOthers']) {
     const count = (client.match(new RegExp(`'${key.replace('.', '\\.')}':`, 'g')) ?? []).length
     assert.equal(count, 7, `${key} must be translated in all seven dictionaries (found ${count})`)
   }

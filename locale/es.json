@@ -11,11 +11,8 @@
   },
   "costPill": {
     "cardTitle": "Visualización de coste en la conversación",
-    "cardHelp": "Actívala y mira junto al cuadro de entrada de la conversación para ver la estimación. Reiniciar las estadísticas solo restablece el marcador de inicio; el registro completo se conserva. Sin reinicio.",
     "enabled": "Mostrar total estimado",
-    "enabledHelp": "Desactivado por defecto; al activarlo verás el total acumulado junto a la entrada (posición más abajo).",
     "position": "Posición de visualización",
-    "positionHelp": "Espacio de la conversación donde se muestra; por defecto compacto a la derecha de la entrada.",
     "pos": {
       "conversation.input.right": "Derecha de la entrada (compacto)",
       "conversation.session.header.utilities": "Utilidades de la cabecera de sesión",
@@ -25,7 +22,6 @@
     "refreshMsHelp": "Por defecto 60000 ms; introduce 0 para desactivar la actualización automática. La actualización manual sigue disponible. Mínimo válido: 1000 ms.",
     "refreshInvalid": "Introduce 0 o al menos 1000 ms.",
     "monitor": "Supervisión",
-    "autoRefresh": "Actualización automática",
     "refreshNow": "Actualizar ahora",
     "compactHint": "Haz clic para ver detalles y actualizar",
     "since": "Inicio de estadísticas: {since}",

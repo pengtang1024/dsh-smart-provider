@@ -589,9 +589,9 @@ test('C: 详细设置是一列配置组，渲染不抛且无 Tab 导航', () => 
     assert.ok(findElement(el, node => typeof node.type === 'function' && node.type.name === name), `详细设置未挂载 ${name}`)
   }
 
-  // 只读描述已请出本页：没有统计/定位表格，也没有旧三 Tab 的组件节点。
+  // 只读描述已请出本页：没有统计/定位表格，也没有旧只读组件节点。
   assert.equal(findElement(el, node => node.type === 'table'), null, '详细设置不应残留只读统计表')
-  for (const name of ['Overview', 'CostHealthTab', 'PositionCard']) {
+  for (const name of ['PositionCard']) {
     assert.equal(findElement(el, node => typeof node.type === 'function' && node.type.name === name), null,
       `只读组件 ${name} 不应出现在详细设置`)
   }

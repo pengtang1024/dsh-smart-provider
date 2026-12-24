@@ -11,11 +11,8 @@
   },
   "costPill": {
     "cardTitle": "Exibição de custos na conversa",
-    "cardHelp": "Ative a exibição e veja a estimativa ao lado do campo de entrada na conversa. Limpar as estatísticas apenas redefine o marcador de início; o registro completo é mantido. Sem reinício.",
     "enabled": "Mostrar total estimado",
-    "enabledHelp": "Desativado por padrão; após ativar, veja o total acumulado ao lado da entrada (posição configurável abaixo).",
     "position": "Posição de exibição",
-    "positionHelp": "Slot da conversa para o indicador; compacto à direita da entrada por padrão.",
     "pos": {
       "conversation.input.right": "À direita da entrada (compacto)",
       "conversation.session.header.utilities": "Utilitários do cabeçalho da sessão",
@@ -25,7 +22,6 @@
     "refreshMsHelp": "Padrão 60000 ms; informe 0 para desativar a atualização automática. A atualização manual continua disponível. Mínimo válido: 1000 ms.",
     "refreshInvalid": "Informe 0 ou pelo menos 1000 ms.",
     "monitor": "Monitoramento",
-    "autoRefresh": "Atualização automática",
     "refreshNow": "Atualizar agora",
     "compactHint": "Clique para ver detalhes e atualizar",
     "since": "Início das estatísticas: {since}",

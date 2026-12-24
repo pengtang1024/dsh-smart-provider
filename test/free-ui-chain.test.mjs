@@ -38,10 +38,7 @@ function region(anchor) {
 }
 
 const addSample = region('const addSample = (id, samples, tier, hostRow)')
-const overview = region('function Overview(')
 const accounts = region('function AccountsTab(')
-const panel = region('function AccountHealthPanel(')
-const costTab = region('function CostHealthTab(')
 const root = region('function SmartSettingsSection(')
 const declaredOf = region('const accountDeclaredOf = config =>')
 
@@ -53,10 +50,9 @@ test('FX3-1: availability projection merge forwards the Host freeSignal tag', ()
     'the live registry row must be passed into the merge as hostRow')
 })
 
-test('FX3-2: all three freeSignal call sites pass account multiplier and cost model', () => {
-  // Overview candidate picker, accounts "only free" filter, auto-probe selection.
+test('FX3-2: both live freeSignal call sites pass account multiplier and cost model', () => {
+  // Accounts "only free" filter and auto-probe selection.
   const callSites = [
-    { src: overview, anchor: 'const isPossiblyFree' },
     { src: accounts, anchor: 'const modelFreeSignal' },
     { src: root, anchor: 'const sig = tagged', taggedBefore: false },
   ]
@@ -86,20 +82,6 @@ test('FX3-2: all three freeSignal call sites pass account multiplier and cost mo
     'the nested cost model must win over the flat legacy alias')
 })
 
-test('FX3-3: health panel consumes availProjection and renders a pricing column', () => {
-  const signature = client.slice(client.indexOf('function AccountHealthPanel('), client.indexOf('function AccountHealthPanel(') + 120)
-  assert.match(signature, /availProjection/, 'AccountHealthPanel must receive availProjection')
-  assert.match(panel, /accountHealthTag\(availProjection, row\)/,
-    'rows must derive the tag from the projection through the shared selector')
-  assert.match(panel, /routeHealthTag\(availProjection, row\)/)
-  const billingHeaders = panel.match(/t\('health\.billing'\)/g) ?? []
-  assert.ok(billingHeaders.length >= 2,
-    'both account and route tables must have a translated pricing column header')
-  assert.match(panel, /freeTagText\(t,\s*freeForAccount\(row\)\)/)
-  assert.match(panel, /freeTagText\(t,\s*freeForRoute\(row\)\)/)
-  assert.match(costTab, /availProjection,/, 'CostHealthTab must forward the projection')
-})
-
 test('FX3-4: multiplier input sits at account-card top level, one input point', () => {
   const field = accounts.indexOf("h(Field, { label: t('account.priceMultiplier')")
   assert.notEqual(field, -1, 'the account card must render a price multiplier input')
@@ -118,30 +100,7 @@ test('FX3-4: multiplier input sits at account-card top level, one input point', 
 
 // BX2: the pill config existed in the schema but no settings control ever
 // wrote it, and the old default 'input.right' did not match any real Host
-// slot. These gates pin the first-screen controls and slot-name contract.
-test('BX2-1: overview first screen exposes all three cost-pill controls with mutate writes', () => {
-  // The card is a separate component: inspect its full region from client.
-  const at = client.indexOf('function CostPillSettingsCard(')
-  assert.notEqual(at, -1, 'a dedicated cost-pill settings card must exist')
-  const lines = client.slice(at).split('\n')
-  let depth = 0, seen = false, end = 0
-  for (let i = 0; i < lines.length; i += 1) {
-    for (const ch of lines[i]) { if (ch === '{') { depth += 1; seen = true } else if (ch === '}') depth -= 1 }
-    if (seen && depth <= 0) { end = i + 1; break }
-  }
-  const card = lines.slice(0, end).join('\n')
-  for (const key of ['COST_PILL_ENABLED_KEY', 'COST_PILL_POSITION_KEY', 'COST_PILL_REFRESH_KEY']) {
-    assert.match(card, new RegExp('save\\(\\[' + key + '\\]'), 'the card must write ' + key)
-  }
-  assert.match(card, /type: 'checkbox'/, 'an on/off checkbox must be visible')
-  assert.match(card, /select\(COST_PILL_SLOTS/, 'a position dropdown must be visible')
-  assert.match(card, /type: 'number', min: 1000/, 'a refresh interval input must be visible')
-  // Placement: 3.4.1 起该开关由极简首屏承载；3.5.0 起详细设置只保留配置清单，
-  // 不再复刻首屏三张卡。这里只要求卡片定义仍在（写入路径的回归门禁有效），
-  // 且它不再出现在详细设置里。
-  assert.doesNotMatch(root, /h\(CostPillSettingsCard,/, 'the card must not be duplicated into detail settings')
-})
-
+// slot. These gates pin the slot-name contract and locale mirror.
 test('BX2-2: pill position default and enum match the real conversation slot names', () => {
   assert.match(client, /const COST_PILL_DEFAULT_POSITION = 'conversation\.input\.right'/,
     'client default must be a real slot name')
@@ -159,7 +118,7 @@ test('BX2-2: pill position default and enum match the real conversation slot nam
     for (const slot of ['conversation.input.right', 'conversation.session.header.utilities', 'conversation.input.dock']) {
       assert.ok(dict.costPill.pos?.[slot], f + ' locale must label slot ' + slot)
     }
-    assert.ok(dict.costPill.cardTitle && dict.costPill.cardHelp, f + ' locale must explain the first-screen card')
+    assert.ok(dict.costPill.cardTitle, f + ' locale must label the cost-pill group')
   }
 })
 
@@ -376,7 +335,6 @@ test('P1-2: automatic discovery uses model exclusions instead of manual smart ho
   assert.match(chainsSrcTab, /path: \[\'excludedModels\'\]/)
   assert.doesNotMatch(chainsSrcTab, /chainKeyOpts|generateHops|batchAdd|dropHop/)
   assert.doesNotMatch(chainsSrcTab, /const out = \{ smart: chain\.hops\.map/)
-  assert.match(overview, /chainCount > 0 \? chainCount : t\('status\.autoDiscovery'\)/)
 })
 
 test('P2-1: flat ranking residue, health-off empty state and the real dock slot', () => {
@@ -389,9 +347,6 @@ test('P2-1: flat ranking residue, health-off empty state and the real dock slot'
   assert.match(accounts, /Number\.isFinite\(raw\.priceMultiplier\) \? raw\.priceMultiplier : undefined/,
     'a legacy flat priceMultiplier must still be displayed (migrated on save)')
 
-  // health enabled:false is a dedicated state, not the "0 accounts" empty UI.
-  assert.match(overview, /health\.enabled === false/, 'Overview must branch on enabled === false')
-  assert.match(overview, /t\('overview\.healthDisabled'\)/)
   assert.match(accounts, /enabled: res\.value\?\.enabled !== false/,
     'AccountsTab must record whether the health layer is enabled')
   const countStart = client.indexOf('const accountCountLine =')
@@ -407,32 +362,29 @@ test('P2-1: flat ranking residue, health-off empty state and the real dock slot'
     'the dock layout must key off the real slot id while accepting the legacy one')
 })
 
-test('P2-2: ru virtualModel.smart aligned and measured metered evidence reaches the table', () => {
+test('P2-2: ru virtualModel.smart aligned and provider-scoped free tags resolve honestly', () => {
   const ru = JSON.parse(readFileSync(join(PKG, 'locale', 'ru.json'), 'utf8'))
   assert.equal(ru.virtualModel.smart, 'Интеллектуальный',
     'locale/ru.json must match the client inline label')
   assert.match(client, /'virtualModel\.smart': 'Интеллектуальный'/,
     'the client inline Russian label is the source of truth')
 
-  // Drive the REAL call-site helpers (projection -> tag selector -> freeTagText),
-  // not freeTagText in isolation: the previous test bypassed the selector and
-  // stayed green while the table still rendered "no data".
+  // Drive the REAL live helpers (projection -> tupleScope/freeTagOf -> freeTagText),
+  // not freeTagText in isolation: the previous test bypassed scope selection and
+  // stayed green while a provider's tag leaked into another tuple.
   const bundle = [
     'const arr = v => (Array.isArray(v) ? v : [])',
     'const obj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {})',
     'const str = v => (typeof v === "string" ? v : "")',
     region('const freeTagOf = row => {'),
     region('const tupleScope = (projection, id, provider) => {'),
-    region('const FREE_LEVEL_RANK = {'),
-    region('const tagEvidenceRank = tag => {'),
-    region('const bestTag = (projection, tuples) => {'),
-    region('const accountHealthTag = (projection, row) =>'),
-    region('const routeHealthTag = (projection, row) =>'),
     region('const FREE_MEASURED_SOURCE_KEY = {'),
     region('const freeTagText = (t, tag) => {'),
   ].join('\n')
-  const api = vm.runInNewContext(bundle + '\n;({ accountHealthTag, routeHealthTag, freeTagText })')
+  const api = vm.runInNewContext(bundle + '\n;({ obj, tupleScope, freeTagOf, freeTagText })')
   const t = key => key
+  const tagOf = (projection, provider, modelId) =>
+    api.freeTagOf(api.obj(api.tupleScope(projection, modelId, provider))[modelId])
 
   const projection = {
     'm-paid': { freeSignal: { free: false, level: 'none', source: 'price' } },
@@ -440,25 +392,21 @@ test('P2-2: ru virtualModel.smart aligned and measured metered evidence reaches 
     'm-ledger': { freeSignal: { free: true, level: 'measured', source: 'ledger' } },
     'm-declared': { freeSignal: { free: true, level: 'declared' } },
   }
-  // The two real call sites (account row and route row) must reach paidMeasured.
-  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-paid'] })),
-    'health.paidMeasured', 'account table: measured paid evidence must say "metered"')
-  assert.equal(api.freeTagText(t, api.routeHealthTag(projection, { provider: 'p', modelId: 'm-paid' })),
-    'health.paidMeasured', 'route table: measured paid evidence must say "metered"')
+  // Measured paid evidence must reach paidMeasured, not "no data".
+  assert.equal(api.freeTagText(t, tagOf(projection, 'p', 'm-paid')),
+    'health.paidMeasured', 'measured paid evidence must say "metered"')
 
-  // Sentinel {source:'none'} is not evidence: selector returns null, not a tag.
-  assert.equal(api.accountHealthTag(projection, { provider: 'p', models: ['m-sentinel'] }), null,
-    'the unknown-row sentinel must not become a tag')
-  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-sentinel'] })),
+  // Sentinel {source:'none'} is not evidence: freeTagText must say "no data".
+  assert.equal(api.freeTagText(t, tagOf(projection, 'p', 'm-sentinel')),
     'health.freeNone')
   assert.equal(api.freeTagText(t, { free: false, level: 'none', source: 'none' }), 'health.freeNone')
 
   // Free paths are unchanged.
-  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-ledger'] })),
+  assert.equal(api.freeTagText(t, tagOf(projection, 'p', 'm-ledger')),
     'health.freeMeasuredLedger')
-  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-declared'] })),
+  assert.equal(api.freeTagText(t, tagOf(projection, 'p', 'm-declared')),
     'health.freeDeclared')
-  assert.equal(api.freeTagText(t, api.accountHealthTag(projection, { provider: 'p', models: ['m-missing'] })),
+  assert.equal(api.freeTagText(t, tagOf(projection, 'p', 'm-missing')),
     'health.freeNone')
 
   // Provider scoping survives the selector rewrite: another provider's paid tag
@@ -469,13 +417,10 @@ test('P2-2: ru virtualModel.smart aligned and measured metered evidence reaches 
       providers: { p1: { free: true, level: 'weak' } },
     },
   }
-  assert.equal(api.freeTagText(t, api.routeHealthTag(scoped, { provider: 'p1', modelId: 'm' })), 'health.freeWeak')
-  assert.equal(api.freeTagText(t, api.routeHealthTag(scoped, { provider: 'p2', modelId: 'm' })), 'health.freeNone')
-
-  // And the component's call sites actually use those helpers.
-  assert.match(panel, /const freeForAccount = row => accountHealthTag\(availProjection, row\)/)
-  assert.match(panel, /const freeForRoute = row => routeHealthTag\(availProjection, row\)/)
-  assert.match(panel, /freeTagText\(t,\s*freeForRoute\(row\)\)/)
+  assert.equal(api.freeTagText(t, tagOf(scoped, 'p1', 'm')), 'health.freeWeak')
+  assert.equal(api.freeTagText(t, tagOf(scoped, 'p2', 'm')), 'health.freeNone',
+    'a provider absent from the published map must not inherit another provider\'s tag')
+  assert.match(root, /freeTagOf\(obj\(tupleScope\(availProjection, id, provider\)\)\[id\]\)/)
 })
 
 test('I18N-5: strategy/preset/model labels render through t(), never hardcoded Chinese', () => {
@@ -506,10 +451,9 @@ test('I18N-5: strategy/preset/model labels render through t(), never hardcoded C
     }
   }
 
-  // Render paths go through t(); no Chinese strategy map remains.
-  const strategyLine = client.slice(client.indexOf('const strategyName = '),
-    client.indexOf('\n', client.indexOf('const strategyName = ')))
-  assert.match(strategyLine, /STRATEGY_LABEL_KEYS\[strategy\] \? t\(/)
+  // Strategy ids map through labelKey -> t(); no Chinese strategy map remains.
+  assert.match(client, /const STRATEGY_LABEL_KEYS = Object\.fromEntries\(STATIC_STRATEGIES\.map\(item => \[item\.id, item\.labelKey\]\)\)/,
+    'strategy labels must come from the i18n labelKey map')
   assert.match(client, /t\(preset\.labelKey\)/, 'the preset-applied notice uses t()')
   assert.doesNotMatch(client, /\{ balanced: '均衡'/, 'the hardcoded Chinese strategy map is gone')
 })
@@ -698,51 +642,28 @@ test('R1: detail settings uses five config groups with the layer primitive', () 
       'missing collapsed group state ' + name)
   }
 
-  // R2: Overview first screen has honest status, four presets, default-effort one-line.
-  const ov = client.slice(client.indexOf('function Overview('), client.indexOf('function CostPillSettingsCard('))
-  assert.match(ov, /overview\.healthLoading/)
-  assert.match(ov, /overview\.healthNoChannel|overview\.healthDisabled|overview\.healthLine/)
-  assert.match(ov, /overview\.healthRetry/)
-  assert.match(ov, /overview\.errorLastOk/)
-  assert.match(ov, /overview\.defaultEffortLine/)
-  assert.match(ov, /overview\.change/)
-  assert.match(ov, /onOpenDefaultEffort/)
-  for (const id of ['balanced', 'cost-first', 'speed-first', 'legacy']) {
-    assert.match(ov, new RegExp("id: '" + id + "'"), 'Overview preset choices must include ' + id)
-  }
-  assert.match(ov, /S\.choiceBtn\(rankingOn && strategy === c\.id\)/, 'active preset must be marked')
-  // Six-tier radios stay in Layer1 via DefaultEffortSettingsCard, not in Overview first screen.
-  assert.doesNotMatch(ov, /VIRTUAL_EFFORT_IDS\.map\(id => \(/, 'six-tier effort radios must not be in Overview first screen')
-  // First screen returns heroCard, presetCard, defaultEffortLine.
-  assert.match(ov, /heroCard,[\s\S]*?presetCard,[\s\S]*?defaultEffortLine/)
-
   // R3: only the advanced group <details> is marked with the data-advanced prop.
   const advCount = (sec.match(/'data-advanced': 'true'/g) || []).length
   assert.equal(advCount, 1, 'only the advanced group should carry data-advanced="true"')
   assert.match(sec, /advancedOpen[\s\S]*?'data-advanced': 'true'|'data-advanced': 'true'[\s\S]*?advancedOpen/)
 
-  // Collapsed timer gating: CostPill/AccountHealthPanel accept active and gate timers.
+  // Collapsed timer gating: CostPill accepts active and gates its timers.
   const pill = client.slice(client.indexOf('function CostPill('), client.indexOf('function SmartSettingsSection('))
   assert.match(pill, /active = true/)
   assert.match(pill, /if \(!active \|\| service\) return/)
   assert.match(pill, /if \(!active \|\| !cfg\.enabled \|\| !service\?\.statsSince \|\| cfg\.refreshMs <= 0\) return/)
-  const ahp = client.slice(client.indexOf('function AccountHealthPanel('), client.indexOf('function CostHealthTab('))
-  assert.match(ahp, /active = true/)
-  assert.match(ahp, /if \(!active\) return/)
 
-  // 详细设置不再有成本 Tab：成本/健康能力由首屏统计页承载。
+  // 详细设置不再挂载只读成本/概览组件：能力由首屏统计页承载。
   assert.doesNotMatch(sec, /h\(CostHealthTab,/)
   assert.doesNotMatch(sec, /h\(Overview,/)
 
-  // R1+R2 i18n keys exist in all seven inline locales.
+  // R1 i18n keys exist in all seven inline locales.
   const r1Keys = [
     'overview.layerModels', 'overview.layerPill',
     'routing.layerChains', 'routing.layerAccounts', 'routing.layerAdvanced',
     'routing.summaryAuto', 'routing.summaryCustom',
     'routing.editChains', 'routing.summaryReadFailed', 'routing.summaryDiscovering',
-    'cost.layerDetail', 'cost.layerHealth',
-    'overview.healthRetry', 'overview.errorLastOk', 'overview.defaultEffortLine', 'overview.change',
-    'preset.legacy', 'preset.legacySub',
+    'cost.layerDetail', 'preset.legacy',
   ]
   for (const key of r1Keys) {
     for (const loc of LOCALES) assert.ok(Object.hasOwn(dictionaries[loc], key), loc + ' must define ' + key)
