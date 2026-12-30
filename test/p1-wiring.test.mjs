@@ -519,3 +519,30 @@ test('smart-health reads the authoritative health layer when singleCooldown is o
     assert.equal(status.health.enabled, true)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('every smart-* command returns a DSH CommandResult kind', async () => {
+  // DSH CommandRuntime.normalizeResult() only accepts kind 'success' / 'error'.
+  // Returning the legacy { kind: 'text' } makes every real /smart-* invocation
+  // throw TypeError under DSH 0.3/0.4, even though direct handler tests that
+  // only read `.text` stayed green. Pin the contract for all five commands.
+  const dir = mkdtempSync(join(tmpdir(), 'p1-commands-'))
+  try {
+    const { apply } = await import('../index.js')
+    const { ctx, commands } = makeHarness()
+    apply(ctx, { health: false, costDir: dir })
+
+    assert.deepEqual([...commands.keys()].sort(), [
+      'smart-cost', 'smart-credentials', 'smart-health', 'smart-schema', 'smart-status',
+    ])
+    for (const [name, handler] of commands) {
+      const result = await handler()
+      assert.ok(result && typeof result === 'object', `${name} must return a CommandResult object`)
+      assert.ok(
+        result.kind === 'success' || result.kind === 'error',
+        `${name} returned unsupported kind ${JSON.stringify(result.kind)}; CommandRuntime accepts only success/error`,
+      )
+      assert.equal(typeof result.text, 'string', `${name} success must carry JSON text`)
+      assert.doesNotThrow(() => JSON.parse(result.text), `${name} text must be valid JSON`)
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

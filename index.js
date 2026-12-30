@@ -997,7 +997,7 @@ export function apply(ctx, config = Config({})) {
       off.push(commands.register({ name, description, handler }) ?? (() => {}))
     }
     register('smart-schema', 'Smart provider ranking schema', () => ({
-      kind: 'text',
+      kind: 'success',
       text: JSON.stringify({
         strategies: RANKING_STRATEGIES,
         configSchema: RANKING_CONFIG_SCHEMA,
@@ -1024,7 +1024,7 @@ export function apply(ctx, config = Config({})) {
       const snapshot = healthReader()
       const cooling = snapshot.accounts.filter(row => row.state === 'COOLING')
       return {
-        kind: 'text',
+        kind: 'success',
         text: JSON.stringify({
           registered,
           providerCount,
@@ -1053,7 +1053,7 @@ export function apply(ctx, config = Config({})) {
           .filter(Boolean)
           .sort()
       } catch { /* unavailable -> empty list; client shows the human default */ }
-      return { kind: 'text', text: JSON.stringify({ credentials, count: credentials.length }) }
+      return { kind: 'success', text: JSON.stringify({ credentials, count: credentials.length }) }
     })
     register('smart-health', 'Smart provider account health', () => {
       // Authoritative health source (health-snapshot): L2 state wins; the
@@ -1068,7 +1068,7 @@ export function apply(ctx, config = Config({})) {
         coolRemainingMs: row.remainingMs,
         usage: row.usage,
       }))
-      return { kind: 'text', text: JSON.stringify({ accounts: rows }) }
+      return { kind: 'success', text: JSON.stringify({ accounts: rows }) }
     })
     register('smart-cost', 'Smart provider cost estimate', () => {
       // Same cached reader the remote/settings surface uses: the 70MB ledger is
@@ -1077,7 +1077,7 @@ export function apply(ctx, config = Config({})) {
       // costDir edit moves this command with the writer.
       const stats = readCostStats(meter.dir)
       return {
-        kind: 'text',
+        kind: 'success',
         text: JSON.stringify({
           estimatedCostUsd: stats.estimatedCostUsd,
           records: stats.records,
