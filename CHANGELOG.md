@@ -1,5 +1,20 @@
 # 变更记录
 
+## 3.7.13
+
+补丁版本（3.7.12 → 3.7.13，2026-12-30）：适配 DSH 0.4.0，恢复新版运行时下的插件加载。
+
+### 修复
+
+- **DSH 0.4.0 下整包被跳过**：DSH 0.4.0 在加载 bundle 前校验 `engines.dsh`（缺省时回退 `@deepseek-ai/dsh-*` peer），3.7.12 的 `>=0.2.0-rc.2 <0.4.0-0` 不包含 `0.4.0-rc.1`，启动时触发 `bundle.skipped`，插件的设置页、会话成本胶囊与 smart 路由全部不加载。现将 `engines.dsh` 与四个 DSH peer 的上界统一放宽到 `<0.5.0-0`，保留 0.2 / 0.3 老宿主兼容。
+- **Cordis 关联服务键名迁移**：DSH 0.4.0 起 `remote.<namespace>` 改为 `remote:<namespace>`（运行时仍把旧 `.` 键规范化为 `:`）。客户端软探测改为优先 `remote:smartProvider` / `remote:session` / `remote:models`，再回退旧点号键；`inject` 保留旧键，以同时支持 0.2 / 0.3 宿主。
+- **兼容门禁回归测试**：新增 `test/dsh-compat-manifest.test.mjs`，锁定 `engines.dsh` 与 DSH peer 上界一致，并用已安装运行时的 `evaluatePluginCompatibility()` 实测清单可通过。
+
+### 验证
+
+- `node scripts/run-tests.mjs`（DSH 0.4.0-rc.1 Electron 运行时）：943 tests，943 pass，0 fail，0 skip（新增的 `test/dsh-compat-manifest.test.mjs` 两个用例均实际执行）。
+- DSH `evaluatePluginCompatibility`：0.4.0-rc.1 / 0.4.0-rc.2 / 0.4.1-alpha.1 均通过，0.3.0-rc.5 仍通过。
+
 ## 3.7.12
 
 补丁版本（3.7.11 → 3.7.12，2026-12-24）：多维度审查与功能完善。
