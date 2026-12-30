@@ -5691,6 +5691,9 @@ const ru = {
       // DSH 0.2.3-alpha.3 起模型目录已从 remote.session 迁到 remote.models；
       // remote.session 只作老宿主软回退（下方 ctx.remote?.session），不进 inject
       // 白名单，避免新宿主移除该 namespace 时整个客户端插件 pending。
+      // 0.4.0 起 Cordis 关联服务键改为 `remote:llm` / `remote:settings`，运行时
+      // 仍把旧 `.` 键规范化为 `:`；这里保留旧键以同时支持 0.2/0.3 宿主，直到
+      // 引擎下限提升到 0.4 再迁移。
       inject: ['slots', 'locale', 'configForms', 'remote', 'remote.llm', 'remote.settings'],
       apply(ctx) {
         // TEMP-DIAG(section-boundary)：渲染期诊断的唯一跨进程出口。客户端 ctx.logger
@@ -5711,7 +5714,7 @@ const ru = {
         const softCostService = () => {
           if (mountedCostService) return mountedCostService
           try {
-            return ctx.get?.('remote.smartProvider') ?? ctx.get?.('smartProvider') ?? ctx.remote?.smartProvider
+            return ctx.get?.('remote:smartProvider') ?? ctx.get?.('remote.smartProvider') ?? ctx.get?.('smartProvider') ?? ctx.remote?.smartProvider
           } catch { return undefined }
         }
         // DSH 0.3.0 dropped `remote.session` from this module's inject whitelist;
@@ -5720,7 +5723,7 @@ const ru = {
         // slot abdicate permanently (settings page and conversation pill vanish).
         // ctx.get is the sanctioned dynamic lookup; keep it soft for old hosts.
         const softSessionService = () => {
-          try { return ctx.get?.('remote.session') ?? ctx.remote?.session } catch { return undefined }
+          try { return ctx.get?.('remote:session') ?? ctx.get?.('remote.session') ?? ctx.remote?.session } catch { return undefined }
         }
         ctx.effect(() => {
           let unmount
@@ -5763,7 +5766,7 @@ const ru = {
           // 模型目录 namespace 只在新宿主存在：软探测，不进 inject 白名单，
           // 避免老宿主加载期因缺失服务被拒。
           let models
-          try { models = ctx.get?.('remote.models') } catch { models = undefined }
+          try { models = ctx.get?.('remote:models') ?? ctx.get?.('remote.models') } catch { models = undefined }
           if (models === undefined) { try { models = ctx.remote?.models } catch { models = undefined } }
           // 显式透传子服务：即便 slot 框架只把 inject() 返回值交给组件，
           // llm/session/models 也一定在手（真机上一版只靠 ctx.remote 传递拿不到）。

@@ -143,6 +143,9 @@ const UNIT_TESTS = [
   'test/health-ui.test.mjs',
   'test/chain-editor.test.mjs',
   'test/settings-render-smoke.test.mjs',
+  // DSH runtime compatibility gate: manifest range consistency is pure; the
+  // evaluatePluginCompatibility check self-skips without the Electron runtime.
+  'test/dsh-compat-manifest.test.mjs',
 ]
 
 /** Every source file worth a syntax check (client.js is browser code too). */
