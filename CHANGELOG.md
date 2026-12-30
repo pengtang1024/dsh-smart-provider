@@ -1,5 +1,21 @@
 # 变更记录
 
+## 3.7.14
+
+补丁版本（3.7.13 → 3.7.14，2026-12-30）：修复 DSH 0.4.0 下 `/smart-*` 宿主命令的结果契约，并补上命令回归门禁。
+
+> 3.7.13 只打了 tag、未创建 Release 也未发布到 npm；3.7.14 一并包含 3.7.13 的 DSH 0.4.0 兼容修复。
+
+### 修复
+
+- **`/smart-*` 命令必抛 TypeError**：`smart-schema` / `smart-status` / `smart-credentials` / `smart-health` / `smart-cost` 五个宿主命令返回 `{ kind: 'text' }`，但 DSH 0.3 / 0.4 的 `CommandRuntime.normalizeResult()` 只接受 `kind: 'success' | 'error'`，真实执行任一命令都会抛 `command "..." returned unknown result kind "text"`。现全部改为 `kind: 'success'`，保留 `text` 中的 JSON 载荷。
+- **命令契约回归测试**：`test/p1-wiring.test.mjs` 新增用例枚举五个命令，断言返回 `success` / `error` 且 `text` 为合法 JSON，避免只读 `.text` 的旧断言再次遮蔽结果契约。
+
+### 验证
+
+- `node scripts/run-tests.mjs`（DSH 0.4.0-rc.1 Electron 运行时）：944 tests，944 pass，0 fail，0 skip（新增的命令契约用例实际执行）。
+- `evaluatePluginCompatibility`：0.4.0-rc.1 / 0.4.0-rc.2 / 0.4.1-alpha.1 / 0.3.0-rc.5 均通过。
+
 ## 3.7.13
 
 补丁版本（3.7.12 → 3.7.13，2026-12-30）：适配 DSH 0.4.0，恢复新版运行时下的插件加载。
